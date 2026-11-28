@@ -6,6 +6,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-11-28 — Dreamcast floating-point environment
+
+- Provide a Dreamcast `<fenv.h>` backend for rounding, sticky flags, and
+  environment save and restore. Add mode and GNU exception-enable mask
+  controls. The hardware arithmetic check remains open; software exception
+  raising reports failure for an enabled trap.
+
 ## 2026-11-28 — Linked libSFD playback and display controls
 
 - Play consecutive program streams through the managed A/V owner, with
