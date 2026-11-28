@@ -6,6 +6,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-11-28 — Native libSFD picture decoder
+
+- Replace the bundled MPEG-1 decoder with an in-tree picture core. Keep
+  both SH-4 IDCTs, the supported stream profiles, and the frame loan and
+  display-order contracts. The 360-frame synthetic fixture retains its
+  decoded plane hash in resident and fragmented streaming modes.
+
 ## 2026-11-28 — KOSdec attribution and documentation
 
 - libAHX regenerates its synthesis tables without libSFD. The window

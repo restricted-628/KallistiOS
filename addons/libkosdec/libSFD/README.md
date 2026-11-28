@@ -1,6 +1,6 @@
 # libSFD
 
-The opt-in `libSFD.a` provides movie input, MPEG-1 video decoding and
+The opt-in `libSFD.a` provides movie input, native MPEG-1 video decoding and
 presentation, and optional synchronized ADX playback. Video-only consumers
 do not need libADX. The managed paths have host and SH-4 build coverage;
 the combined A/V profiles still need end-to-end runtime qualification.

@@ -129,6 +129,7 @@ static void numeric_tests(void) {
     REQUIRE(kosdec_sfd_mpeg_test_predict(true, true, false, 1, 0) == 32);
     REQUIRE(kosdec_sfd_mpeg_test_predict(true, true, false, 0, 1) == 57);
     REQUIRE(kosdec_sfd_mpeg_test_predict(true, false, false, 1, 1) == 47);
+    REQUIRE(kosdec_sfd_mpeg_test_predict(false, true, false, -1, -1) == 4);
     static const unsigned weights[] = {8,16,19,22,24,26,27,29,32,34,35,37,38,40,46,48,56,58,69,83};
     unsigned cases = 0;
     for(int level = -256; level <= 255; ++level)
@@ -482,6 +483,37 @@ int main(int argc, char **argv) {
     REQUIRE(kosdec_sfd_video_extract(input, 30, NULL, 0, &info) == KOSDEC_SFD_TRUNCATED);
     struct kosdec_sfd_mpeg_stats stats;
     REQUIRE(kosdec_sfd_mpeg_decode(video, bytes, 360, NULL, NULL, NULL, &stats) == KOSDEC_SFD_MPEG_LIMIT);
+    /* A valid sequence, picture header and end marker cannot excuse a
+       partial first slice. Neither resident nor incremental may loan it. */
+    size_t slice = 12;
+    while(slice + 5 <= bytes && memcmp(video + slice, "\0\0\1\1", 4))
+        ++slice;
+    if(slice + 5 > bytes) return 2;
+    size_t damaged_bytes = slice + 9;
+    uint8_t *damaged = malloc(damaged_bytes);
+    if(!damaged) return 2;
+    memcpy(damaged, video, slice + 5);
+    memcpy(damaged + slice + 5, "\0\0\1\xb7", 4);
+    REQUIRE(kosdec_sfd_mpeg_decode_movie(damaged, damaged_bytes, 1,
+            NULL, NULL, NULL, &stats) == KOSDEC_SFD_MPEG_TRUNCATED);
+    REQUIRE(stats.frames == 0);
+    size_t damaged_work = kosdec_sfd_mpeg_stream_workspace_size();
+    void *damaged_workspace = malloc(damaged_work);
+    uint8_t *damaged_coded = malloc(damaged_bytes + 140);
+    if(!damaged_workspace || !damaged_coded) return 2;
+    struct kosdec_sfd_mpeg_stream *partial = kosdec_sfd_mpeg_stream_init(
+        damaged_workspace, damaged_work, damaged_coded, damaged_bytes + 140);
+    size_t written = 0;
+    struct kosdec_sfd_mpeg_frame no_frame;
+    if(!partial) return 2;
+    REQUIRE(kosdec_sfd_mpeg_stream_write(partial, damaged, damaged_bytes, &written) ==
+            KOSDEC_SFD_MPEG_STREAM_OK && written == damaged_bytes);
+    REQUIRE(kosdec_sfd_mpeg_stream_finish(partial) == KOSDEC_SFD_MPEG_STREAM_OK);
+    REQUIRE(kosdec_sfd_mpeg_stream_pull(partial, &no_frame) ==
+            KOSDEC_SFD_MPEG_STREAM_TRUNCATED);
+    free(damaged_coded);
+    free(damaged_workspace);
+    free(damaged);
     char path[1024];
     if(snprintf(path, sizeof(path), "%s/reference.yuv", argv[1]) >= (int)sizeof(path)) return 2;
     struct frames frames = {0};

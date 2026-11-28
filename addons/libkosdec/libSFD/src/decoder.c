@@ -1,5 +1,5 @@
 /* Copyright (C) 2026 Joseph Black */
-/* Original bounded fixture adapter; upstream changes are listed in PROVENANCE. */
+/* Bounded resident and incremental MPEG-1 picture decoding. */
 #include <kosdec/sfd_mpeg.h>
 #include "idct.h"
 #include "mpeg_internal.h"
@@ -95,11 +95,6 @@ static void *arena_alloc(struct context *ctx, size_t n) {
         media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_LIMIT);
     ctx->stats.allocated = start + n;
     return ctx->arena + start;
-}
-static void *arena_realloc(void *p, size_t n) {
-    (void)p; (void)n;
-    media_mpeg_fail(active, KOSDEC_SFD_MPEG_LIMIT);
-    return NULL;
 }
 static void media_mpeg_transform(struct context *ctx, float *values) {
     float residual[64];
@@ -235,27 +230,15 @@ static void decoded_reference(struct context *ctx) {
         ctx->recovery = SFD_REFS_VALID;
 }
 
-#define PLM_MALLOC(n) arena_alloc(active,n)
-#define PLM_REALLOC(p,n) arena_realloc(p,n)
-#define PLM_FREE(p) ((void)(p))
-#define PLM_NO_STDIO
-#define PL_MPEG_IMPLEMENTATION
-#include "reference/pl_mpeg.h"
+#include "picture_decoder.h"
 
 #ifdef MEDIA_MPEG_NUMERIC_TEST
 unsigned kosdec_sfd_mpeg_test_predict(bool fast, bool backward, bool blend,
     int motion_x, int motion_y) {
-    struct context ctx = {.controls.fast_halfpel = fast};
-    kosdec_sfd_private_plm_buffer_t buffer = {.context = &ctx};
-    kosdec_sfd_private_plm_video_t decoder = {
-        .buffer = &buffer, .picture_type = PLM_VIDEO_PICTURE_TYPE_B,
-        .mb_width = 2, .mb_height = 2,
-        .motion_forward.is_set = true, .motion_backward.is_set = backward
-    };
     uint8_t reference[16 * 16] = {4, 60, [16] = 110, [17] = 12};
     uint8_t destination[16 * 16] = {31};
-    kosdec_sfd_private_plm_video_process_macroblock(
-        &decoder, reference, destination, motion_x, motion_y, 8, blend);
+    sfd_motion_plane(reference, destination, 16, 16, 0, 0, 8,
+        motion_x, motion_y, fast && backward, blend);
     return destination[0];
 }
 #endif
@@ -271,7 +254,7 @@ static bool supported_sequence(const uint8_t *h, bool mpv,
         !(h[7] & 3u);
 }
 
-/* Header admission happens before ANY upstream allocation. This is a fixed
+/* Header admission happens before picture allocation. This is a fixed
    fixture profile, not a general MPEG validator. Repeated identical sequence
    headers are allowed; altered headers and MPEG-2 extensions are rejected. */
 static enum kosdec_sfd_mpeg_status admit(const uint8_t *p, size_t n, size_t expected,
@@ -330,22 +313,20 @@ static enum kosdec_sfd_mpeg_status decode_profile(const uint8_t *input, size_t b
     ctx->arena = resident->arena; ctx->arena_size = sizeof(resident->arena);
     active = ctx;
     if(!setjmp(ctx->escape)) {
-        kosdec_sfd_private_plm_buffer_t *buffer = kosdec_sfd_private_plm_buffer_create_with_memory((uint8_t *)input, bytes, 0);
-        buffer->context = ctx;
-        kosdec_sfd_private_plm_video_t *video = kosdec_sfd_private_plm_video_create_with_buffer(buffer, 0);
-        if(!video->has_sequence_header) media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_TRUNCATED);
-        kosdec_sfd_private_plm_frame_t *f;
-        while((f = kosdec_sfd_private_plm_video_decode(video))) {
+        struct sfd_coded_buffer buffer = {.data = input, .length = bytes, .sealed = true};
+        struct sfd_picture_decoder video = {0};
+        struct sfd_picture *f;
+        while((f = sfd_picture_next(ctx, &video, &buffer))) {
             if(ctx->stats.frames >= expected_frames) media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_INVALID);
-            if(f->width != 320 || f->height != 240) media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_INVALID);
-            memcpy(resident->pixels, f->y.data, 320 * 240);
-            memcpy(resident->pixels + 320 * 240, f->cb.data, 160 * 120);
-            memcpy(resident->pixels + 320 * 240 + 160 * 120, f->cr.data, 160 * 120);
+            if(video.width != 320 || video.height != 240) media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_INVALID);
+            memcpy(resident->pixels, f->plane[0], 320 * 240);
+            memcpy(resident->pixels + 320 * 240, f->plane[1], 160 * 120);
+            memcpy(resident->pixels + 320 * 240 + 160 * 120, f->plane[2], 160 * 120);
             if(frame && frame(resident->pixels, ctx->stats.frames, user))
                 media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_CALLBACK);
             ++ctx->stats.frames;
         }
-        if(ctx->stats.frames != expected_frames || !kosdec_sfd_private_plm_video_has_ended(video))
+        if(ctx->stats.frames != expected_frames || buffer.consumed != bytes)
             media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_TRUNCATED);
     }
     *stats = ctx->stats;
@@ -392,8 +373,10 @@ struct pes_marker {
 
 struct kosdec_sfd_mpeg_stream {
     struct context picture;
-    kosdec_sfd_private_plm_buffer_t buffer;
-    kosdec_sfd_private_plm_video_t video;
+    struct sfd_coded_buffer buffer;
+    struct sfd_picture_decoder video;
+    uint8_t *coded;
+    size_t coded_capacity;
     size_t admitted_pictures;
     uint64_t elementary_bytes;
     uint64_t mpv_start, mpv_origin, mpv_duration, mpv_next_output;
@@ -454,13 +437,8 @@ struct kosdec_sfd_mpeg_stream *kosdec_sfd_mpeg_stream_init_profile(void *workspa
     s->picture.temporal_pts = s->temporal_pts;
     s->picture.arena = s->pictures;
     s->picture.arena_size = required - sizeof(*s);
-    s->buffer.context = &s->picture;
-    s->buffer.mode = PLM_BUFFER_MODE_RING;
-    s->buffer.discard_read_bytes = TRUE;
-    s->buffer.bytes = coded;
-    s->buffer.capacity = coded_bytes;
-    s->video.buffer = &s->buffer;
-    s->video.start_code = -1;
+    s->buffer.data = s->coded = coded;
+    s->coded_capacity = coded_bytes;
     return s;
 }
 
@@ -645,8 +623,12 @@ static enum kosdec_sfd_mpeg_stream_result write_coded(
     if(packet && s->saw_end)
         return consume_end_padding(s, packet, 0, consumed);
 
-    kosdec_sfd_private_plm_buffer_discard_read_bytes(&s->buffer);
-    size_t room = s->buffer.capacity - s->buffer.length;
+    if(s->buffer.consumed) {
+        s->buffer.length -= s->buffer.consumed;
+        memmove(s->coded, s->coded + s->buffer.consumed, s->buffer.length);
+        s->buffer.consumed = 0;
+    }
+    size_t room = s->coded_capacity - s->buffer.length;
     size_t copy = bytes < room ? bytes : room;
     if(packet && copy) {
         if(copy > UINT64_MAX - s->elementary_bytes)
@@ -683,7 +665,7 @@ static enum kosdec_sfd_mpeg_stream_result write_coded(
         }
     }
     if(i)
-        memcpy(s->buffer.bytes + s->buffer.length, input, i);
+        memcpy(s->coded + s->buffer.length, input, i);
     s->buffer.length += i;
     *consumed = i;
     if(packet && s->saw_end)
@@ -761,12 +743,12 @@ enum kosdec_sfd_mpeg_stream_result kosdec_sfd_mpeg_stream_finish(
        s->padding_offset != s->padding_end)
         return s->terminal = KOSDEC_SFD_MPEG_STREAM_TRUNCATED;
     s->sealed = true;
-    s->buffer.end_signaled = TRUE;
+    s->buffer.sealed = true;
     return KOSDEC_SFD_MPEG_STREAM_OK;
 }
 
 static enum kosdec_sfd_mpeg_stream_result need_coded_input(struct kosdec_sfd_mpeg_stream *s) {
-    if(s->buffer.length == s->buffer.capacity && s->buffer.bit_index < 8)
+    if(s->buffer.length == s->coded_capacity && !s->buffer.consumed)
         return s->terminal = KOSDEC_SFD_MPEG_STREAM_LIMIT;
     return KOSDEC_SFD_MPEG_STREAM_NEED_INPUT;
 }
@@ -799,7 +781,7 @@ enum kosdec_sfd_mpeg_stream_result kosdec_sfd_mpeg_stream_pull(
             return s->terminal = KOSDEC_SFD_MPEG_STREAM_INVALID;
         }
     }
-    kosdec_sfd_private_plm_frame_t *decoded = kosdec_sfd_private_plm_video_decode(&s->video);
+    struct sfd_picture *decoded = sfd_picture_next(&s->picture, &s->video, &s->buffer);
     if(!decoded) {
         if(!s->sealed)
             return need_coded_input(s);
@@ -808,16 +790,16 @@ enum kosdec_sfd_mpeg_stream_result kosdec_sfd_mpeg_stream_pull(
         return s->terminal = KOSDEC_SFD_MPEG_STREAM_DONE;
     }
     const struct sfd_picture_layout layout = sfd_picture_layout(s->profile);
-    if(decoded->width != layout.width || decoded->height != layout.coded_height ||
+    if(s->video.width != layout.width || s->video.height != layout.coded_height ||
        s->picture.stats.frames + s->picture.skipped_pictures == s->admitted_pictures)
         return s->terminal = KOSDEC_SFD_MPEG_STREAM_INVALID;
 
     *frame = (struct kosdec_sfd_mpeg_frame) {
-        .y = decoded->y.data, .cb = decoded->cb.data, .cr = decoded->cr.data,
+        .y = decoded->plane[0], .cb = decoded->plane[1], .cr = decoded->plane[2],
         .index = s->picture.stats.frames++, .timing = decoded->timing,
         .profile = s->profile,
         .alpha = layout.height == layout.coded_height ? NULL :
-            decoded->y.data + (size_t)layout.width * layout.height
+            decoded->plane[0] + (size_t)layout.width * layout.height
     };
     if(s->mpv_rates) {
         if(!frame->timing.has_pts)

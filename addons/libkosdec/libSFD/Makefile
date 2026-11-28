@@ -20,7 +20,7 @@ STRICT = -std=gnu17 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fno-
 INCLUDES = -Iinclude -I$(ADX_ROOT)/include -isystem $(SHZ_ROOT)/include
 NAMES = decoder demux convert idct player title title_workspace present
 SOURCES = $(addprefix src/,$(addsuffix .c,$(NAMES)))
-HEADERS = $(wildcard include/kosdec/*.h src/*.h src/reference/*.h)
+HEADERS = $(wildcard include/kosdec/*.h src/*.h)
 ADX_HEADERS = $(wildcard $(ADX_ROOT)/include/kosdec/*.h)
 SH_OBJS = $(addprefix $(BUILD)/sh4/,$(addsuffix .o,$(NAMES))) $(BUILD)/sh4/audio.o $(BUILD)/sh4/audio_stream.o $(BUILD)/sh4/playback.o $(BUILD)/sh4/playback_workspace.o $(BUILD)/sh4/player_joint.o $(BUILD)/sh4/player_disc_file.o $(BUILD)/sh4/mpv_playlist.o $(BUILD)/sh4/mpv_playlist_afs.o $(BUILD)/sh4/display_filter.o $(BUILD)/sh4/pvr_scene.o $(BUILD)/sh4/pvr_movie.o $(BUILD)/sh4/pvr_alpha.o $(BUILD)/sh4/pvr_playback.o $(BUILD)/sh4/system.o $(BUILD)/sh4/system_playback.o $(BUILD)/sh4/fx.o
 HOST_FLAGS = $(HOST_CFLAGS) $(STRICT) $(INCLUDES) -DSHZ_TLS_MODEL=SHZ_TLS_PTHREAD
