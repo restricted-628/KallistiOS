@@ -287,3 +287,31 @@ diff --color -ruN newlib-4.6.0.20260123/newlib/libc/stdlib/assert.c newlib-4.6.0
 +// This is put in here to cause link errors if a proper newlib isn't present.
 +int __newlib_kos_patch = 1;
 +
+diff --color -ruN newlib-4.6.0.20260123/newlib/Makefile.in newlib-4.6.0.20260123-kos/newlib/Makefile.in
+--- newlib-4.6.0.20260123/newlib/Makefile.in
++++ newlib-4.6.0.20260123-kos/newlib/Makefile.in
+@@ -417,2 +417,3 @@
+ @ELIX_LEVEL_1_FALSE@@ELIX_LEVEL_2_FALSE@@ELIX_LEVEL_3_FALSE@@HAVE_UNIX_DIR_TRUE@am__append_28 = $(libc_unix_ELIX_2_SOURCES) $(libc_unix_ELIX_4_SOURCES)
++@HAVE_POSIX_DIR_FALSE@am__append_29 = libc/posix/fnmatch.c
+ @HAVE_POSIX_DIR_TRUE@am__append_29 = \
+@@ -1474,2 +1475,3 @@
+ @ELIX_LEVEL_1_FALSE@@ELIX_LEVEL_2_FALSE@@ELIX_LEVEL_3_FALSE@@HAVE_UNIX_DIR_TRUE@	$(am__objects_35)
++@HAVE_POSIX_DIR_FALSE@am__objects_37 = libc/posix/libc_a-fnmatch.$(OBJEXT)
+ @HAVE_POSIX_DIR_TRUE@am__objects_37 =  \
+@@ -4615,2 +4617,3 @@
+ libc_a_CPPFLAGS_libc_posix = -D_GNU_SOURCE
++@HAVE_POSIX_DIR_FALSE@libc_a_CPPFLAGS_libc_posix += -D_NO_FNMATCH_COLLATE
+ @ENABLE_NEWLIB_ICONV_TRUE@cctdir = $(datadir)/iconv_data
+diff --color -ruN newlib-4.6.0.20260123/newlib/libc/posix/fnmatch.c newlib-4.6.0.20260123-kos/newlib/libc/posix/fnmatch.c
+--- newlib-4.6.0.20260123/newlib/libc/posix/fnmatch.c
++++ newlib-4.6.0.20260123-kos/newlib/libc/posix/fnmatch.c
+@@ -218,2 +218,5 @@
+
++#ifdef _NO_FNMATCH_COLLATE
++			if (c <= test && test <= c2)
++#else
+ 			if (__collate_load_error ?
+@@ -223,2 +226,3 @@
+ 			   )
++#endif
+ 				ok = 1;
