@@ -33,7 +33,10 @@ $(BUILD)/sh4/%.o: src/%.c $(HEADERS) Makefile
 	@mkdir -p $(@D)
 	$(SH_CC) $(SH_CFLAGS) $(STRICT) $(INCLUDES) -MD -MP -c $< -o $@
 $(BUILD)/sh4/mpv_playlist_afs.o: INCLUDES += -I$(AFS_ROOT)/include
-$(BUILD)/sh4/audio_stream.o: INCLUDES += -I$(KOS_SOUND)
+SFD_GAIN_DEPS = $(ADX_ROOT)/src/adx_gain_internal.h $(ADX_ROOT)/src/adx_legacy_gain_table.h \
+    $(KOS_SOUND)/snd_retained_gain.h $(KOS_SOUND)/snd_retained_start_tl.h
+$(BUILD)/sh4/audio_stream.o: INCLUDES += -I$(KOS_SOUND) -I$(ADX_ROOT)/src
+$(BUILD)/sh4/audio_stream.o: $(SFD_GAIN_DEPS)
 $(addprefix $(BUILD)/sh4/,audio.o audio_stream.o playback.o playback_workspace.o player.o player_joint.o): $(ADX_HEADERS)
 $(BUILD)/sh4/libSFD.a: $(SH_OBJS)
 	$(SH_AR) rcs $@ $^
@@ -77,7 +80,7 @@ av-test: adx-host-archive $(BUILD)/host/shz.o
 	    $(ADX_TEST_ARCHIVE) $(BUILD)/host/shz.o -lm -pthread -o $(BUILD)/host/av
 	$(abspath $(BUILD))/host/av $(AV_FIXTURES)/av.sfd $(AV_FIXTURES)/av.adx
 audio-stream-test: adx-host-archive $(BUILD)/host/shz.o
-	$(HOST_CC) $(HOST_FLAGS) -I$(KOS_SOUND) -DMEDIA_SFD_AUDIO_STREAM_MOCK \
+	$(HOST_CC) $(HOST_FLAGS) -I$(KOS_SOUND) -I$(ADX_ROOT)/src -DMEDIA_SFD_AUDIO_STREAM_MOCK \
 	    tests/audio_stream.c tests/audio_stream_mock.c src/audio_stream.c src/audio.c \
 	    src/player.c src/present.c src/demux.c src/decoder.c src/idct.c \
 	    $(ADX_TEST_ARCHIVE) $(BUILD)/host/shz.o -lm -pthread -o $(BUILD)/host/audio-stream
@@ -86,7 +89,7 @@ managed-playback-test: PLAYBACK_PVR = -Itests/pvr_include -DMEDIA_SFD_PVR_PLAYBA
     tests/pvr_scene.c src/pvr_scene.c src/pvr_movie.c src/pvr_alpha.c src/pvr_playback.c src/convert.c
 managed-playback-test: PLAYBACK_EXTRA = $(if $(FULL_ALPHA_AV_FIXTURE),"$(FULL_ALPHA_AV_FIXTURE)")
 playback-test managed-playback-test: adx-host-archive $(BUILD)/host/shz.o
-	$(HOST_CC) $(HOST_FLAGS) -I$(KOS_SOUND) -Itests/disc_include -DMEDIA_SFD_AUDIO_STREAM_MOCK -DMEDIA_SFD_PLAYBACK_TEST \
+	$(HOST_CC) $(HOST_FLAGS) -I$(KOS_SOUND) -I$(ADX_ROOT)/src -Itests/disc_include -DMEDIA_SFD_AUDIO_STREAM_MOCK -DMEDIA_SFD_PLAYBACK_TEST \
 	    $(SYSTEM_TEST_MOCKS) src/system_playback.c tests/audio_stream.c tests/audio_stream_mock.c tests/disc_mock.c src/audio_stream.c src/audio.c src/playback.c \
 	    src/playback_workspace.c src/title_workspace.c src/player.c src/player_joint.c src/player_disc_file.c src/title.c src/present.c src/demux.c src/decoder.c src/idct.c \
 	    $(PLAYBACK_PVR) $(ADX_TEST_ARCHIVE) $(BUILD)/host/shz.o -lm -pthread -o $(BUILD)/host/$@

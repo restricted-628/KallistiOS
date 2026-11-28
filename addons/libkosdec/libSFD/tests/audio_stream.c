@@ -781,6 +781,80 @@ static void composed_title(const uint8_t *movie, size_t len, size_t frames) {
     free(area.decoder_memory);
     free(area.memory);
 }
+static void checked_volume(const uint8_t *movie, size_t length) {
+    const struct sfd_stream_mock defaults = mock;
+    const struct kosdec_sfd_playback_config config = {
+        .title = {.video_coded_bytes = 32768, .picture_slots = PICTURES, .expose_audio = true},
+        .audio_coded_bytes = 83, .pcm_frames = PCM_FRAMES, .ring_frames = RING,
+        .cadence = KOSDEC_SFD_VSYNC_VGA
+    };
+    struct kosdec_sfd_workspace_requirements work;
+    assert(kosdec_sfd_playback_measure(&config, &work));
+    struct kosdec_sfd_title_storage area = {.memory = storage(work.bytes), .bytes = work.bytes};
+    for(unsigned pass = 0; pass < 3; ++pass) {
+        mock = defaults;
+        mock.gain_unsupported = pass == 1;
+        mock.start_error = pass == 2;
+        mock.hold_playback = true;
+        struct kosdec_sfd_playback_parts parts;
+        assert(kosdec_sfd_playback_workspace_init(&area, &config, NULL, &parts));
+        struct kosdec_sfd_playback *play = parts.playback;
+        struct kosdec_sfd_audio_stream *stream = parts.stream;
+        int applied = 10;
+        assert(!kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == 10);
+        assert(!kosdec_sfd_audio_stream_enable_gain(stream));
+        assert(kosdec_sfd_playback_request_volume(play, -188));
+        assert(kosdec_sfd_player_start_memory(parts.title.player, movie, length) == KOSDEC_SFD_PLAYER_OK);
+        unsigned step = 0;
+        int result = 0;
+        while(mock.opens == defaults.opens && !result) {
+            assert(step < 1000);
+            result = kosdec_sfd_playback_service(play, true, step++);
+        }
+        if(pass) {
+            assert(result == (pass == 1 ? ENOTSUP : EIO));
+            assert(!kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == 10);
+            if(pass == 1) {
+                mock.gain_close_retry = true;
+                assert(kosdec_sfd_playback_destroy(&parts, 100) == ETIMEDOUT);
+                assert(parts.playback == play && mock.stops == defaults.stops);
+            }
+            assert(!kosdec_sfd_playback_destroy(&parts, 100));
+            assert(mock.gain_closes == (pass == 1 ? 2u : 1u));
+            assert(mock.stops == defaults.stops + (pass == 2));
+            continue;
+        }
+
+        assert(!result && mock.start_tl == 60);
+        assert(kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == -188);
+        assert(kosdec_sfd_playback_request_volume(play, -999));
+        mock.gain_defer = true;
+        mock.gain_delay = 1;
+        assert(!kosdec_sfd_playback_service(play, true, step++) && !mock.gain_begins);
+        assert(!kosdec_sfd_playback_service(play, true, step++) && mock.gain_begins == 1);
+        assert(!sample(stream).clock_valid);
+        assert(kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == -188);
+        assert(kosdec_sfd_playback_request_volume(play, 0));
+        assert(!kosdec_sfd_playback_service(play, true, step++));
+        assert(mock.gain_begins == 1 && mock.live_tl == 255);
+        assert(kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == -999);
+        assert(!kosdec_sfd_playback_service(play, true, step++));
+        assert(mock.gain_begins == 2 && mock.live_tl == 0);
+        assert(kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == 0);
+        mock.hold_playback = false;
+        assert(!kosdec_sfd_playback_service(play, true, step++));
+        assert(sample(stream).clock_valid && sample(stream).source_frames == RING / 2);
+        assert(kosdec_sfd_playback_request_volume(play, -188));
+        mock.gain_stale = true;
+        assert(kosdec_sfd_playback_service(play, true, step++) == ESTALE);
+        assert(!kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == 0);
+        assert(!kosdec_sfd_playback_destroy(&parts, 100) && mock.stops == defaults.stops + 1);
+    }
+    free(area.memory);
+    mock = defaults;
+    puts("SFD MONO GAIN PASS initial and live receipts, PCM, preflight retry, attempted stop");
+}
+
 static void audio_switch(const uint8_t *movie, size_t length) {
     const struct kosdec_sfd_playback_config config = {
         .title = {.video_coded_bytes = 32768, .picture_slots = PICTURES, .expose_audio = true},
@@ -1117,6 +1191,7 @@ int main(int argc, char **argv) {
     automatic_decode_clock(movie, bytes, adx, adx_bytes, ADAPTIVE_PTS);
     automatic_decode_clock(movie, bytes, adx, adx_bytes, ADAPTIVE_SPARSE_PTS);
     mock = (struct sfd_stream_mock) {.channels = 1, .expected = expected, .samples = FRAMES};
+    checked_volume(movie, bytes);
     audio_switch(movie, bytes);
     mock = (struct sfd_stream_mock) {.channels = 1, .expected = expected, .samples = FRAMES};
 #endif

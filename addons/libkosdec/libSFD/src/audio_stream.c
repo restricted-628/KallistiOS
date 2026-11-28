@@ -1,5 +1,8 @@
 #include <kosdec/sfd_audio_stream.h>
 #include "snd_retained_pcm.h"
+#include "snd_retained_gain.h"
+#include "snd_retained_start_tl.h"
+#include "adx_gain_internal.h"
 #include "audio_workspace_internal.h"
 #include "present_internal.h"
 #include <errno.h>
@@ -16,10 +19,12 @@ struct kosdec_sfd_audio_stream {
     int16_t *pcm;
     size_t capacity, head, copied;
     uint32_t ring, session;
-    uint64_t epoch;
+    uint64_t epoch, gain_request;
+    int gain_requested, gain_applied;
+    uint8_t gain_tl;
     unsigned channels;
     int fault;
-    bool sealed, started, stopping;
+    bool sealed, started, stopping, gain_enabled, gain_valid, close_pending;
     struct kosdec_sfd_audio_stream_status status;
 };
 
@@ -63,6 +68,7 @@ static int fail(struct kosdec_sfd_audio_stream *s, int error) {
     if(!s->fault)
         s->fault = error > 0 && error != EAGAIN ? error : EIO;
     invalidate_clock(s);
+    s->gain_valid = false;
     return s->fault;
 }
 
@@ -184,6 +190,72 @@ static int observe(struct kosdec_sfd_audio_stream *s, const snd_retained_pcm_sna
     return 0;
 }
 
+int kosdec_sfd_audio_stream_enable_gain(struct kosdec_sfd_audio_stream *s) {
+    if(!s)
+        return EINVAL;
+    if(s->device || s->stopping || s->fault)
+        return EBUSY;
+    if(s->ring != 8192 || (s->channels && s->channels != 1))
+        return ENOTSUP;
+    s->gain_enabled = true;
+    return 0;
+}
+
+bool kosdec_sfd_audio_stream_get_applied_volume(const struct kosdec_sfd_audio_stream *s,
+    int *tenths_db) {
+    if(!s || !s->gain_valid || !tenths_db)
+        return false;
+    *tenths_db = s->gain_applied;
+    return true;
+}
+
+static int begin_gain(struct kosdec_sfd_audio_stream *s) {
+    if(!s->gain_enabled || s->gain_request || !s->status.clock_valid ||
+       s->status.source_output_end)
+        return 0;
+    int requested;
+    if(!kosdec_sfd_audio_get_volume(s->audio, &requested))
+        return EPROTO;
+    if(requested == s->gain_applied)
+        return 0;
+    uint8_t tl = legacy_gain_tl(requested);
+    if(tl == s->gain_tl) {
+        s->gain_applied = requested;
+        return 0;
+    }
+    if(snd_retained_pcm_gain_begin(s->device, tl, tl, &s->gain_request) < 0)
+        return errno == EAGAIN ? 0 : (errno ? errno : EIO);
+    s->gain_requested = requested;
+    return 0;
+}
+
+static int settle_gain(struct kosdec_sfd_audio_stream *s) {
+    if(!s->gain_request)
+        return 0;
+    snd_retained_gain_status_t gain;
+    if(snd_retained_pcm_gain_status(s->device, s->gain_request, &gain) < 0)
+        return errno ? errno : EIO;
+    if(gain.epoch != s->epoch || gain.session != s->session ||
+       gain.request != s->gain_request)
+        return ESTALE;
+    if(gain.state == SND_RETAINED_GAIN_PENDING)
+        return 0;
+    if(gain.state == SND_RETAINED_GAIN_FAILED)
+        return gain.error ? gain.error : EIO;
+    uint8_t tl = legacy_gain_tl(s->gain_requested);
+    if(gain.state != SND_RETAINED_GAIN_APPLIED || gain.error ||
+       gain.admitted != SND_RETAINED_GAIN_LEFT ||
+       gain.applied != SND_RETAINED_GAIN_LEFT ||
+       gain.acknowledged != SND_RETAINED_GAIN_LEFT || gain.rejected || gain.unknown ||
+       gain.requested_tl[0] != tl || gain.acknowledged_tl[0] != tl ||
+       gain.requested_tl[1] || gain.acknowledged_tl[1])
+        return EPROTO;
+    s->gain_request = 0;
+    s->gain_tl = tl;
+    s->gain_applied = s->gain_requested;
+    return 0;
+}
+
 int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
     if(!s)
         return EINVAL;
@@ -200,11 +272,23 @@ int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
     if(kosdec_sfd_audio_get_info(s->audio, &info) != KOSDEC_ADX_DONE ||
        (s->present && !info.has_first_pts))
         return fail(s, EINVAL);
+    int volume = 0;
+    if(s->gain_enabled) {
+        if(s->channels != 1 || info.adx.sample_rate != 44100)
+            return fail(s, ENOTSUP);
+        if(!kosdec_sfd_audio_get_volume(s->audio, &volume))
+            return fail(s, EPROTO);
+    }
     if(snd_retained_pcm_open(&s->device, s->channels, info.adx.sample_rate, s->ring,
         fill, s) < 0)
         return errno ? errno : EIO;
-    if(snd_retained_pcm_start(s->device) < 0)
+    uint8_t tl = s->gain_enabled ? legacy_gain_tl(volume) : 0;
+    int started = s->gain_enabled ? snd_retained_pcm_start_with_tl(s->device, tl, tl) :
+        snd_retained_pcm_start(s->device);
+    if(started < 0) {
+        s->close_pending = s->gain_enabled;
         return fail(s, errno);
+    }
     int error = commit_fill(s);
     if(error)
         return error;
@@ -219,6 +303,11 @@ int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
     s->started = true;
 
     error = observe(s, &clock);
+    if(!s->fault && s->gain_enabled) {
+        s->gain_tl = tl;
+        s->gain_applied = volume;
+        s->gain_valid = true;
+    }
     return error == EAGAIN && !s->fault ? 0 : error;
 }
 
@@ -232,6 +321,9 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
     if(!s->started)
         return EINVAL;
 
+    int error = begin_gain(s);
+    if(error)
+        return fail(s, error);
     int retry = 0;
     if(snd_retained_pcm_poll(s->device) < 0) {
         if(errno != EAGAIN || s->copied)
@@ -246,7 +338,10 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
     if(snd_retained_pcm_query(s->device, s->sealed || s->status.committed_frames ?
         SOURCE_GENERATION : 0, &clock) < 0)
         return fail(s, errno);
-    int error = observe(s, &clock);
+    error = settle_gain(s);
+    if(error)
+        return fail(s, error);
+    error = observe(s, &clock);
     return error ? error : retry;
 }
 
@@ -263,6 +358,14 @@ int kosdec_sfd_audio_stream_stop(struct kosdec_sfd_audio_stream *s, uint32_t tim
         return EINVAL;
     s->stopping = true;
     invalidate_clock(s);
+    s->gain_valid = false;
+    if(s->close_pending) {
+        if(snd_retained_pcm_close(s->device) == 0)
+            s->device = NULL;
+        else if(errno != EBUSY)
+            return errno ? errno : EIO;
+        s->close_pending = false;
+    }
     if(s->device && snd_retained_pcm_stop(s->device, timeout) < 0)
         return errno ? errno : EIO;
     s->device = NULL;

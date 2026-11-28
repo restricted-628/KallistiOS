@@ -42,7 +42,7 @@ BUILD ?= .build/ordinary-stereo$(FLYCAST_RESTART_SUFFIX)$(ORDINARY_TL_SUFFIX)$(i
 $(BUILD)/sh4/player.o: PRIVATE_ORDINARY_FLAGS = -DMEDIA_ADX_ORDINARY_STEREO -I"$(ORDINARY_PCM16_INCLUDE)"
 ifeq ($(ADX_ORDINARY_TL),1)
 $(BUILD)/sh4/player.o: PRIVATE_ORDINARY_FLAGS += -DMEDIA_ADX_ORDINARY_TL
-$(BUILD)/sh4/player.o: src/adx_legacy_gain_table.h $(ORDINARY_PCM16_INCLUDE)/snd_ordinary_pcm16.h
+$(BUILD)/sh4/player.o: src/adx_gain_internal.h src/adx_legacy_gain_table.h $(ORDINARY_PCM16_INCLUDE)/snd_ordinary_pcm16.h
 endif
 ifeq ($(ADX_FLYCAST_ORDINARY_RESTART),1)
 $(BUILD)/sh4/player.o: PRIVATE_ORDINARY_FLAGS += -DMEDIA_ADX_FLYCAST_RESTART
@@ -57,7 +57,7 @@ ifneq ($(filter 1,$(ADX_RETAINED_GAIN) $(ADX_RETAINED_START_TL)),)
 ifneq ($(ADX_RETAINED_CLOCK),1)
 $(error ADX_RETAINED_GAIN and ADX_RETAINED_START_TL require ADX_RETAINED_CLOCK=1)
 endif
-RETAINED_GAIN_DEPS = src/adx_legacy_gain_table.h
+RETAINED_GAIN_DEPS = src/adx_gain_internal.h src/adx_legacy_gain_table.h
 endif
 ifeq ($(ADX_RETAINED_START_TL),1)
 BUILD ?= .build/retained-start-tl$(if $(filter 1,$(ADX_RETAINED_GAIN)),-gain)

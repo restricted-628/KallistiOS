@@ -1,6 +1,8 @@
 /* Controlled output transport for the same adapter linked against Audio on SH-4. */
 #include "audio_stream_mock.h"
 #include "snd_retained_pcm.h"
+#include "snd_retained_gain.h"
+#include "snd_retained_start_tl.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -14,7 +16,8 @@ static struct snd_retained_pcm {
     unsigned channels, half, bank, real[2];
     uint64_t played, written;
     int first_error;
-    bool sealed;
+    bool sealed, attempted;
+    snd_retained_gain_status_t gain;
 } device;
 
 static int error(int code) {
@@ -72,10 +75,57 @@ static void stage(snd_retained_pcm_t *pcm, unsigned bank, bool accept) {
 
 int snd_retained_pcm_start(snd_retained_pcm_t *pcm) {
     assert(pcm == &device);
+    pcm->attempted = true;
     stage(pcm, 0, true);
     stage(pcm, 1, !mock.start_error);
     if(mock.start_error)
         return error(pcm->first_error = EIO);
+    return 0;
+}
+
+int snd_retained_pcm_start_with_tl(snd_retained_pcm_t *pcm, unsigned left, unsigned right) {
+    assert(left == right && left <= 255 && pcm->channels == 1);
+    if(mock.gain_unsupported)
+        return error(ENOTSUP);
+    mock.start_tl = left;
+    return snd_retained_pcm_start(pcm);
+}
+
+int snd_retained_pcm_gain_begin(snd_retained_pcm_t *pcm, unsigned left,
+    unsigned right, uint64_t *request) {
+    assert(pcm == &device && pcm->attempted && left == right && left <= 255);
+    if(mock.gain_defer) {
+        mock.gain_defer = false;
+        return error(EAGAIN);
+    }
+    ++mock.gain_begins;
+    *request = pcm->gain.request + 1;
+    pcm->gain = (snd_retained_gain_status_t) {
+        .request = *request, .epoch = 71, .session = 17,
+        .state = SND_RETAINED_GAIN_PENDING, .requested_tl = {left, 0}
+    };
+    return 0;
+}
+
+int snd_retained_pcm_gain_status(const snd_retained_pcm_t *pcm, uint64_t request,
+    snd_retained_gain_status_t *out) {
+    assert(pcm == &device && pcm->gain.request == request);
+    *out = pcm->gain;
+    if(mock.gain_stale)
+        ++out->epoch;
+    return 0;
+}
+
+int snd_retained_pcm_close(snd_retained_pcm_t *pcm) {
+    assert(pcm == &device && pcm->fill);
+    ++mock.gain_closes;
+    if(pcm->attempted)
+        return error(EBUSY);
+    if(mock.gain_close_retry) {
+        mock.gain_close_retry = false;
+        return error(ETIMEDOUT);
+    }
+    pcm->fill = NULL;
     return 0;
 }
 
@@ -90,6 +140,15 @@ int snd_retained_pcm_poll(snd_retained_pcm_t *pcm) {
             pcm->first_error = code;
         }
         return error(code);
+    }
+    if(pcm->gain.request && pcm->gain.state == SND_RETAINED_GAIN_PENDING) {
+        if(mock.gain_delay) {
+            --mock.gain_delay;
+            return 0;
+        }
+        pcm->gain.state = SND_RETAINED_GAIN_APPLIED;
+        pcm->gain.applied = pcm->gain.admitted = pcm->gain.acknowledged = SND_RETAINED_GAIN_LEFT;
+        mock.live_tl = pcm->gain.acknowledged_tl[0] = pcm->gain.requested_tl[0];
     }
     if(mock.hold_playback)
         return 0;
@@ -112,7 +171,8 @@ int snd_retained_pcm_query(const snd_retained_pcm_t *pcm, uint64_t generation,
     *out = (snd_retained_pcm_snapshot_t) {
         .epoch = mock.wrong_identity ? 72 : 71, .session = 17, .generation = generation,
         .source_frames = pcm->played, .next_source_frame = pcm->played,
-        .valid = !pcm->first_error && !mock.clock_unqualified,
+        .valid = !pcm->first_error && !mock.clock_unqualified &&
+            (!pcm->gain.request || pcm->gain.state != SND_RETAINED_GAIN_PENDING),
         .first_error = pcm->first_error, .source_output_end = pcm->sealed && pcm->played == pcm->written
     };
     return 0;

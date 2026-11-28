@@ -40,6 +40,18 @@ struct kosdec_sfd_audio_stream *kosdec_sfd_audio_stream_init(
    EAGAIN means the producer needs compressed bytes or room in the PCM ring. */
 int kosdec_sfd_audio_stream_decode(struct kosdec_sfd_audio_stream *stream);
 
+/* Opt into checked device volume before start. This profile covers
+   mono 44.1 kHz with an 8192-frame ring and requires observed raw TL
+   support. A combined player continues to use its normal volume request
+   setter. The start and poll calls apply the request on the owner. */
+int kosdec_sfd_audio_stream_enable_gain(struct kosdec_sfd_audio_stream *stream);
+
+/* Last checked volume setting for the active lease. This is historical
+   while a newer request is pending. No device access. False leaves the
+   output untouched. */
+bool kosdec_sfd_audio_stream_get_applied_volume(const struct kosdec_sfd_audio_stream *stream,
+    int *tenths_db);
+
 /* Start after the PCM FIFO contains a full device ring or a finite shorter
    record has decoded. EAGAIN before lease acquisition asks for more decode.
    A presenter requires a first C0 PTS. Initialize the KOS sound runtime

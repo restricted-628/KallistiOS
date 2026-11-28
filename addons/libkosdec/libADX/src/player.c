@@ -41,8 +41,7 @@ static int flycast_discard(struct kosdec_adx_player *, int32_t, int32_t *);
 #include "snd_retained_start_tl.h"
 #endif
 #if defined(MEDIA_ADX_RETAINED_GAIN) || defined(MEDIA_ADX_RETAINED_START_TL) || defined(MEDIA_ADX_ORDINARY_TL)
-#include "adx_legacy_gain_table.h"
-static uint8_t legacy_gain_tl(int32_t requested);
+#include "adx_gain_internal.h"
 #endif
 #include "adx_pitch.h"
 #include <kos/timer.h>
@@ -2308,18 +2307,6 @@ int media_adx_player_start_compat_in_service(struct kosdec_adx_player *p) {
     return start_source(p);
 }
 
-#if defined(MEDIA_ADX_RETAINED_GAIN) || defined(MEDIA_ADX_RETAINED_START_TL) || defined(MEDIA_ADX_ORDINARY_TL)
-static uint8_t legacy_gain_tl(int32_t requested) {
-    const unsigned magnitude = requested < -999 ? 999 : requested < 0 ? (unsigned)-requested : 0;
-    size_t lo = 0, hi = sizeof(legacy_gain_ranges) / sizeof(legacy_gain_ranges[0]);
-    while(lo + 1 < hi) {
-        size_t middle = lo + (hi - lo) / 2;
-        if(legacy_gain_ranges[middle].first > magnitude) hi = middle;
-        else lo = middle;
-    }
-    return legacy_gain_ranges[lo].tl;
-}
-#endif
 
 static int16_t attenuation_halfword(int32_t requested) {
     uint16_t raw = (uint16_t)requested;

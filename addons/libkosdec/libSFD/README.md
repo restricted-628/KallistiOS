@@ -720,6 +720,15 @@ uses qualified fields for nominal audio synchronization, and completes
 after the pictures drain. After checked stop the request carries to the
 next bind and can be changed before that bind.
 
+For mono 44.1 kHz audio with an 8192-frame device ring, use
+`kosdec_sfd_audio_stream_enable_gain` before starting the stream. The
+checked Audio backend applies initial and live attenuation. Use
+`kosdec_sfd_playback_request_volume` to set the request and
+`kosdec_sfd_audio_stream_get_applied_volume` to read the last confirmed
+setting. A pending live request may temporarily withhold audio clock
+qualification while the device updates its play-position observations.
+This profile requires raw total-level support in the sound firmware.
+
 Use the six-picture fixture generator with `--audio-frames 5003` to
 exercise trailing video. Run `make playback-test AV_FIXTURES=path
 AV_TAIL_FIXTURES=path/to/short-audio-fixture` for the combined host checks.

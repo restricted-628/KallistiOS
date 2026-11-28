@@ -13,6 +13,9 @@ struct sfd_stream_mock {
     bool fill_before_error, wrong_identity, stop_timeout, start_error, clock_unqualified;
     bool hold_playback;
     unsigned opens, seals;
+    unsigned gain_begins, gain_delay, gain_closes;
+    unsigned start_tl, live_tl;
+    bool gain_unsupported, gain_defer, gain_stale, gain_close_retry;
 };
 
 extern struct sfd_stream_mock mock;
