@@ -10,6 +10,11 @@ Do not copy private conversation transcripts or research into this file.
 examples and verified limits. Keep proprietary reference comparisons and research on
 external titles out of public prose. Retain contributor credits and required notices.
 
+**Movie playback (2026-11-28):** Keep libSFD independently buildable. Video-only
+clients need not link libADX; applications that use synchronized audio opt in.
+Count a requested device setting as applied only after the backend confirms
+it. The current checkpoint does not establish end-to-end movie readiness.
+
 ## D01 — Development and contribution boundaries
 
 **Accepted:** Keep integrated master for experimental development. Slow upstream

@@ -3,7 +3,7 @@
 KOSdec groups independently linkable Dreamcast media components:
 
 - `libADX`: ADX codec and Dreamcast middleware for KOS Experimental.
-- `libSFD`: preserved bounded video-only prototype and standalone OIX/AMX player.
+- `libSFD`: managed movie input, video decoding and presentation, with optional synchronized ADX playback.
 - `libAHX`: incremental mono AHX decoding and streaming PCM16.
 - `libAFS`: bounded archive reader, resident partition lookup, sparse overlays and host authoring.
 - `libACX`: ordinal archive reader, plus host packing and extraction tools.
@@ -59,7 +59,7 @@ No aggregate addon build defaults are changed.
 See [libADX's contract](libADX/README.md) before using it. The public API is
 experimental, namespaced `kosdec_adx_*`, and is not a legacy ABI replacement.
 
-The opt-in [libSFD prototype](libSFD/README.md) builds independently with
+The opt-in [libSFD player](libSFD/README.md) builds independently with
 `make -C libSFD sh4`; it does not change the ADX-first default targets.
 
 The opt-in [libAHX decoder](libAHX/README.md) builds with

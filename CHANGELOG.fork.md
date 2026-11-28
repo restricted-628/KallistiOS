@@ -6,6 +6,21 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-11-28 — Managed SFD playback
+
+- The opt-in movie player now supports incremental file and queue input,
+  synchronized video and audio, and managed texture presentation. The
+  [coverage ledger](addons/libkosdec/libSFD/COMPLETION.md) records 72
+  implemented operations, 11 partial, four awaiting an applicability
+  decision, and one verified no-op.
+- Named input recognizes raw MPEG video and mixed program streams. Linked
+  raw-video playlists can mix VFS and direct ISO9660 files and archive
+  members without restarting the timeline. Linked program-stream audio
+  and mounted playback remain unqualified.
+- An optional 44.1 kHz mono stream can start at a requested attenuation and
+  confirm live volume changes through the retained playback backend. Stereo
+  gain, device pan and on-target verification of combined A/V remain open.
+
 ## 2026-11-28 — Storage, platform, renderer and toolchain fixes
 
 - Direct GD-ROM now orders command acknowledgements and interrupt clears;
