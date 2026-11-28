@@ -114,7 +114,7 @@ static void pvr_render_lists(void) {
        pvr_state.scene_render_id) || (pvr_state.multipass &&
        pvr_state.multipass->dma_chain_active)))
         return;
-    if(pvr_state.ta_busy
+    if(pvr_state.valid && pvr_state.ta_busy
        && !pvr_state.render_busy
        && (!pvr_state.render_completed || pvr_state.curr_to_texture)
        && pvr_registration_is_final()
@@ -276,6 +276,7 @@ void pvr_int_handler(uint32_t code, void *data) {
             status_changed = true;
             break;
         case ASIC_EVT_PVR_RENDERDONE_TSP:
+            pvr_rtt_restore_pack_mode();
             if(pvr_state.active_render_id != PVR_RENDER_ID_INVALID) {
                 pvr_state.completed_render_id = pvr_state.active_render_id;
 

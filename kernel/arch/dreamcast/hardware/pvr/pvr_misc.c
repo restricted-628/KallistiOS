@@ -486,6 +486,19 @@ void pvr_continue_ta_pass(size_t next_pass) {
     pvr_status_advance();
 }
 
+#define FB_PACK_MODE_MASK GENMASK(2, 0)
+#define FB_PACK_MODE_RGB565 1u
+#define FB_PACK_MODE_RGB888 4u
+
+void pvr_rtt_restore_pack_mode(void) {
+    if(pvr_state.rtt_saved_pack_mode) {
+        uint32_t cfg = PVR_GET(PVR_FB_CFG_2);
+        PVR_SET(PVR_FB_CFG_2, (cfg & ~FB_PACK_MODE_MASK) |
+                pvr_state.rtt_saved_pack_mode);
+        pvr_state.rtt_saved_pack_mode = 0;
+    }
+}
+
 /* Begin a render operation that has been queued completely (i.e., the
    opposite of ta_target) */
 void pvr_begin_queued_render(void) {
@@ -554,11 +567,19 @@ void pvr_begin_queued_render(void) {
 
     if(!pvr_state.curr_to_texture)
         PVR_SET(PVR_RENDER_MODULO, (pvr_state.w * vid_pmode_bpp[vid_mode->pm]) / 8);
-    else
+    else {
         PVR_SET(PVR_RENDER_MODULO, pvr_state.to_txr_rp);
 
-    // XXX Do we _really_ need this every time?
-    // SETREG(PVR_FB_CFG_2, 0x00000009);        /* Alpha mode */
+        /* RTT targets have a 16-bit pitch. Preserve an existing 16-bit
+           pack mode and use RGB565 when the display uses RGB888 or wider. */
+        const uint32_t cfg = PVR_GET(PVR_FB_CFG_2);
+        const uint32_t pack_mode = cfg & FB_PACK_MODE_MASK;
+        if(pack_mode >= FB_PACK_MODE_RGB888) {
+            pvr_state.rtt_saved_pack_mode = pack_mode;
+            PVR_SET(PVR_FB_CFG_2, (cfg & ~FB_PACK_MODE_MASK) | FB_PACK_MODE_RGB565);
+        }
+    }
+
     PVR_SET(PVR_ISP_START, PVR_ISP_START_GO);   /* Start render */
 }
 

@@ -376,9 +376,13 @@ int pvr_shutdown(void) {
     genwait_wake_all((void *)&pvr_state.completed_render_id);
     genwait_wake_all((void *)&pvr_state.displayed_render_id);
 
-    /* Stop anything that might be going on */
-    PVR_SET(PVR_RESET, PVR_RESET_ALL);
-    PVR_SET(PVR_RESET, PVR_RESET_NONE);
+    /* Stop the CORE before restoring a format borrowed by an active RTT. */
+    {
+        irq_disable_scoped();
+        PVR_SET(PVR_RESET, PVR_RESET_ALL);
+        PVR_SET(PVR_RESET, PVR_RESET_NONE);
+        pvr_rtt_restore_pack_mode();
+    }
 
     /* Unhook any int handlers */
     vblank_handler_remove(pvr_state.vbl_handle);

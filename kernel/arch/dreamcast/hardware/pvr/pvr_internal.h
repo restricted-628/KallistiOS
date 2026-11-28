@@ -266,6 +266,9 @@ typedef struct {
     // True if the frame processed by the CORE is rendered to a texture
     bool    was_to_texture;
 
+    // Display pack mode temporarily replaced by RGB565 during RTT, or zero.
+    uint32_t rtt_saved_pack_mode;
+
     // Render pitch for to-texture mode for the current frame
     int     to_txr_rp;
 
@@ -373,6 +376,7 @@ void pvr_continue_ta_pass(size_t next_pass);
 
 /* Begin a render operation that has been queued completely */
 void pvr_begin_queued_render(void);
+void pvr_rtt_restore_pack_mode(void);
 
 /* Generate synthetic polygon headers for the given list type (to submit
    blank lists that the user forgot) */
