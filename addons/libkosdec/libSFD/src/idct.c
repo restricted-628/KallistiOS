@@ -86,12 +86,75 @@ int kosdec_sfd_private_idct_batch_f32(const float *coeff, float *residual, size_
     return idct_batch(coeff, residual, count, 1);
 }
 
+#ifdef MEDIA_MPEG_IDCT_TEST
+static kosdec_sfd_private_idct_fn test_dense;
+
+void kosdec_sfd_test_idct_override(kosdec_sfd_private_idct_fn transform) {
+    test_dense = transform;
+}
+
+/* Orthonormal one-dimensional IDCT weights for output positions 0, 2, 4, 6.
+   Each non-DC coefficient is cos((2*x+1)*k*pi/16)/2. Reflect the odd terms
+   to obtain the complementary positions. */
+#define N0 0.35355339059327376220f
+#define N1 0.49039264020161522456f
+#define N2 0.46193976625564337806f
+#define N3 0.41573480615127261854f
+#define N5 0.27778511650980111237f
+#define N6 0.19134171618254488586f
+#define N7 0.09754516100806413392f
+static const shz_mat4x4_t normalized_even = { .elem = {
+    N0, N0, N0, N0, N0, -N0, N0, -N0, N2, -N6, -N2, N6, N6, N2, -N6, -N2
+} };
+static const shz_mat4x4_t normalized_odd = { .elem = {
+    N1, N5, -N7, -N3, N3, -N1, N5, N7, N5, N7, -N3, N1, N7, N3, N1, N5
+} };
+
+static void normalized_pass(const float *input, float *transpose) {
+    shz_vec4_t even[8];
+    shz_xmtrx_load_4x4(&normalized_even);
+    for(unsigned y = 0; y < 8; ++y) {
+        const float *p = input + 8 * y;
+        even[y] = shz_xmtrx_transform_vec4(shz_vec4_init(p[0], p[4], p[2], p[6]));
+    }
+    shz_xmtrx_load_4x4(&normalized_odd);
+    for(unsigned y = 0; y < 8; ++y) {
+        const float *p = input + 8 * y;
+        shz_vec4_t odd = shz_xmtrx_transform_vec4(shz_vec4_init(p[1], p[3], p[5], p[7]));
+        const float e[] = {even[y].x, even[y].y, even[y].z, even[y].w};
+        const float o[] = {odd.x, odd.y, odd.z, odd.w};
+        for(unsigned i = 0; i < 4; ++i) {
+            transpose[16 * i + y] = e[i] + o[i];
+            transpose[8 * (7 - 2 * i) + y] = e[i] - o[i];
+        }
+    }
+}
+
+void kosdec_sfd_test_idct_normalized_f32(const float *coeff, float *residual) {
+    shz_mat4x4_t saved;
+    float transpose[64];
+    shz_xmtrx_store_4x4(&saved);
+    normalized_pass(coeff, transpose);
+    normalized_pass(transpose, residual);
+    shz_xmtrx_load_4x4(&saved);
+    for(unsigned i = 0; i < 64; ++i)
+        residual[i] = shz_truncf(residual[i] + 512.5f) - 512.0f;
+}
+#endif
+
 int kosdec_sfd_private_idct_block_f32(const float *coeff, float *residual,
                                      enum kosdec_sfd_idct_class kind) {
     if(!coeff || !residual || (unsigned)kind > KOSDEC_SFD_IDCT_DENSE)
         return -1;
-    if(kind == KOSDEC_SFD_IDCT_DENSE)
+    if(kind == KOSDEC_SFD_IDCT_DENSE) {
+#ifdef MEDIA_MPEG_IDCT_TEST
+        if(test_dense) {
+            test_dense(coeff, residual);
+            return 0;
+        }
+#endif
         return kosdec_sfd_private_idct_batch_f32(coeff, residual, 1);
+    }
 
     /* Both passes have a constant DC basis. The validated coefficient
        domain makes this scale exact, with the same bias and truncation

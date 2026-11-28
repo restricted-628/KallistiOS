@@ -1,0 +1,51 @@
+#ifndef KOSDEC_SFD_PVR_INTERNAL_H
+#define KOSDEC_SFD_PVR_INTERNAL_H
+
+#include <kosdec/sfd_pvr_scene.h>
+#include "mpeg_internal.h"
+
+enum { SFD_PVR_TEXTURE_WIDTH = 512, SFD_PVR_TEXTURE_HEIGHT = 256,
+       SFD_PVR_MASK_SIZE = 512 };
+
+static inline bool sfd_pvr_picture_blend(enum kosdec_sfd_blend blend) {
+    return blend == KOSDEC_SFD_BLEND_ALPHA3 || blend == KOSDEC_SFD_BLEND_ALPHA5 ||
+        blend == KOSDEC_SFD_BLEND_MATTE || blend == KOSDEC_SFD_BLEND_HELD_MASK;
+}
+
+static inline bool sfd_pvr_masked_blend(enum kosdec_sfd_blend blend) {
+    return blend == KOSDEC_SFD_BLEND_LUMA || blend == KOSDEC_SFD_BLEND_ALPHA256 ||
+        sfd_pvr_picture_blend(blend);
+}
+
+static inline unsigned sfd_pvr_texture_width(enum kosdec_sfd_picture_profile profile) {
+    return profile == KOSDEC_SFD_PICTURE_FULL_ALPHA ? sfd_picture_layout(profile).width :
+        SFD_PVR_TEXTURE_WIDTH;
+}
+
+static inline unsigned sfd_pvr_mask_width(enum kosdec_sfd_picture_profile profile) {
+    return profile == KOSDEC_SFD_PICTURE_FULL_ALPHA ? sfd_picture_layout(profile).width :
+        SFD_PVR_MASK_SIZE;
+}
+
+struct sfd_pvr_resources;
+struct sfd_pvr_resource_layout {
+    size_t state, surfaces, textures, slots, matte, held_mask, mask_bytes;
+    bool reserve_matte, reserve_held_mask;
+};
+
+bool sfd_pvr_resource_layout(struct kosdec_sfd_workspace_requirements *work,
+    const struct kosdec_sfd_title_config *config, struct sfd_pvr_resource_layout *layout);
+struct sfd_pvr_resources *sfd_pvr_resource_create(void *memory,
+    const struct sfd_pvr_resource_layout *layout, struct kosdec_sfd_pvr_scene *scene,
+    size_t count, enum kosdec_sfd_picture_profile profile, struct kosdec_sfd_render_backend *backend);
+void sfd_pvr_resource_release(struct sfd_pvr_resources *resources);
+bool sfd_pvr_resource_set_blend(struct sfd_pvr_resources *resources, enum kosdec_sfd_blend blend);
+
+bool sfd_pvr_resource_set_matte(struct sfd_pvr_resources *resources,
+    const void *pixels, size_t bytes);
+bool sfd_pvr_resource_set_luma_table(struct sfd_pvr_resources *resources, const float *alpha);
+
+bool sfd_pvr_resource_set_alpha3_table(struct sfd_pvr_resources *resources,
+    unsigned bank, const float *alpha);
+
+#endif

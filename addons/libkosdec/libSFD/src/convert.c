@@ -1,4 +1,7 @@
 #include <kosdec/sfd_video.h>
+
+#include "convert_internal.h"
+#include "mpeg_internal.h"
 #include <stdio.h>
 
 #include <sh4zam/shz_matrix.h>
@@ -59,20 +62,36 @@ void kosdec_sfd_overlay(uint16_t *pixels, unsigned decoded,
     snprintf(line, sizeof(line), "DECODE FPS %s TARGET 30", decode);
     text_line(pixels, 10, line);
 }
-void kosdec_sfd_rgb565(const uint8_t *planes, uint16_t *pixels) {
-    const uint8_t *cb = planes + 320 * 240, *cr = cb + 160 * 120;
+void sfd_rgb565_frame(const struct kosdec_sfd_mpeg_frame *frame, uint16_t *pixels,
+    size_t stride, const uint8_t *display_y) {
     shz_mat4x4_t saved;
     shz_xmtrx_store_4x4(&saved);
     shz_xmtrx_load_4x4(&color_matrix);
-    for(unsigned y = 0; y < 240; ++y) {
-        for(unsigned x = 0; x < 320; ++x) {
-            unsigned c = (y / 2) * 160 + x / 2;
+    const struct sfd_picture_layout layout = sfd_picture_layout(frame->profile);
+    uint8_t remapped[KOSDEC_SFD_MPEG_WIDTH];
+    for(unsigned y = 0; y < layout.height; ++y) {
+        const uint8_t *row = frame->y + y * layout.width;
+        if(display_y) {
+            for(unsigned x = 0; x < layout.width; ++x)
+                remapped[x] = display_y[row[x]];
+            row = remapped;
+        }
+        for(unsigned x = 0; x < layout.width; ++x) {
+            unsigned c = (y / 2) * (layout.width / 2) + x / 2;
             shz_vec4_t rgb = shz_xmtrx_transform_vec4(shz_vec4_init(
-                (float)planes[y * 320 + x] - 16.0f,
-                (float)cb[c] - 128.0f, (float)cr[c] - 128.0f, 1.0f));
+                (float)row[x] - 16.0f,
+                (float)frame->cb[c] - 128.0f, (float)frame->cr[c] - 128.0f, 1.0f));
             unsigned r = channel(rgb.x), g = channel(rgb.y), b = channel(rgb.z);
-            pixels[y * 320 + x] = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+            pixels[y * stride + x] = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
         }
     }
     shz_xmtrx_load_4x4(&saved);
+}
+
+void kosdec_sfd_rgb565(const uint8_t *planes, uint16_t *pixels) {
+    const size_t luma = 320u * 240u;
+    const struct kosdec_sfd_mpeg_frame frame = {
+        .y = planes, .cb = planes + luma, .cr = planes + luma + luma / 4u
+    };
+    sfd_rgb565_frame(&frame, pixels, 320, NULL);
 }

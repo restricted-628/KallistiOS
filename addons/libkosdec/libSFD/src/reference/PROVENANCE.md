@@ -28,6 +28,19 @@ Local changes for the bounded test consumer:
   through the synchronous test context. Out-of-range coefficient scan positions,
   zero motion f_code and incomplete pictures report errors instead of silently
   completing. This is not a full malformed-stream hardening audit.
+- The optional B-picture skip advances to the next picture boundary
+  without macroblock reconstruction or reference rotation. The caller can
+  supply a timestamp cutoff or enable a full-frame zero-motion slice check
+  using the snapshot's MPEG syntax reader. The adapter keeps coded timing
+  consumption separate from decoded and skipped totals. Adaptive discards
+  also support I/P with reference recovery. The skip decision precedes
+  reference rotation. The caller-owned stream records closed-group
+  boundaries as it admits the coded data. The title controller may also
+  supply selected-clock observations. Reference prediction in the adapter
+  tracks available MPEG picture timestamps outside the MPEG snapshot.
+  An adaptive program-stream picture can use an MPEG time-code estimate
+  when PES omits its timestamp. The adapter computes that estimate from
+  the GOP and temporal reference, then supplies it before reconstruction.
 - Signed full-pixel motion-vector doubling uses multiplication instead of a
   left shift, avoiding undefined behavior for negative values.
 
@@ -51,6 +64,8 @@ Float32 numerical-path amendment (independent implementation):
   floors. Byte reference storage and integer motion addressing remain; no
   fractional samples feed subsequent reference pictures. Reconstruction adds
   rounded float residuals and clips before final byte storage.
+- Optional decoder controls choose diagonal two-sample B prediction and
+  subtract 16 from intra luma before clipping. Both are local adaptations.
 - The float-output IDCT dependency is separately reviewed. Its precise output
   rule is legacy binary32 signed-half bias then truncation, not universally
   mathematical nearest/ties-away. The new consumer requires integral float
@@ -65,3 +80,9 @@ license/upstream identity remains unchanged. No proprietary routines/tables
 were transplanted. Test oracles preserve integer arithmetic independently.
 
 Packaging amendment: the pinned adapted header is unchanged except for trailing-whitespace normalization and that all `plm_*` identifiers are mechanically prefixed `kosdec_sfd_private_plm_*` to avoid collisions with independently linked PL_MPEG. No algorithm change. The decoder and original math helpers receive KOSdec-specific symbol names and installed headers.
+
+Streaming amendment: the video-buffer instance supplies the work, error and
+frame allocation context. An explicit end signal survives compressed-buffer
+compaction. The adapter validates complete picture boundaries before resuming
+decode and tracks coded pictures separately from emitted display frames. The
+existing float reconstruction and reference-frame ordering are preserved.

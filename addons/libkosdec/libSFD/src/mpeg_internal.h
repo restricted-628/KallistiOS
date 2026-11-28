@@ -1,0 +1,71 @@
+#ifndef KOSDEC_SFD_MPEG_INTERNAL_H
+#define KOSDEC_SFD_MPEG_INTERNAL_H
+
+#include <kosdec/sfd.h>
+#include <kosdec/sfd_mpeg.h>
+
+struct sfd_picture_layout {
+    uint16_t width, height, coded_height;
+};
+
+static inline struct sfd_picture_layout sfd_picture_layout(enum kosdec_sfd_picture_profile profile) {
+    switch(profile) {
+    case KOSDEC_SFD_PICTURE_320X240:
+        return (struct sfd_picture_layout){KOSDEC_SFD_MPEG_WIDTH,
+            KOSDEC_SFD_MPEG_HEIGHT, KOSDEC_SFD_MPEG_HEIGHT};
+    case KOSDEC_SFD_PICTURE_FULL_ALPHA:
+        return (struct sfd_picture_layout){256, 256, 512};
+    }
+    return (struct sfd_picture_layout){0};
+}
+
+static inline bool sfd_mpeg_coded_capacity_valid(size_t bytes) {
+    return bytes >= 140 && bytes <= SIZE_MAX / 8;
+}
+
+/* Convert an MPEG-1 GOP time code and coded temporal reference to
+   the native 90 kHz timeline. An invalid or unsupported code leaves pts
+   untouched. The 29.97 domain uses the milliframe timing scale. */
+static inline bool sfd_mpeg_timecode_ticks(uint32_t gop, unsigned temporal_ref,
+    unsigned rate, uint64_t *pts) {
+    const unsigned hours = (gop >> 26) & 31u;
+    const unsigned minutes = (gop >> 20) & 63u;
+    const unsigned seconds = (gop >> 13) & 63u;
+    const unsigned picture = (gop >> 7) & 63u;
+    if((rate != 4 && rate != 5) || !(gop & (UINT32_C(1) << 19)) ||
+       hours > 23 || minutes > 59 || seconds > 59 || picture > 29 || temporal_ref > 1023)
+        return false;
+
+    unsigned minutes_total = 60u * hours + minutes;
+    unsigned frames = (60u * minutes_total + seconds) * 30u + picture + temporal_ref;
+    if(rate == 4 && (gop >> 31))
+        frames -= 2u * (minutes_total - minutes_total / 10);
+    /* 90000000 / 29970 is exactly 3003 + 1/333 ticks per picture. */
+    *pts = rate == 4 ? UINT64_C(3003) * frames + frames / 333 : UINT64_C(3000) * frames;
+    return true;
+}
+
+/* The player supplies contiguous E0 spans and advances offset by consumed
+   bytes on a partial write. Do not mix packet and raw writes on a stream. */
+enum kosdec_sfd_mpeg_stream_result kosdec_sfd_private_mpeg_write_packet(
+    struct kosdec_sfd_mpeg_stream *stream, const struct kosdec_sfd_packet *packet,
+    size_t *consumed);
+
+bool kosdec_sfd_private_mpeg_set_skip_before_pts(struct kosdec_sfd_mpeg_stream *,
+    bool enabled, uint64_t pts);
+bool kosdec_sfd_private_mpeg_set_adaptive_skip(struct kosdec_sfd_mpeg_stream *,
+    bool qualified, uint64_t pts, unsigned max_consecutive, bool forecast);
+bool kosdec_sfd_private_mpeg_set_skip_empty_b(struct kosdec_sfd_mpeg_stream *, bool enabled);
+size_t kosdec_sfd_private_mpeg_skipped_pictures(const struct kosdec_sfd_mpeg_stream *);
+
+/* Raw MPV clips use one of two rates and a caller-owned timeline base. */
+void kosdec_sfd_private_mpv_timeline(struct kosdec_sfd_mpeg_stream *stream, uint64_t start);
+uint64_t kosdec_sfd_private_mpv_next_pts(const struct kosdec_sfd_mpeg_stream *stream);
+
+enum kosdec_sfd_mpeg_stream_result kosdec_sfd_private_mpv_write_segment(
+    struct kosdec_sfd_mpeg_stream *, const uint8_t *, size_t, size_t *consumed);
+
+enum { KOSDEC_SFD_MPV_METADATA_BYTES = 1028 };
+#define KOSDEC_SFD_MPV_METADATA_MARKER "SofdecVideoStream for Dreamcast"
+
+#endif

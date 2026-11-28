@@ -24,4 +24,12 @@ int kosdec_sfd_private_idct_block_f32(const float *coeff, float *residual,
 /* Alternate two-matrix kernel for one block in the batch_f32 domain.
    Used by fixture comparisons. Preserves caller XMTRX. */
 void kosdec_sfd_private_idct_dual_f32(const float *coeff, float *residual);
+
+#ifdef MEDIA_MPEG_IDCT_TEST
+typedef void (*kosdec_sfd_private_idct_fn)(const float *, float *);
+/* Test binaries alone can replace the dense transform. Zero and DC still
+   use the production shortcuts. NULL selects the production default. */
+void kosdec_sfd_test_idct_override(kosdec_sfd_private_idct_fn transform);
+void kosdec_sfd_test_idct_normalized_f32(const float *coeff, float *residual);
+#endif
 #endif

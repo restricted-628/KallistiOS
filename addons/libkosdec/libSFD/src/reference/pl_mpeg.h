@@ -206,6 +206,7 @@ typedef struct {
 	kosdec_sfd_private_plm_plane_t y;
 	kosdec_sfd_private_plm_plane_t cr;
 	kosdec_sfd_private_plm_plane_t cb;
+	struct kosdec_sfd_mpeg_timing timing; // Local: follows these planes through display reordering.
 } kosdec_sfd_private_plm_frame_t;
 
 
@@ -1384,6 +1385,8 @@ enum kosdec_sfd_private_plm_buffer_mode {
 };
 
 struct kosdec_sfd_private_plm_buffer_t {
+	struct context *context; // Local: decoder work and error ownership.
+	int end_signaled;
 	size_t bit_index;
 	size_t capacity;
 	size_t length;
@@ -1669,16 +1672,16 @@ int kosdec_sfd_private_plm_buffer_has(kosdec_sfd_private_plm_buffer_t *self, siz
 		}
 	}
 
-	if (self->total_size != 0 && self->length == self->total_size) {
+	if (self->end_signaled || (self->total_size != 0 && self->length == self->total_size)) {
 		self->has_ended = TRUE;
 	}
 	return FALSE;
 }
 
 int kosdec_sfd_private_plm_buffer_read(kosdec_sfd_private_plm_buffer_t *self, int count) {
-	media_mpeg_tick();
+	media_mpeg_tick(self->context);
 	if (!kosdec_sfd_private_plm_buffer_has(self, count)) {
-		media_mpeg_fail(KOSDEC_SFD_MPEG_TRUNCATED);
+		media_mpeg_fail(self->context, KOSDEC_SFD_MPEG_TRUNCATED);
 		return 0;
 	}
 
@@ -1705,8 +1708,8 @@ void kosdec_sfd_private_plm_buffer_align(kosdec_sfd_private_plm_buffer_t *self) 
 }
 
 void kosdec_sfd_private_plm_buffer_skip(kosdec_sfd_private_plm_buffer_t *self, size_t count) {
-	media_mpeg_tick();
-	if (!kosdec_sfd_private_plm_buffer_has(self, count)) media_mpeg_fail(KOSDEC_SFD_MPEG_TRUNCATED);
+	media_mpeg_tick(self->context);
+	if (!kosdec_sfd_private_plm_buffer_has(self, count)) media_mpeg_fail(self->context, KOSDEC_SFD_MPEG_TRUNCATED);
 	self->bit_index += count;
 }
 
@@ -2769,7 +2772,7 @@ static inline uint8_t kosdec_sfd_private_plm_clamp(float n) {
 
 int kosdec_sfd_private_plm_video_decode_sequence_header(kosdec_sfd_private_plm_video_t *self);
 void kosdec_sfd_private_plm_video_init_frame(kosdec_sfd_private_plm_video_t *self, kosdec_sfd_private_plm_frame_t *frame, uint8_t *base);
-void kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t *self);
+bool kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t *self);
 void kosdec_sfd_private_plm_video_decode_slice(kosdec_sfd_private_plm_video_t *self, int slice);
 void kosdec_sfd_private_plm_video_decode_macroblock(kosdec_sfd_private_plm_video_t *self);
 void kosdec_sfd_private_plm_video_decode_motion_vectors(kosdec_sfd_private_plm_video_t *self);
@@ -2896,7 +2899,9 @@ kosdec_sfd_private_plm_frame_t *kosdec_sfd_private_plm_video_decode(kosdec_sfd_p
 		}
 		kosdec_sfd_private_plm_buffer_discard_read_bytes(self->buffer);
 
-		kosdec_sfd_private_plm_video_decode_picture(self);
+		if (kosdec_sfd_private_plm_video_decode_picture(self)) {
+			continue;
+		}
 
 		if (self->assume_no_b_frames) {
 			frame = &self->frame_backward;
@@ -3010,7 +3015,7 @@ int kosdec_sfd_private_plm_video_decode_sequence_header(kosdec_sfd_private_plm_v
 	size_t chroma_plane_size = self->chroma_width * self->chroma_height;
 	size_t frame_data_size = (luma_plane_size + 2 * chroma_plane_size);
 
-	self->frames_data = (uint8_t*)PLM_MALLOC(frame_data_size * 3);
+	self->frames_data = arena_alloc(self->buffer->context, frame_data_size * 3);
 	kosdec_sfd_private_plm_video_init_frame(self, &self->frame_current, self->frames_data + frame_data_size * 0);
 	kosdec_sfd_private_plm_video_init_frame(self, &self->frame_forward, self->frames_data + frame_data_size * 1);
 	kosdec_sfd_private_plm_video_init_frame(self, &self->frame_backward, self->frames_data + frame_data_size * 2);
@@ -3038,7 +3043,51 @@ void kosdec_sfd_private_plm_video_init_frame(kosdec_sfd_private_plm_video_t *sel
 	frame->cb.data = base + luma_plane_size + chroma_plane_size;
 }
 
-void kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t *self) {
+/* Local: one direction, no residual pattern and two zero motion codes. */
+static bool sfd_empty_b_prediction(kosdec_sfd_private_plm_buffer_t *probe) {
+	if (!kosdec_sfd_private_plm_buffer_has(probe, 8))
+		return false;
+	int type = kosdec_sfd_private_plm_buffer_read_vlc(probe, PLM_VIDEO_MACROBLOCK_TYPE_B);
+	return (type == 0x04 || type == 0x08) && kosdec_sfd_private_plm_buffer_read(probe, 2) == 3;
+}
+
+/* Local: probe a bounded coded prefix without moving the decoder cursor. */
+static bool sfd_empty_b_picture(const kosdec_sfd_private_plm_video_t *video) {
+	if (video->start_code != PLM_START_SLICE_FIRST || video->mb_size < 2)
+		return false;
+
+	kosdec_sfd_private_plm_buffer_t probe = *video->buffer;
+	probe.load_callback = NULL;
+	size_t first = probe.bit_index >> 3;
+	if (!kosdec_sfd_private_plm_buffer_has(&probe, 7))
+		return false;
+	kosdec_sfd_private_plm_buffer_skip(&probe, 5); // quantizer_scale_code
+	// No extra slice information and an initial address increment of one.
+	if (kosdec_sfd_private_plm_buffer_read(&probe, 2) != 1 || !sfd_empty_b_prediction(&probe))
+		return false;
+
+	int span = video->mb_size - 1;
+	while (span > 33) {
+		if (!kosdec_sfd_private_plm_buffer_has(&probe, 11) ||
+			kosdec_sfd_private_plm_buffer_read_vlc(&probe, PLM_VIDEO_MACROBLOCK_ADDRESS_INCREMENT) != 35)
+			return false;
+		span -= 33; // Each macroblock_escape advances the address by 33.
+	}
+	if (!kosdec_sfd_private_plm_buffer_has(&probe, 11) ||
+		kosdec_sfd_private_plm_buffer_read_vlc(&probe, PLM_VIDEO_MACROBLOCK_ADDRESS_INCREMENT) != span ||
+		!sfd_empty_b_prediction(&probe))
+		return false;
+
+	// A match must end inside this slice even when another picture is buffered.
+	size_t end = (probe.bit_index + 7) >> 3;
+	for (size_t i = first; i < end && probe.length - i >= 3; ++i) {
+		if (probe.bytes[i] == 0 && probe.bytes[i + 1] == 0 && probe.bytes[i + 2] == 1)
+			return false;
+	}
+	return true;
+}
+
+bool kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t *self) {
 	self->macroblock_address = -1; // Local: no stale completion from previous picture.
 	kosdec_sfd_private_plm_buffer_skip(self->buffer, 10); // skip temporalReference
 	self->picture_type = kosdec_sfd_private_plm_buffer_read(self->buffer, 3);
@@ -3046,7 +3095,7 @@ void kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t 
 
 	// D frames or unknown coding type
 	if (self->picture_type <= 0 || self->picture_type > PLM_VIDEO_PICTURE_TYPE_B) {
-		return;
+		return false;
 	}
 
 	// Forward full_px, f_code
@@ -3058,8 +3107,8 @@ void kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t 
 		int f_code = kosdec_sfd_private_plm_buffer_read(self->buffer, 3);
 		if (f_code == 0) {
 			// Local: fail rather than silently returning a partial picture.
-			media_mpeg_fail(KOSDEC_SFD_MPEG_INVALID);
-			return;
+			media_mpeg_fail(self->buffer->context, KOSDEC_SFD_MPEG_INVALID);
+			return false;
 		}
 		self->motion_forward.r_size = f_code - 1;
 	}
@@ -3070,20 +3119,11 @@ void kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t 
 		int f_code = kosdec_sfd_private_plm_buffer_read(self->buffer, 3);
 		if (f_code == 0) {
 			// Local: fail rather than silently returning a partial picture.
-			media_mpeg_fail(KOSDEC_SFD_MPEG_INVALID);
-			return;
+			media_mpeg_fail(self->buffer->context, KOSDEC_SFD_MPEG_INVALID);
+			return false;
 		}
 		self->motion_backward.r_size = f_code - 1;
 	}
-
-	kosdec_sfd_private_plm_frame_t frame_temp = self->frame_forward;
-	if (
-		self->picture_type == PLM_VIDEO_PICTURE_TYPE_INTRA ||
-		self->picture_type == PLM_VIDEO_PICTURE_TYPE_PREDICTIVE
-	) {
-		self->frame_forward = self->frame_backward;
-	}
-
 
 	// Find first slice start code; skip extension and user data
 	do {
@@ -3092,6 +3132,25 @@ void kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t 
 		self->start_code == PLM_START_EXTENSION ||
 		self->start_code == PLM_START_USER_DATA
 	);
+
+	struct context *ctx = self->buffer->context;
+	// Local: the caller has already established the complete picture boundary.
+	// Admit discards before rotating a reference or entering reconstruction.
+	bool b_picture = self->picture_type == PLM_VIDEO_PICTURE_TYPE_B;
+	bool intra = self->picture_type == PLM_VIDEO_PICTURE_TYPE_INTRA;
+	struct kosdec_sfd_mpeg_timing timing = picture_timing(ctx);
+	if (PLM_START_IS_SLICE(self->start_code) &&
+		((b_picture && ((ctx->skip_before_enabled && picture_before(ctx, ctx->skip_before_pts)) ||
+			(ctx->skip_empty_b && sfd_empty_b_picture(self)))) || adaptive_skip(ctx, intra, b_picture, &timing))) {
+		self->start_code = kosdec_sfd_private_plm_buffer_find_start_code(self->buffer, PLM_START_PICTURE);
+		++ctx->skipped_pictures;
+		self->time = (double)++self->frames_decoded / self->framerate;
+		return true;
+	}
+
+	kosdec_sfd_private_plm_frame_t frame_temp = self->frame_forward;
+	if (!b_picture)
+		self->frame_forward = self->frame_backward;
 
 	// Decode all slices
 	while (PLM_START_IS_SLICE(self->start_code)) {
@@ -3103,7 +3162,12 @@ void kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t 
 	}
 
 	if (self->macroblock_address != self->mb_size - 1)
-		media_mpeg_fail(KOSDEC_SFD_MPEG_TRUNCATED); // Local: incomplete picture is not success.
+		media_mpeg_fail(self->buffer->context, KOSDEC_SFD_MPEG_TRUNCATED); // Local: incomplete picture is not success.
+	self->frame_current.timing = timing;
+	if (!b_picture)
+		decoded_reference(ctx);
+	ctx->timed_skip_streak = 0;
+	++ctx->decoded_pictures;
 
 	// If this is a reference picture rotate the prediction pointers
 	if (
@@ -3113,6 +3177,7 @@ void kosdec_sfd_private_plm_video_decode_picture(kosdec_sfd_private_plm_video_t 
 		self->frame_backward = self->frame_current;
 		self->frame_current = frame_temp;
 	}
+	return false;
 }
 
 void kosdec_sfd_private_plm_video_decode_slice(kosdec_sfd_private_plm_video_t *self, int slice) {
@@ -3359,6 +3424,12 @@ void kosdec_sfd_private_plm_video_process_macroblock(
 	int vp = motion_v >> 1;
 	int odd_h = (motion_h & 1) == 1;
 	int odd_v = (motion_v & 1) == 1;
+	// The fast B-pair path samples opposite corners of diagonal half-pels.
+	bool diagonal_pair = odd_h && odd_v && self->buffer->context->controls.fast_halfpel &&
+		self->picture_type == PLM_VIDEO_PICTURE_TYPE_B &&
+		self->motion_forward.is_set && self->motion_backward.is_set;
+	int other_row = dw + diagonal_pair;
+	odd_h &= !diagonal_pair;
 
 	unsigned int si = ((self->mb_row * block_size) + vp) * dw + (self->mb_col * block_size) + hp;
 	unsigned int di = (self->mb_row * dw + self->mb_col) * block_size;
@@ -3375,12 +3446,12 @@ void kosdec_sfd_private_plm_video_process_macroblock(
 
 	switch ((interpolate << 2) | (odd_h << 1) | (odd_v)) {
 		PLM_MB_CASE(0, 0, 0, (s[si]));
-		PLM_MB_CASE(0, 0, 1, media_mpeg_average2(s[si], s[si + dw]));
+		PLM_MB_CASE(0, 0, 1, media_mpeg_average2(s[si], s[si + other_row]));
 		PLM_MB_CASE(0, 1, 0, media_mpeg_average2(s[si], s[si + 1]));
 		PLM_MB_CASE(0, 1, 1, media_mpeg_average4(s[si], s[si + 1], s[si + dw], s[si + dw + 1]));
 
 		PLM_MB_CASE(1, 0, 0, media_mpeg_average2(d[di], s[si]));
-		PLM_MB_CASE(1, 0, 1, media_mpeg_average2(d[di], media_mpeg_average2(s[si], s[si + dw])));
+		PLM_MB_CASE(1, 0, 1, media_mpeg_average2(d[di], media_mpeg_average2(s[si], s[si + other_row])));
 		PLM_MB_CASE(1, 1, 0, media_mpeg_average2(d[di], media_mpeg_average2(s[si], s[si + 1])));
 		PLM_MB_CASE(1, 1, 1, media_mpeg_average2(d[di], media_mpeg_average4(s[si], s[si + 1], s[si + dw], s[si + dw + 1])));
 	}
@@ -3411,7 +3482,7 @@ void kosdec_sfd_private_plm_video_decode_block(kosdec_sfd_private_plm_video_t *s
 				differential = -(1 << dct_size) | (differential + 1);
 		}
 		if (media_mpeg_dc_coefficient(predictor, differential, &self->block_data[0]))
-			media_mpeg_fail(KOSDEC_SFD_MPEG_COEFFICIENT);
+			media_mpeg_fail(self->buffer->context, KOSDEC_SFD_MPEG_COEFFICIENT);
 		self->dc_predictor[plane_index] = self->block_data[0] * 0.125f;
 
 		quant_matrix = self->intra_quant_matrix;
@@ -3455,7 +3526,7 @@ void kosdec_sfd_private_plm_video_decode_block(kosdec_sfd_private_plm_video_t *s
 
 		n += run;
 		if (n < 0 || n >= 64) {
-			media_mpeg_fail(KOSDEC_SFD_MPEG_INVALID);
+			media_mpeg_fail(self->buffer->context, KOSDEC_SFD_MPEG_INVALID);
 			return; // invalid
 		}
 
@@ -3493,9 +3564,10 @@ void kosdec_sfd_private_plm_video_decode_block(kosdec_sfd_private_plm_video_t *s
 	float *s = self->block_data;
 	int si = 0;
 	// Local: zero/DC blocks deliberately use the same natural-domain hook.
-	media_mpeg_transform(s);
+	media_mpeg_transform(self->buffer->context, s);
 	if (self->macroblock_intra) {
-		PLM_BLOCK_SET(d, di, dw, si, 8, 8, kosdec_sfd_private_plm_clamp(s[si]));
+		float bias = block < 4 && self->buffer->context->controls.adjust_y16 ? 16.0f : 0.0f;
+		PLM_BLOCK_SET(d, di, dw, si, 8, 8, kosdec_sfd_private_plm_clamp(s[si] - bias));
 	}
 	else {
 		PLM_BLOCK_SET(d, di, dw, si, 8, 8, kosdec_sfd_private_plm_clamp((float)d[di] + s[si]));

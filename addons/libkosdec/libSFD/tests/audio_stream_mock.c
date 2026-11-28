@@ -1,0 +1,131 @@
+/* Controlled output transport for the same adapter linked against Audio on SH-4. */
+#include "audio_stream_mock.h"
+#include "snd_retained_pcm.h"
+#include <assert.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct sfd_stream_mock mock;
+
+static struct snd_retained_pcm {
+    snd_retained_pcm_fill_t fill;
+    void *context;
+    unsigned channels, half, bank, real[2];
+    uint64_t played, written;
+    int first_error;
+    bool sealed;
+} device;
+
+static int error(int code) {
+    errno = code;
+    return -1;
+}
+
+int snd_retained_pcm_open(snd_retained_pcm_t **out, unsigned channels,
+    uint32_t rate, uint32_t ring, snd_retained_pcm_fill_t fill, void *context) {
+    assert(channels == mock.channels && rate == 44100 && ring == 8192);
+    ++mock.opens;
+    device = (struct snd_retained_pcm) {
+        .fill = fill, .context = context, .channels = channels, .half = ring / 2
+    };
+    *out = &device;
+    return 0;
+}
+
+static void stage(snd_retained_pcm_t *pcm, unsigned bank, bool accept) {
+    size_t count = pcm->half * pcm->channels;
+    int16_t *samples = malloc(count * sizeof(*samples));
+    assert(samples);
+    snd_retained_pcm_span_t spans[2];
+    int n = pcm->fill(pcm->context, samples, pcm->half, spans, 2);
+    assert(n > 0 && n <= 2);
+    unsigned real = 0, frames = 0;
+    for(int i = 0; i < n; ++i) {
+        const snd_retained_pcm_span_t *span = &spans[i];
+        if(span->kind == SND_RETAINED_PCM_SOURCE) {
+            assert(i == 0 && !pcm->sealed && span->generation == 1 && span->first_frame == pcm->written);
+            size_t start = pcm->written * pcm->channels;
+            size_t length = span->frames * pcm->channels;
+            assert(start + length <= mock.samples);
+            assert(!memcmp(samples, mock.expected + start, length * sizeof(*samples)));
+            real = span->frames;
+        } else {
+            assert(span->generation == 0 && span->first_frame == 0 && i == n - 1);
+            if(span->kind == SND_RETAINED_PCM_TERMINAL_SILENCE)
+                mock.terminal += span->frames;
+            else {
+                assert(span->kind == SND_RETAINED_PCM_STARVATION);
+                mock.starvation += span->frames;
+            }
+        }
+        frames += span->frames;
+    }
+    assert(frames == pcm->half);
+    ++mock.fills;
+    if(accept) {
+        pcm->written += real;
+        pcm->real[bank] = real;
+    }
+    free(samples);
+}
+
+int snd_retained_pcm_start(snd_retained_pcm_t *pcm) {
+    assert(pcm == &device);
+    stage(pcm, 0, true);
+    stage(pcm, 1, !mock.start_error);
+    if(mock.start_error)
+        return error(pcm->first_error = EIO);
+    return 0;
+}
+
+int snd_retained_pcm_poll(snd_retained_pcm_t *pcm) {
+    assert(pcm == &device);
+    ++mock.polls;
+    if(mock.next_poll_error) {
+        int code = mock.next_poll_error;
+        mock.next_poll_error = 0;
+        if(mock.fill_before_error) {
+            stage(pcm, pcm->bank, false);
+            pcm->first_error = code;
+        }
+        return error(code);
+    }
+    if(mock.hold_playback)
+        return 0;
+    pcm->played += pcm->real[pcm->bank];
+    stage(pcm, pcm->bank, true);
+    pcm->bank = 1 - pcm->bank;
+    return 0;
+}
+
+int snd_retained_pcm_seal(snd_retained_pcm_t *pcm, uint64_t generation, uint64_t total) {
+    assert(pcm == &device && generation == 1 && total == pcm->written && !pcm->sealed);
+    pcm->sealed = true;
+    ++mock.seals;
+    return 0;
+}
+
+int snd_retained_pcm_query(const snd_retained_pcm_t *pcm, uint64_t generation,
+    snd_retained_pcm_snapshot_t *out) {
+    assert(pcm == &device && generation == (!!pcm->written || pcm->sealed));
+    *out = (snd_retained_pcm_snapshot_t) {
+        .epoch = mock.wrong_identity ? 72 : 71, .session = 17, .generation = generation,
+        .source_frames = pcm->played, .next_source_frame = pcm->played,
+        .valid = !pcm->first_error && !mock.clock_unqualified,
+        .first_error = pcm->first_error, .source_output_end = pcm->sealed && pcm->played == pcm->written
+    };
+    return 0;
+}
+
+int snd_retained_pcm_stop(snd_retained_pcm_t *pcm, uint32_t timeout) {
+    assert(pcm == &device && timeout);
+    ++mock.stops;
+    if(mock.stop_timeout) {
+        mock.stop_timeout = false;
+        return error(ETIMEDOUT);
+    }
+    pcm->fill = NULL;
+    pcm->context = NULL;
+    return 0;
+}

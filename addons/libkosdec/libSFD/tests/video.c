@@ -123,6 +123,12 @@ int main(void) {
 }
 #else
 static void numeric_tests(void) {
+    REQUIRE(kosdec_sfd_mpeg_test_predict(false, true, false, 1, 1) == 47);
+    REQUIRE(kosdec_sfd_mpeg_test_predict(true, true, false, 1, 1) == 8);
+    REQUIRE(kosdec_sfd_mpeg_test_predict(true, true, true, 1, 1) == 20);
+    REQUIRE(kosdec_sfd_mpeg_test_predict(true, true, false, 1, 0) == 32);
+    REQUIRE(kosdec_sfd_mpeg_test_predict(true, true, false, 0, 1) == 57);
+    REQUIRE(kosdec_sfd_mpeg_test_predict(true, false, false, 1, 1) == 47);
     static const unsigned weights[] = {8,16,19,22,24,26,27,29,32,34,35,37,38,40,46,48,56,58,69,83};
     unsigned cases = 0;
     for(int level = -256; level <= 255; ++level)
@@ -233,7 +239,212 @@ static int compare_frame(const uint8_t *pixels, size_t index, void *opaque) {
     printf("KOSDEC_SFD_FRAME index=%lu max=%u mae=%.9f\n", (unsigned long)index, max, sum / sizeof(reference));
     return 0;
 }
+
+struct stream_fixture {
+    struct kosdec_sfd_mpeg_stream *stream;
+    size_t pos, stride;
+    int sealed;
+};
+
+static enum kosdec_sfd_mpeg_stream_result stream_frame(struct stream_fixture *f,
+    const uint8_t *video, size_t bytes, struct kosdec_sfd_mpeg_frame *frame) {
+    for(;;) {
+        enum kosdec_sfd_mpeg_stream_result result =
+            kosdec_sfd_mpeg_stream_pull(f->stream, frame);
+        if(result != KOSDEC_SFD_MPEG_STREAM_NEED_INPUT)
+            return result;
+        if(f->pos == bytes) {
+            if(f->sealed)
+                return KOSDEC_SFD_MPEG_STREAM_INVALID;
+            f->sealed = 1;
+            result = kosdec_sfd_mpeg_stream_finish(f->stream);
+            if(result != KOSDEC_SFD_MPEG_STREAM_OK)
+                return result;
+        } else {
+            size_t offered = bytes - f->pos;
+            if(offered > f->stride)
+                offered = f->stride;
+            size_t consumed;
+            result = kosdec_sfd_mpeg_stream_write(f->stream,
+                video + f->pos, offered, &consumed);
+            if((result != KOSDEC_SFD_MPEG_STREAM_OK &&
+                result != KOSDEC_SFD_MPEG_STREAM_FULL) || !consumed)
+                return result;
+            f->pos += consumed;
+        }
+    }
+}
+
+static uint64_t hash_planes(uint64_t hash, const struct kosdec_sfd_mpeg_frame *frame) {
+    const uint8_t *planes[] = { frame->y, frame->cb, frame->cr };
+    const size_t sizes[] = { 320 * 240, 160 * 120, 160 * 120 };
+    for(unsigned p = 0; p < 3; ++p)
+        for(size_t i = 0; i < sizes[p]; ++i)
+            hash = (hash ^ planes[p][i]) * UINT64_C(1099511628211);
+    return hash;
+}
+
+static void check_picture_streams(const uint8_t *video, size_t bytes, uint64_t expected) {
+    size_t needed = kosdec_sfd_mpeg_stream_workspace_size();
+    size_t align = kosdec_sfd_mpeg_stream_workspace_alignment();
+    size_t rounded = (needed + align - 1) / align * align;
+    size_t coded_bytes = 65536;
+    void *ws[2] = { aligned_alloc(align, rounded), aligned_alloc(align, rounded) };
+    uint8_t *coded[2] = { malloc(coded_bytes), malloc(coded_bytes) };
+    if(!ws[0] || !ws[1] || !coded[0] || !coded[1]) {
+        REQUIRE(0);
+        goto cleanup;
+    }
+    struct stream_fixture f[2] = { {.stride = 37}, {.stride = 4093} };
+    for(unsigned i = 0; i < 2; ++i)
+        f[i].stream = kosdec_sfd_mpeg_stream_init(ws[i], needed, coded[i], coded_bytes);
+    REQUIRE(f[0].stream && f[1].stream);
+    if(!f[0].stream || !f[1].stream)
+        goto cleanup;
+    uint64_t hash[2] = {0};
+    for(size_t i = 0; i < 360; ++i) {
+        struct kosdec_sfd_mpeg_frame frame[2], blocked;
+        enum kosdec_sfd_mpeg_stream_result a = stream_frame(f, video, bytes, frame);
+        REQUIRE(a == KOSDEC_SFD_MPEG_STREAM_FRAME);
+        if(a != KOSDEC_SFD_MPEG_STREAM_FRAME) {
+            fprintf(stderr, "picture stream A index=%zu bytes=%zu result=%d\n", i, f[0].pos, a);
+            goto cleanup;
+        }
+        REQUIRE(kosdec_sfd_mpeg_stream_pull(f[0].stream, &blocked) == KOSDEC_SFD_MPEG_STREAM_BUSY);
+        uint64_t held = hash_planes(hash[0], frame);
+        if(f[0].pos < bytes) {
+            size_t used;
+            enum kosdec_sfd_mpeg_stream_result written =
+                kosdec_sfd_mpeg_stream_write(f[0].stream, video + f[0].pos, 1, &used);
+            REQUIRE(written == KOSDEC_SFD_MPEG_STREAM_OK ||
+                    written == KOSDEC_SFD_MPEG_STREAM_FULL);
+            f[0].pos += used;
+        }
+        enum kosdec_sfd_mpeg_stream_result b = stream_frame(f + 1, video, bytes, frame + 1);
+        REQUIRE(b == KOSDEC_SFD_MPEG_STREAM_FRAME);
+        if(b != KOSDEC_SFD_MPEG_STREAM_FRAME) {
+            fprintf(stderr, "picture stream B index=%zu bytes=%zu result=%d\n", i, f[1].pos, b);
+            goto cleanup;
+        }
+        REQUIRE(hash_planes(hash[0], frame) == held);
+        REQUIRE(frame[0].index == i && frame[1].index == i);
+        for(unsigned p = 0; p < 2; ++p) {
+            hash[p] = hash_planes(hash[p], &frame[p]);
+            REQUIRE(kosdec_sfd_mpeg_stream_release(f[p].stream) == KOSDEC_SFD_MPEG_STREAM_OK);
+        }
+    }
+    for(unsigned p = 0; p < 2; ++p) {
+        struct kosdec_sfd_mpeg_frame frame;
+        REQUIRE(stream_frame(&f[p], video, bytes, &frame) == KOSDEC_SFD_MPEG_STREAM_DONE);
+        REQUIRE(hash[p] == expected);
+    }
+    struct kosdec_sfd_mpeg_stream *reset =
+        kosdec_sfd_mpeg_stream_init(ws[0], needed, coded[0], 140);
+    REQUIRE(reset);
+    if(reset) {
+        size_t used;
+        struct kosdec_sfd_mpeg_frame frame;
+        REQUIRE(kosdec_sfd_mpeg_stream_write(reset, video, bytes, &used) ==
+                KOSDEC_SFD_MPEG_STREAM_FULL && used == 140);
+        REQUIRE(kosdec_sfd_mpeg_stream_pull(reset, &frame) == KOSDEC_SFD_MPEG_STREAM_LIMIT);
+        reset = kosdec_sfd_mpeg_stream_init(ws[0], needed, coded[0], coded_bytes);
+        REQUIRE(kosdec_sfd_mpeg_stream_write(reset, video, 12, &used) ==
+                KOSDEC_SFD_MPEG_STREAM_OK && used == 12);
+        REQUIRE(kosdec_sfd_mpeg_stream_finish(reset) == KOSDEC_SFD_MPEG_STREAM_TRUNCATED);
+        REQUIRE(kosdec_sfd_mpeg_stream_pull(reset, &frame) == KOSDEC_SFD_MPEG_STREAM_TRUNCATED);
+
+        uint8_t bad_header[12];
+        memcpy(bad_header, video, sizeof(bad_header));
+        bad_header[4] ^= 1;
+        reset = kosdec_sfd_mpeg_stream_init(ws[0], needed, coded[0], coded_bytes);
+        REQUIRE(kosdec_sfd_mpeg_stream_write(reset, bad_header, sizeof(bad_header), &used) ==
+                KOSDEC_SFD_MPEG_STREAM_INVALID);
+        REQUIRE(kosdec_sfd_mpeg_stream_write(reset, video, bytes, &used) ==
+                KOSDEC_SFD_MPEG_STREAM_INVALID && !used);
+    }
+    printf("KOSDEC_SFD_PICTURE_STREAM frames=360 hash=%016llx workspace=%zu interleaved=2 failures=%u\n",
+           (unsigned long long)hash[0], needed, failures);
+cleanup:
+    for(unsigned i = 0; i < 2; ++i) {
+        free(coded[i]);
+        free(ws[i]);
+    }
+}
+
+static int check_fast_picture_stream(const char *dir) {
+    size_t bytes;
+    uint8_t *video = load(dir, "halfpel.m1v", &bytes);
+    if(!video)
+        return 2;
+
+    /* The synthetic stream has one GOP. Record coding type by display
+       number from the raw picture headers, independent of decoder output. */
+    unsigned type[64] = {0};
+    size_t count = 0;
+    for(size_t i = 0; i + 5 < bytes; ++i) {
+        if(memcmp(video + i, "\0\0\1\0", 4))
+            continue;
+        unsigned index = (video[i + 4] << 2) | (video[i + 5] >> 6);
+        if(index >= 64 || type[index]) {
+            free(video);
+            return 2;
+        }
+        type[index] = (video[i + 5] >> 3) & 7;
+        ++count;
+    }
+
+    size_t size = kosdec_sfd_mpeg_stream_workspace_size();
+    size_t align = kosdec_sfd_mpeg_stream_workspace_alignment();
+    void *spaces[2] = {
+        aligned_alloc(align, (size + align - 1) / align * align),
+        aligned_alloc(align, (size + align - 1) / align * align)
+    };
+    uint8_t *coded[2] = {malloc(bytes), malloc(bytes)};
+    size_t changed = 0, b_pictures = 0;
+    if(!spaces[0] || !spaces[1] || !coded[0] || !coded[1]) {
+        REQUIRE(0);
+        goto cleanup;
+    }
+    struct stream_fixture f[2] = {
+        {.stride = 37, .stream = kosdec_sfd_mpeg_stream_init(spaces[0], size, coded[0], bytes)},
+        {.stride = 4093, .stream = kosdec_sfd_mpeg_stream_init(spaces[1], size, coded[1], bytes)}
+    };
+    struct kosdec_sfd_decode_controls controls = {.fast_halfpel = true};
+    REQUIRE(kosdec_sfd_mpeg_stream_set_controls(f[1].stream, &controls));
+    for(size_t i = 0; i < count; ++i) {
+        struct kosdec_sfd_mpeg_frame frame[2];
+        if(stream_frame(f, video, bytes, frame) != KOSDEC_SFD_MPEG_STREAM_FRAME ||
+           stream_frame(f + 1, video, bytes, frame + 1) != KOSDEC_SFD_MPEG_STREAM_FRAME) {
+            REQUIRE(0);
+            goto cleanup;
+        }
+        REQUIRE(frame[0].index == i && frame[1].index == i && type[i]);
+        bool different = hash_planes(0, frame) != hash_planes(0, frame + 1);
+        b_pictures += type[i] == 3;
+        changed += different;
+        REQUIRE(!different || type[i] == 3);
+        for(unsigned j = 0; j < 2; ++j)
+            REQUIRE(kosdec_sfd_mpeg_stream_release(f[j].stream) == KOSDEC_SFD_MPEG_STREAM_OK);
+    }
+    for(unsigned j = 0; j < 2; ++j) {
+        struct kosdec_sfd_mpeg_frame frame;
+        REQUIRE(stream_frame(f + j, video, bytes, &frame) == KOSDEC_SFD_MPEG_STREAM_DONE);
+    }
+    REQUIRE(changed > 0 && changed <= b_pictures);
+cleanup:
+    for(unsigned j = 0; j < 2; ++j) {
+        free(coded[j]);
+        free(spaces[j]);
+    }
+    free(video);
+    printf("SFD HALFPEL frames=%zu B=%zu changed=%zu failures=%u\n",
+           count, b_pictures, changed, failures);
+    return failures ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
+    if(argc == 3 && !strcmp(argv[1], "--halfpel"))
+        return check_fast_picture_stream(argv[2]);
     if(argc != 2) { fprintf(stderr, "usage: sfd-test fixture-directory\n"); return 2; }
     check_conversion();
     exhaustive_color();
@@ -308,6 +519,7 @@ int main(int argc, char **argv) {
     printf("KOSDEC_SFD_WORKSPACE size=%lu alignment=%lu parity_hash=%016llx reuse=PASS\n",
            (unsigned long)needed, (unsigned long)alignment, (unsigned long long)reused.hash);
     free(backing);
+    check_picture_streams(video, bytes, frames.hash);
     printf("KOSDEC_SFD_COMPLETE video_bytes=%lu frames=%lu blocks=%lu work=%lu arena=%lu "
            "max_pixel=%u mae=%.9f failures=%u result=%s VIDEO_ONLY\n", (unsigned long)bytes,
            (unsigned long)stats.frames, (unsigned long)stats.blocks, (unsigned long)stats.work,
