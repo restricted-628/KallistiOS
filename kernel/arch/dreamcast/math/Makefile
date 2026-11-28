@@ -9,6 +9,8 @@
 OBJS = fmath.o math.o matrix.o matrix3d.o
 SUBDIRS = 
 
+OBJS += fenv.o
+
 include $(KOS_BASE)/Makefile.prefab
 
 
