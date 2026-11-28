@@ -11,6 +11,3 @@ changes input ownership, streaming, reconstruction, work limits, and private
 symbol names. It calls the separate KOSdec IDCT in `../idct.c`. The
 IDCT implementations in `../idct.c` and `../idct_dual.c` are credited in
 those files, not derived from the bundled transform.
-
-The libAHX table generator uses the synthesis window from this snapshot.
-That data dependency does not extend to libAHX's parser or stream service.

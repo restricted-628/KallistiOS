@@ -20,8 +20,8 @@ on the host. Run each with `AHX_SYNTH=fmac` to cover the other mode. The
 decoder test also takes pairs of AHX and matching little-endian PCM16 files.
 The oracle should contain every coded sample, including the final padding.
 `python3 tools/generate_tables.py` reproduces `src/tables.h` from MPEG
-equations and the bundled synthesis window. See the generator's source
-notice for the window data.
+equations and the synthesis window in ISO/IEC 11172-3, Annex B. It does not
+require another codec checkout.
 
 ## Decode
 

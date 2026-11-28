@@ -8,6 +8,9 @@ it is a historical index, not evidence that those changes passed tests.
 
 ## 2026-11-28 — KOSdec attribution and documentation
 
+- libAHX regenerates its synthesis tables without libSFD. The window
+  comes from the MPEG audio standard and the compiled table is unchanged.
+
 - Correct source credits for original KOSdec work and keep third-party
   notices limited to the code and data they cover. Consolidate public media
   documentation around supported interfaces and their limits.
