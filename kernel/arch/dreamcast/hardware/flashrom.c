@@ -920,6 +920,7 @@ typedef struct {
 int flashrom_get_ispcfg(flashrom_ispcfg_t *out) {
     uint8_t buffer[sizeof(isp_settings_t)];
     isp_settings_t *isp = (isp_settings_t *)buffer;
+    char phone1_prefix[sizeof(isp->c6.phone1_pt1)] = {0};
     int found = 0;
 
     /* Clean out the output config buffer. */
@@ -1010,6 +1011,9 @@ int flashrom_get_ispcfg(flashrom_ispcfg_t *out) {
 
     /* Grab block 0xC6 */
     if(flashrom_get_block(FLASHROM_PT_BLOCK_1, FLASHROM_B1_DK_PPP1, buffer) >= 0) {
+        /* The next block read reuses this buffer. */
+        memcpy(phone1_prefix, isp->c6.phone1_pt1, sizeof(phone1_prefix));
+
         if(!(out->valid_fields & FLASHROM_ISP_PPP_USER)) {
             /* Grab the PPP Username. */
             strncpy(out->ppp_login, isp->c6.ppp_login, 28);
@@ -1029,12 +1033,15 @@ int flashrom_get_ispcfg(flashrom_ispcfg_t *out) {
 
     /* Grab block 0xC7 */
     if(flashrom_get_block(FLASHROM_PT_BLOCK_1, FLASHROM_B1_DK_PPP2, buffer) >= 0) {
-        if(!(out->valid_fields & FLASHROM_ISP_PHONE1)) {
-            /* The full number is 27 digits in C6-C8,
-            so we truncate it to fit the phone1 field */
-            strcpy_no_term(out->phone1, isp->c6.phone1_pt1, 12);
-            strcpy_no_term(out->phone1 + 12, isp->c7.phone1_pt2, 25 - 12);
-            out->phone1[25] = '\0';
+        if(phone1_prefix[0] && !(out->valid_fields & FLASHROM_ISP_PHONE1)) {
+            size_t prefix_len = strnlen(phone1_prefix, sizeof(phone1_prefix));
+            memcpy(out->phone1, phone1_prefix, prefix_len);
+            if(prefix_len == sizeof(phone1_prefix)) {
+                /* C6 and C7 hold up to 27 characters. Keep the public cap. */
+                size_t remaining = sizeof(out->phone1) - 1 - prefix_len;
+                size_t suffix_len = strnlen(isp->c7.phone1_pt2, remaining);
+                memcpy(out->phone1 + prefix_len, isp->c7.phone1_pt2, suffix_len);
+            }
             out->valid_fields |= FLASHROM_ISP_PHONE1;
         }
         found++;
@@ -1193,6 +1200,8 @@ typedef struct {
 int flashrom_get_pw_ispcfg(flashrom_ispcfg_t *out) {
     uint8_t buffer[64];
     pw_isp_settings_t *isp = (pw_isp_settings_t *)buffer;
+    char phone1[sizeof(isp->c0.ac1) + sizeof(isp->c0.phone1_pt1) +
+                sizeof(isp->c1.phone1_pt2) + 1] = {0};
 
     /* Clear our output buffer completely.  */
     memset(out, 0, sizeof(flashrom_ispcfg_t));
@@ -1297,19 +1306,26 @@ int flashrom_get_pw_ispcfg(flashrom_ispcfg_t *out) {
         strcpy_with_term(out->ppp_passwd, isp->c0.ppp_passwd, 16);
         out->valid_fields |= FLASHROM_ISP_PPP_PASS;
 
-        /* Grab the area code for phone 1, stripping away the parenthesis. */
-        strcpy_with_term(out->p1_areacode, isp->c0.ac1 + 1, 3);
-
-        /* Grab the start of phone number 1. */
-        strcpy_with_term(out->phone1, isp->c0.phone1_pt1, 3);
+        /* The leading eight bytes can all be part of the dial number.
+           Also preserve numbers in the fixed field after a blank area code. */
+        const char empty_area[sizeof(isp->c0.ac1)] = {0};
+        size_t area_bytes = sizeof(isp->c0.ac1);
+        if(!memcmp(isp->c0.ac1, empty_area, area_bytes))
+            area_bytes = 0;
+        memcpy(phone1, isp->c0.ac1, area_bytes);
+        memcpy(phone1 + area_bytes, isp->c0.phone1_pt1,
+               sizeof(isp->c0.phone1_pt1));
     }
 
     /* Grab block 0xC1 */
     if(flashrom_get_block(FLASHROM_PT_BLOCK_1, FLASHROM_B1_PW_PPP2, buffer) >= 0) {
-        /* Grab the rest of phone number 1. */
-        strcpy_no_term(out->phone1 + 3, isp->c1.phone1_pt2, 22);
-        out->phone1[25] = '\0';
-        out->valid_fields |= FLASHROM_ISP_PHONE1;
+        /* Join a continuation to a present first part, at its actual end. */
+        if(phone1[0]) {
+            size_t prefix_len = strnlen(phone1, sizeof(isp->c0.ac1) +
+                                        sizeof(isp->c0.phone1_pt1));
+            memcpy(phone1 + prefix_len, isp->c1.phone1_pt2,
+                   sizeof(isp->c1.phone1_pt2));
+        }
 
         /* Grab the area code for phone 2, stripping away the parenthesis. */
         strcpy_with_term(out->p2_areacode, isp->c1.ac2 + 1, 3);
@@ -1317,6 +1333,17 @@ int flashrom_get_pw_ispcfg(flashrom_ispcfg_t *out) {
         /* Grab the start of phone number 2. */
         strcpy_with_term(out->phone2, isp->c1.phone2_pt1, 23);
     }
+
+    /* Only a leading parenthesized three-digit code fits the area field. */
+    const char *number = phone1;
+    if(phone1[0] == '(' && phone1[4] == ')' &&
+            strspn(phone1 + 1, "0123456789") == 3) {
+        memcpy(out->p1_areacode, phone1 + 1, sizeof(out->p1_areacode) - 1);
+        number += 5;
+    }
+    strcpy_with_term(out->phone1, number, sizeof(out->phone1) - 1);
+    if(out->phone1[0])
+        out->valid_fields |= FLASHROM_ISP_PHONE1;
 
     /* Grab block 0xC2 */
     if(flashrom_get_block(FLASHROM_PT_BLOCK_1, FLASHROM_B1_PW_DNS, buffer) >= 0) {

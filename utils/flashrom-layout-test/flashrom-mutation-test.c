@@ -401,6 +401,116 @@ static void test_history_capacity_preflight(void) {
     CHECK(write_call_count == 0);
 }
 
+static void install_isp_record(unsigned int slot, uint16_t id,
+                               const uint8_t data[FLASHROM_BLOCK_DATA_SIZE]) {
+    flashrom_partition_layout_t layout;
+    CHECK(flashrom_partition_layout(TEST_BLOCK_BYTES, &layout) ==
+          FLASHROM_ERR_NONE);
+    flashrom_record_build(id, data, image + (slot + 1) * FLASHROM_BLOCK_SIZE);
+    flashrom_bitmap_allocate(image + layout.bitmap_offset, slot);
+}
+
+static void test_dreamkey_phone(void) {
+    flashrom_ispcfg_t cfg;
+    uint8_t c6[FLASHROM_BLOCK_DATA_SIZE] = {0};
+    uint8_t c7[FLASHROM_BLOCK_DATA_SIZE] = {0};
+
+    memcpy(c6 + 4, "test-user", 9);
+    memcpy(c6 + 48, "123456789012", 12);
+    memcpy(c7, "345678901234567", 15);
+    memcpy(c7 + 48, "other-phone", 11);
+    reset_partition(FLASHROM_B1_DK_PPP1, c6);
+    install_isp_record(1, FLASHROM_B1_DK_PPP2, c7);
+    CHECK(flashrom_get_ispcfg(&cfg) == 0);
+    CHECK((cfg.valid_fields & FLASHROM_ISP_PHONE1) != 0);
+    CHECK(!strcmp(cfg.phone1, "1234567890123456789012345"));
+    CHECK(!strcmp(cfg.ppp_login, "test-user"));
+    CHECK(write_call_count == 0);
+
+    reset_partition(FLASHROM_B1_DK_PPP2, c7);
+    CHECK(flashrom_get_ispcfg(&cfg) == 0);
+    CHECK(!(cfg.valid_fields & FLASHROM_ISP_PHONE1) && !cfg.phone1[0]);
+
+    reset_partition(FLASHROM_B1_DK_PPP1, c6);
+    CHECK(flashrom_get_ispcfg(&cfg) == 0);
+    CHECK(!(cfg.valid_fields & FLASHROM_ISP_PHONE1) && !cfg.phone1[0]);
+
+    memset(c6 + 48, 0, 12);
+    reset_partition(FLASHROM_B1_DK_PPP1, c6);
+    install_isp_record(1, FLASHROM_B1_DK_PPP2, c7);
+    CHECK(flashrom_get_ispcfg(&cfg) == 0);
+    CHECK(!(cfg.valid_fields & FLASHROM_ISP_PHONE1) && !cfg.phone1[0]);
+    CHECK(write_call_count == 0);
+
+    memcpy(c6 + 48, "555", 3);
+    reset_partition(FLASHROM_B1_DK_PPP1, c6);
+    install_isp_record(1, FLASHROM_B1_DK_PPP2, c7);
+    CHECK(flashrom_get_ispcfg(&cfg) == 0);
+    CHECK((cfg.valid_fields & FLASHROM_ISP_PHONE1) && !strcmp(cfg.phone1, "555"));
+    CHECK(write_call_count == 0);
+}
+
+static void test_planetweb_phone(void) {
+    const struct {
+        const char *prefix;
+        const char *suffix;
+        const char *area;
+        const char *number;
+    } cases[] = {
+        { "1111111", NULL, "", "1111111" },
+        { "(206)555", "0199", "206", "5550199" },
+        { "(206)55", "0199", "206", "550199" },
+        { "(206)", "5550199", "206", "5550199" },
+        { "12345678", "9012345678901234567890", "", "1234567890123456789012345" },
+        { "(12X)555", "0199", "", "(12X)5550199" },
+        { "", "0199", "", "" },
+        { "(206)", NULL, "206", "" },
+    };
+    flashrom_ispcfg_t cfg;
+    const uint8_t settings[FLASHROM_BLOCK_DATA_SIZE] = "PWBrowser";
+    uint8_t c0[FLASHROM_BLOCK_DATA_SIZE], c1[FLASHROM_BLOCK_DATA_SIZE];
+
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        memset(c0, 0, sizeof(c0));
+        memset(c1, 0, sizeof(c1));
+        memcpy(c0 + 4, "SEGA", 4);
+        memcpy(c0 + 52, cases[i].prefix, strlen(cases[i].prefix));
+        reset_partition(FLASHROM_B1_PW_SETTINGS_1, settings);
+        install_isp_record(1, FLASHROM_B1_PW_PPP1, c0);
+        if(cases[i].suffix) {
+            memcpy(c1, cases[i].suffix, strlen(cases[i].suffix));
+            memcpy(c1 + 32, "(415)5550123", 12);
+            install_isp_record(2, FLASHROM_B1_PW_PPP2, c1);
+        }
+
+        CHECK(flashrom_get_pw_ispcfg(&cfg) == 0);
+        CHECK(!strcmp(cfg.p1_areacode, cases[i].area));
+        CHECK(!strcmp(cfg.phone1, cases[i].number));
+        CHECK(!!(cfg.valid_fields & FLASHROM_ISP_PHONE1) == !!cases[i].number[0]);
+        if(cases[i].suffix) {
+            CHECK(!strcmp(cfg.p2_areacode, "415"));
+            CHECK(!strcmp(cfg.phone2, "5550123"));
+        }
+        CHECK(write_call_count == 0);
+    }
+
+    memcpy(c1, "0199", 5);
+    reset_partition(FLASHROM_B1_PW_SETTINGS_1, settings);
+    install_isp_record(1, FLASHROM_B1_PW_PPP2, c1);
+    CHECK(flashrom_get_pw_ispcfg(&cfg) == 0);
+    CHECK(!(cfg.valid_fields & FLASHROM_ISP_PHONE1) && !cfg.phone1[0]);
+    CHECK(write_call_count == 0);
+
+    memset(c0 + 52, 0, 8);
+    memcpy(c0 + 57, "555", 3);
+    reset_partition(FLASHROM_B1_PW_SETTINGS_1, settings);
+    install_isp_record(1, FLASHROM_B1_PW_PPP1, c0);
+    install_isp_record(2, FLASHROM_B1_PW_PPP2, c1);
+    CHECK(flashrom_get_pw_ispcfg(&cfg) == 0);
+    CHECK((cfg.valid_fields & FLASHROM_ISP_PHONE1) && !strcmp(cfg.phone1, "5550199"));
+    CHECK(!cfg.p1_areacode[0] && write_call_count == 0);
+}
+
 int main(void) {
     test_success();
     test_interrupted_record();
@@ -409,6 +519,8 @@ int main(void) {
     test_history_write();
     test_history_identity_interruption();
     test_history_capacity_preflight();
+    test_dreamkey_phone();
+    test_planetweb_phone();
 
     if(failures) {
         fprintf(stderr, "%d flash mutation test(s) failed\n", failures);
