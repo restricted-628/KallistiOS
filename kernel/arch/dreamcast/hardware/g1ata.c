@@ -25,6 +25,7 @@
 #include <arch/arch.h>
 
 #include "g1_bus.h"
+#include "g1_dma_retire.h"
 
 /*
    This file implements support for accessing devices over the G1 bus by the
@@ -213,10 +214,10 @@ static bool g1_dma_irq_hnd(uint32_t code, void *data) {
     if(!dma_in_progress)
         return false;
 
+    g1_dma_retire_or_halt(code != ASIC_EVT_GD_DMA);
     if(code != ASIC_EVT_GD_DMA) {
         /* Error events are terminal. Do not acknowledge the ATA task-file or
            continue an LBA28 chain as if this were normal completion. */
-        g1_bus_dma_disable();
         dma_irq_code = code;
         dbglog(DBG_ERROR,
                "g1_dma_irq_hnd: G1 DMA hardware error event %04lx\n",
@@ -248,10 +249,8 @@ static bool g1_dma_irq_hnd(uint32_t code, void *data) {
         OUT32(G1_ATA_DMA_ADDRESS, IN32(G1_ATA_DMA_ADDRESS) + ATA_MAX_SECTORS_LBA28 * 512);
         OUT32(G1_ATA_DMA_LENGTH, nb_sectors * 512);
 
-        if(dma_cmd == ATA_CMD_WRITE_DMA)
-            OUT8(G1_ATA_DMA_DIRECTION, G1_DMA_TO_DEVICE);
-        else
-            OUT8(G1_ATA_DMA_DIRECTION, G1_DMA_TO_MEMORY);
+        OUT32(G1_ATA_DMA_DIRECTION, dma_cmd == ATA_CMD_WRITE_DMA
+              ? G1_DMA_TO_DEVICE : G1_DMA_TO_MEMORY);
 
         /* Write out the command to the device. */
         OUT8(G1_ATA_COMMAND_REG, dma_cmd);
@@ -309,6 +308,10 @@ static int dma_common(uint8_t cmd, size_t nsects, uint32_t addr, int dir,
 
     if(block) {
         if(sem_wait(&dma_done) < 0) {
+            irq_mask_t irq_state = irq_disable();
+            g1_dma_retire_or_halt(true);
+            dma_in_progress = dma_blocking = 0;
+            irq_restore(irq_state);
             rv = -1;
             goto out;
         }
@@ -661,6 +664,7 @@ int g1_ata_read_lba_dma(uint64_t sector, size_t count, void *buf,
 
     /* Make sure there is no DMA in progress already. */
     if(dma_in_progress || g1_dma_in_progress()) {
+        g1_dma_retire_or_halt(false);
         irq_restore(old);
         g1_ata_mutex_unlock();
         dbglog(DBG_KDEBUG, "g1_ata_read_lba_dma: DMA in progress\n");
@@ -853,6 +857,7 @@ int g1_ata_write_lba_dma(uint64_t sector, size_t count, const void *buf,
 
     /* Make sure there is no DMA in progress already. */
     if(dma_in_progress || g1_dma_in_progress()) {
+        g1_dma_retire_or_halt(false);
         irq_restore(old);
         g1_ata_mutex_unlock();
         dbglog(DBG_KDEBUG, "g1_ata_write_lba_dma: DMA in progress\n");

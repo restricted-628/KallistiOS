@@ -27,6 +27,9 @@ static uint8_t taskfile[0x22];
 static uint32_t dma_enable;
 static uint32_t dma_status;
 static unsigned int irq_depth;
+static irq_mask_t simulated_sr;
+static unsigned int taskfile_accesses;
+static unsigned int blocking_waits;
 static bool inside_irq;
 static int system_mode = HW_TYPE_RETAIL;
 static uint64_t fake_time;
@@ -50,6 +53,7 @@ static size_t taskfile_index(uintptr_t address) {
 }
 
 uint8_t g1_test_in8(uintptr_t address) {
+    ++taskfile_accesses;
     if(address == G1_ATA_ALTSTATUS)
         return taskfile[0];
     if(address >= G1_ATA_ERROR && address <= G1_ATA_STATUS_REG)
@@ -66,6 +70,7 @@ uint32_t g1_test_in32(uintptr_t address) {
 }
 
 void g1_test_out8(uintptr_t address, uint8_t value) {
+    ++taskfile_accesses;
     if(address >= G1_ATA_FEATURES && address <= G1_ATA_COMMAND_REG) {
         taskfile[taskfile_index(address)] = value;
         return;
@@ -82,12 +87,12 @@ void g1_test_out32(uintptr_t address, uint32_t value) {
 }
 
 irq_mask_t irq_disable(void) {
-    return irq_depth++;
+    return simulated_sr | irq_depth++;
 }
 
 void irq_restore(irq_mask_t state) {
     CHECK(irq_depth > 0);
-    irq_depth = state;
+    irq_depth = state & 0xfu;
 }
 
 bool irq_inside_int(void) {
@@ -101,6 +106,7 @@ int hardware_sys_mode(int *region) {
 }
 
 int sem_wait(semaphore_t *semaphore) {
+    ++blocking_waits;
     CHECK(semaphore && semaphore->initialized);
     if(semaphore->count <= 0) {
         errno = EAGAIN;
@@ -121,10 +127,12 @@ int sem_wait_timed(semaphore_t *semaphore, unsigned int timeout) {
 }
 
 int sem_trywait(semaphore_t *semaphore) {
-    if(sem_wait(semaphore) < 0) {
+    CHECK(semaphore && semaphore->initialized);
+    if(semaphore->count <= 0) {
         errno = EWOULDBLOCK;
         return -1;
     }
+    --semaphore->count;
     return 0;
 }
 
@@ -356,6 +364,34 @@ static void test_command_dispatch(void) {
     CHECK(!claim_for_code(ASIC_EVT_GD_COMMAND));
 }
 
+static void test_rom_exclusion(void) {
+    unsigned int accesses = taskfile_accesses;
+    unsigned int waits = blocking_waits;
+
+    CHECK(g1_bus_rom_lock(true) == 0);
+    CHECK(blocking_waits == waits + 1);
+    CHECK(g1_bus_trylock() < 0 && errno == EWOULDBLOCK);
+    waits = blocking_waits;
+    inside_irq = true;
+    CHECK(g1_bus_rom_lock(true) < 0 && errno == EWOULDBLOCK);
+    inside_irq = false;
+    simulated_sr = 0xf0u;
+    CHECK(g1_bus_rom_lock(true) < 0 && errno == EWOULDBLOCK);
+    CHECK(blocking_waits == waits);
+    g1_bus_rom_unlock();
+
+    /* Stopping or releasing a client can precede physical engine idle. */
+    dma_status = 1;
+    CHECK(g1_bus_rom_lock(true) < 0 && errno == EWOULDBLOCK);
+    CHECK(blocking_waits == waits);
+    dma_status = 0;
+    CHECK(g1_bus_rom_lock(true) == 0);
+    CHECK(blocking_waits == waits);
+    g1_bus_rom_unlock();
+    simulated_sr = 0;
+    CHECK(taskfile_accesses == accesses);
+}
+
 static void test_dma_registers_and_fault_latch(void) {
     dma_status = 1;
     dma_enable = 1;
@@ -374,6 +410,7 @@ static void test_dma_registers_and_fault_latch(void) {
     CHECK(g1_bus_lock() < 0 && errno == EIO);
     errno = 0;
     CHECK(g1_bus_trylock() < 0 && errno == EIO);
+    CHECK(g1_bus_rom_lock(false) < 0 && errno == EIO);
     errno = 0;
     CHECK(g1_bus_lock_timed(1) < 0 && errno == EIO);
 }
@@ -405,6 +442,7 @@ int main(int argc, char **argv) {
     test_locking_and_device_selection();
     test_dma_dispatch_and_unwind();
     test_command_dispatch();
+    test_rom_exclusion();
     test_dma_registers_and_fault_latch();
 
     CHECK(irq_depth == 0);

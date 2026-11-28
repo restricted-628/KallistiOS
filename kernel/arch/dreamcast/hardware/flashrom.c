@@ -15,12 +15,16 @@
 
  */
 
+#include <errno.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <dc/flashrom.h>
 #include <dc/syscalls.h>
+
+#include "g1_bus.h"
+#include "syscall_font_internal.h"
 #include <kos/dbglog.h>
 #include <kos/irq.h>
 #include <kos/mutex.h>
@@ -30,6 +34,17 @@
 
 /* Serializes operations which program or erase the shared flash device. */
 static mutex_t flashrom_program_mutex = MUTEX_INITIALIZER;
+
+static int flashrom_program_lock(void) {
+    /* The program mutex precedes the short ROM claim taken by each syscall. */
+    if(syscall_font_owned_by_current()) {
+        errno = EDEADLK;
+        return -1;
+    }
+    if(g1_bus_rom_can_wait())
+        return mutex_lock(&flashrom_program_mutex);
+    return mutex_trylock(&flashrom_program_mutex);
+}
 
 static void strcpy_no_term(char *dest, const char *src, size_t destsize) {
     size_t srclength;
@@ -52,43 +67,28 @@ static void strcpy_with_term(char *dest, const char *src, size_t destsize) {
 }
 
 int flashrom_info(int part, int *start_out, int *size_out) {
-    uint32_t  ptrs[2];
-    int old, rv;
+    uint32_t ptrs[2];
+    int rv = syscall_flashrom_info(part, ptrs);
 
-    old = irq_disable();
-
-    if(!(rv = syscall_flashrom_info(part, ptrs))) {
+    if(rv == 0) {
         *start_out = ptrs[0];
         *size_out = ptrs[1];
     }
-
-    irq_restore(old);
-
     return rv;
 }
 
 int flashrom_read(int offset, void *buffer_out, int bytes) {
-    int old, rv;
-
-    old = irq_disable();
-    rv = syscall_flashrom_read(offset, buffer_out, bytes);
-    irq_restore(old);
-    return rv;
+    return syscall_flashrom_read(offset, buffer_out, bytes);
 }
 
 static int flashrom_write_unlocked(int offset, const void *buffer, int bytes) {
-    int old, rv;
-
-    old = irq_disable();
-    rv = syscall_flashrom_write(offset, buffer, bytes);
-    irq_restore(old);
-    return rv;
+    return syscall_flashrom_write(offset, buffer, bytes);
 }
 
 int flashrom_write(int offset, void *buffer, int bytes) {
     int rv;
 
-    if(mutex_lock_irqsafe(&flashrom_program_mutex) < 0)
+    if(flashrom_program_lock() < 0)
         return -1;
 
     rv = flashrom_write_unlocked(offset, buffer, bytes);
@@ -97,18 +97,13 @@ int flashrom_write(int offset, void *buffer, int bytes) {
 }
 
 static int flashrom_delete_unlocked(int offset) {
-    int old, rv;
-
-    old = irq_disable();
-    rv = syscall_flashrom_delete(offset);
-    irq_restore(old);
-    return rv;
+    return syscall_flashrom_delete(offset);
 }
 
 int flashrom_delete(int offset) {
     int rv;
 
-    if(mutex_lock_irqsafe(&flashrom_program_mutex) < 0)
+    if(flashrom_program_lock() < 0)
         return -1;
 
     rv = flashrom_delete_unlocked(offset);
@@ -494,7 +489,7 @@ int flashrom_append_block(int partid, uint16_t blockid, const void *data,
 
     if(!data || irq_inside_int())
         return FLASHROM_ERR_BAD_DATA;
-    if(mutex_lock(&flashrom_program_mutex) < 0)
+    if(flashrom_program_lock() < 0)
         return FLASHROM_ERR_BAD_DATA;
 
     rv = flashrom_append_block_locked(partid, blockid, data, info_out);
@@ -565,7 +560,7 @@ int flashrom_set_syscfg_ex(const flashrom_syscfg_ex_t *settings) {
        (settings->autostart != 0 && settings->autostart != 1) ||
        irq_inside_int())
         return FLASHROM_ERR_BAD_DATA;
-    if(mutex_lock(&flashrom_program_mutex) < 0)
+    if(flashrom_program_lock() < 0)
         return FLASHROM_ERR_BAD_DATA;
 
     rv = flashrom_read_block(FLASHROM_PT_BLOCK_1, FLASHROM_B1_SYSCFG,
@@ -717,7 +712,7 @@ int flashrom_play_history_write(
     current.base_id = (uint16_t)(24u + slot * 4u);
     current.remaining = 4;
 
-    if(mutex_lock(&flashrom_program_mutex) < 0)
+    if(flashrom_program_lock() < 0)
         return FLASHROM_ERR_BAD_DATA;
 
     rv = flashrom_visit_blocks(FLASHROM_PT_SETTINGS,

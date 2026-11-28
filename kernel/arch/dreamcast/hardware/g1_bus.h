@@ -89,6 +89,13 @@ int g1_bus_lock_timed(uint32_t timeout);
 int g1_bus_trylock(void);
 int g1_bus_unlock(void);
 
+/* ROM/flash claims exclude controller owners and verify GDST is idle.
+   Only IRQ-enabled thread callers may wait. A successful ROM claim must
+   be paired with the ROM release, which leaves the task file alone. */
+bool g1_bus_rom_can_wait(void);
+int g1_bus_rom_lock(bool wait);
+void g1_bus_rom_unlock(void);
+
 /* A transport that cannot stop Holly DMA must fail the shared controller
    closed. Marking it faulted releases current waiters, but every subsequent
    ownership attempt returns EIO until reboot rather than touching active G1. */

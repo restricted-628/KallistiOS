@@ -11,6 +11,7 @@
 */
 
 #include <assert.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -19,7 +20,7 @@
 #include <dc/syscalls.h>
 
 #include <kos/dbglog.h>
-#include <kos/thread.h>
+#include "syscall_font_internal.h"
 
 /*
 
@@ -48,13 +49,18 @@ static uint8_t bfont_code_mode = BFONT_CODE_ISO8859_1;
 static uint32_t bfont_fgcolor = 0xFFFFFFFF;
 static uint32_t bfont_bgcolor = 0x00000000;
 
-static uint8_t *font_address = NULL;
+static _Atomic(uint8_t *) font_address;
 
-static uint8_t *get_font_address(void) {
-    if(!font_address)
-        font_address = syscall_font_address();
+static uint8_t *font_at(uint32_t offset) {
+    uint8_t *address = atomic_load_explicit(&font_address, memory_order_relaxed);
+    if(!address) {
+        address = syscall_font_address();
+        if(!address)
+            return NULL;
+        atomic_store_explicit(&font_address, address, memory_order_relaxed);
+    }
 
-    return font_address;
+    return address + offset;
 }
 
 static inline uint8_t bits_per_pixel(void) {
@@ -83,17 +89,8 @@ uint32_t bfont_set_background_color(uint32_t c) {
     return rv;
 }
 
-static int bfont_lock(void *d) {
-    (void)d;
-
-    return syscall_font_lock() == 0;
-}
-
 int lock_bfont(void) {
-    /* Just make sure no outside system took the lock */
-    thd_poll(bfont_lock, NULL, 0);
-
-    return 0;
+    return syscall_font_lock_wait();
 }
 
 int unlock_bfont(void) {
@@ -195,14 +192,19 @@ static bool bfont_shift_jis_font_code(uint16_t code) {
            (code >= 0x989f && code <= 0xeaa4);
 }
 
-static void bfont_set_glyph(bfont_glyph_t *glyph, uint32_t offset,
+static bool bfont_set_glyph(bfont_glyph_t *glyph, uint32_t offset,
                             uint16_t width, uint16_t height,
                             uint16_t data_size) {
-    glyph->data = get_font_address() + offset;
+    uint8_t *data = font_at(offset);
+    if(!data)
+        return false;
+
+    glyph->data = data;
     glyph->offset = offset;
     glyph->width = width;
     glyph->height = height;
     glyph->data_size = data_size;
+    return true;
 }
 
 bool bfont_lookup_glyph(bfont_glyph_set_t set, uint32_t code,
@@ -227,35 +229,31 @@ bool bfont_lookup_glyph(bfont_glyph_set_t set, uint32_t code,
             else
                 return false;
 
-            bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
+            return bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
                             BFONT_BYTES_PER_CHAR);
-            return true;
 
         case BFONT_GLYPH_JISX0201:
             if(!bfont_jisx0201_offset(code, &offset))
                 return false;
 
-            bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
+            return bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
                             BFONT_BYTES_PER_CHAR);
-            return true;
 
         case BFONT_GLYPH_JISX0208:
             if(code > UINT16_MAX ||
                !bfont_jisx0208_offset((uint16_t)code, &offset))
                 return false;
 
-            bfont_set_glyph(glyph, offset, BFONT_WIDE_WIDTH, BFONT_HEIGHT,
+            return bfont_set_glyph(glyph, offset, BFONT_WIDE_WIDTH, BFONT_HEIGHT,
                             BFONT_BYTES_PER_WIDE_CHAR);
-            return true;
 
         case BFONT_GLYPH_SHIFT_JIS:
             if(code <= 0xff) {
                 if(!bfont_jisx0201_offset(code, &offset))
                     return false;
 
-                bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
+                return bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
                                 BFONT_BYTES_PER_CHAR);
-                return true;
             }
 
             if(code > UINT16_MAX ||
@@ -264,45 +262,40 @@ bool bfont_lookup_glyph(bfont_glyph_set_t set, uint32_t code,
                !bfont_jisx0208_offset(jis, &offset))
                 return false;
 
-            bfont_set_glyph(glyph, offset, BFONT_WIDE_WIDTH, BFONT_HEIGHT,
+            return bfont_set_glyph(glyph, offset, BFONT_WIDE_WIDTH, BFONT_HEIGHT,
                             BFONT_BYTES_PER_WIDE_CHAR);
-            return true;
 
         case BFONT_GLYPH_EUC_JP:
             if(code <= 0x7f) {
                 if(!bfont_jisx0201_offset(code, &offset))
                     return false;
 
-                bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
+                return bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
                                 BFONT_BYTES_PER_CHAR);
-                return true;
             }
 
             if((code & 0xff00) == 0x8e00) {
                 if(!bfont_jisx0201_offset(code & 0xff, &offset))
                     return false;
 
-                bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
+                return bfont_set_glyph(glyph, offset, BFONT_THIN_WIDTH, BFONT_HEIGHT,
                                 BFONT_BYTES_PER_CHAR);
-                return true;
             }
 
             if(code > UINT16_MAX || (code & 0x8080) != 0x8080 ||
                !bfont_jisx0208_offset((uint16_t)euc2jis(code), &offset))
                 return false;
 
-            bfont_set_glyph(glyph, offset, BFONT_WIDE_WIDTH, BFONT_HEIGHT,
+            return bfont_set_glyph(glyph, offset, BFONT_WIDE_WIDTH, BFONT_HEIGHT,
                             BFONT_BYTES_PER_WIDE_CHAR);
-            return true;
 
         case BFONT_GLYPH_DREAMCAST_ICON:
             if(code >= BFONT_DREAMCAST_ICON_COUNT)
                 return false;
 
             offset = BFONT_DC_ICON(code);
-            bfont_set_glyph(glyph, offset, BFONT_WIDE_WIDTH, BFONT_HEIGHT,
+            return bfont_set_glyph(glyph, offset, BFONT_WIDE_WIDTH, BFONT_HEIGHT,
                             BFONT_BYTES_PER_WIDE_CHAR);
-            return true;
 
         case BFONT_GLYPH_VMU_ICON:
             if(code >= BFONT_VMU_ICON_COUNT)
@@ -310,9 +303,8 @@ bool bfont_lookup_glyph(bfont_glyph_set_t set, uint32_t code,
 
             offset = BFONT_VMU_DREAMCAST_SPECIFIC +
                      code * BFONT_ICON_DIMEN * BFONT_ICON_DIMEN / 8;
-            bfont_set_glyph(glyph, offset, BFONT_ICON_DIMEN, BFONT_ICON_DIMEN,
+            return bfont_set_glyph(glyph, offset, BFONT_ICON_DIMEN, BFONT_ICON_DIMEN,
                             BFONT_ICON_DIMEN * BFONT_ICON_DIMEN / 8);
-            return true;
 
         default:
             return false;
@@ -327,7 +319,7 @@ uint8_t *bfont_find_char(uint32_t ch) {
         return glyph.data;
 
     /* Stock KOS used the blank JIS 0x2121 slot for space and replacement. */
-    return get_font_address() + BFONT_BLANK;
+    return font_at(BFONT_BLANK);
 }
 
 /* JIS -> (kuten) -> address conversion */
@@ -346,14 +338,14 @@ uint8_t *bfont_find_char_jp(uint32_t ch) {
             break;
         default:
             assert_msg(0, "Unknown bfont encoding mode");
-            return get_font_address() + BFONT_WIDE_START;
+            return font_at(BFONT_WIDE_START);
     }
 
     if(bfont_lookup_glyph(set, ch, &glyph) &&
        glyph.width == BFONT_WIDE_WIDTH)
         return glyph.data;
 
-    return get_font_address() + BFONT_WIDE_START;
+    return font_at(BFONT_WIDE_START);
 }
 
 
@@ -364,7 +356,7 @@ uint8_t *bfont_find_char_jp_half(uint32_t ch) {
     if(bfont_lookup_glyph(BFONT_GLYPH_JISX0201, ch, &glyph))
         return glyph.data;
 
-    return get_font_address() + BFONT_BLANK;
+    return font_at(BFONT_BLANK);
 }
 
 /* Draws one half-width row of a character to an output buffer of bit depth in bits per pixel */
@@ -428,14 +420,12 @@ size_t bfont_draw_ex(void *buf, uint32_t bufwidth, uint32_t fg, uint32_t bg,
         return 0;
     }
 
-    if(lock_bfont() < 0) {
-        dbglog(DBG_ERROR, "bfont_draw_ex: error requesting font access\n");
+    if(lock_bfont() < 0)
         return 0;
-    }
 
     /* Translate the character */
     if(bfont_code_mode == BFONT_CODE_RAW)
-        ch = get_font_address() + c;
+        ch = font_at(c);
     else if(wide && ((bfont_code_mode == BFONT_CODE_EUC) || (bfont_code_mode == BFONT_CODE_SJIS)))
         ch = bfont_find_char_jp(c);
     else {
@@ -443,6 +433,11 @@ size_t bfont_draw_ex(void *buf, uint32_t bufwidth, uint32_t fg, uint32_t bg,
             ch = bfont_find_char_jp_half(c);
         else
             ch = bfont_find_char(c);
+    }
+
+    if(!ch) {
+        unlock_bfont();
+        return 0;
     }
 
     /* Increment over the height of the font. 3bytes at a time (2 thin or 1 wide row) */
@@ -514,10 +509,13 @@ void bfont_draw_str_ex(void *b, uint32_t width, uint32_t fg, uint32_t bg,
             /* Draw four spaces on the current line */
             if(opaque) {
                 nChr = bfont_code_mode == BFONT_CODE_ISO8859_1 ? 0x20 : 0xa0;
-                buffer += bfont_draw_ex(buffer, width, fg, bg, bpp, opaque, nChr, false, false);
-                buffer += bfont_draw_ex(buffer, width, fg, bg, bpp, opaque, nChr, false, false);
-                buffer += bfont_draw_ex(buffer, width, fg, bg, bpp, opaque, nChr, false, false);
-                buffer += bfont_draw_ex(buffer, width, fg, bg, bpp, opaque, nChr, false, false);
+                for(unsigned int space = 0; space < 4; ++space) {
+                    size_t drawn = bfont_draw_ex(buffer, width, fg, bg, bpp,
+                                                 opaque, nChr, false, false);
+                    if(!drawn)
+                        return;
+                    buffer += drawn;
+                }
             }
             else /* Spaces are always thin width characters */
                 buffer += (4 * ((BFONT_THIN_WIDTH * bpp)/8));
@@ -527,6 +525,7 @@ void bfont_draw_str_ex(void *b, uint32_t width, uint32_t fg, uint32_t bg,
         }
 
         /* Non-western, non-ASCII character */
+        bool kana = false;
         if(bfont_code_mode != BFONT_CODE_ISO8859_1 && (nChr & 0x80)) {
             switch(bfont_code_mode) {
                 case BFONT_CODE_EUC:
@@ -559,14 +558,16 @@ void bfont_draw_str_ex(void *b, uint32_t width, uint32_t fg, uint32_t bg,
             if(wideChr) {
                 str++;
                 nChr = (nChr << 8) | (*str & 0xff);
-                buffer += bfont_draw_ex(buffer, width, fg, bg, bpp, opaque, nChr, true, false);
             }
             else
-                buffer += bfont_draw_ex(buffer, width, fg, bg, bpp, opaque, nChr, false, true);
+                kana = true;
         }
-        else
-            buffer += bfont_draw_ex(buffer, width, fg, bg, bpp, opaque, nChr, false, false);
 
+        size_t drawn = bfont_draw_ex(buffer, width, fg, bg, bpp, opaque,
+                                     nChr, wideChr, kana);
+        if(!drawn)
+            return;
+        buffer += drawn;
         str++;
     }
 }

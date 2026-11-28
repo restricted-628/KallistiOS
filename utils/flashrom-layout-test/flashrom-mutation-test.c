@@ -14,6 +14,8 @@
 #include <kos/mutex.h>
 
 #include "flashrom_layout_internal.h"
+#include "g1_bus.h"
+#include "syscall_font_internal.h"
 
 #define TEST_BLOCK_BYTES (16u * 1024u)
 #define TEST_SETTINGS_START TEST_BLOCK_BYTES
@@ -76,6 +78,14 @@ bool irq_inside_int(void) {
     return false;
 }
 
+bool g1_bus_rom_can_wait(void) {
+    return true;
+}
+
+bool syscall_font_owned_by_current(void) {
+    return false;
+}
+
 int mutex_lock(mutex_t *mutex) {
     if(mutex->locked)
         return -1;
@@ -83,7 +93,7 @@ int mutex_lock(mutex_t *mutex) {
     return 0;
 }
 
-int mutex_lock_irqsafe(mutex_t *mutex) {
+int mutex_trylock(mutex_t *mutex) {
     return mutex_lock(mutex);
 }
 

@@ -183,6 +183,43 @@ int g1_bus_trylock(void) {
     return bus_faulted() ? reject_faulted_lock() : 0;
 }
 
+bool g1_bus_rom_can_wait(void) {
+    if(irq_inside_int())
+        return false;
+
+    irq_mask_t state = irq_disable();
+    irq_restore(state);
+
+    /* SH-4 SR.BL and SR.IMASK. Boot and masked callers cannot rely on
+       the active DMA owner getting a completion interrupt. */
+    return !(state & UINT32_C(0x100000f0));
+}
+
+int g1_bus_rom_lock(bool wait) {
+    int rv = wait && g1_bus_rom_can_wait() ? g1_bus_lock() : g1_bus_trylock();
+    if(rv < 0)
+        return -1;
+
+    /* A BIOS or ATA error path may have published ownership early.
+       Refuse ROM/flash even if the semaphore was available. */
+    if(g1_bus_dma_in_progress()) {
+        g1_bus_rom_unlock();
+        errno = EWOULDBLOCK;
+        return -1;
+    }
+
+    return 0;
+}
+
+void g1_bus_rom_unlock(void) {
+    irq_mask_t state = irq_disable();
+
+    /* A ROM claim never selects or otherwise touches an ATA device. */
+    if(!g1_bus_faulted)
+        sem_signal(&g1_bus_sem);
+    irq_restore(state);
+}
+
 int g1_bus_unlock(void) {
     if(bus_faulted()) {
         errno = EIO;

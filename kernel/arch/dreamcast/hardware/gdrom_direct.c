@@ -214,17 +214,30 @@ static size_t dma_read_bytes(size_t sectors,
 
 static bool direct_command_irq(uint32_t code, void *data) {
     gdrom_direct_dma_operation_t *operation = data;
+    irq_mask_t irq_state;
 
     if(code != ASIC_EVT_GD_COMMAND || !operation->active)
         return false;
+
+    irq_state = irq_disable();
+    /* Another Holly source can dispatch the still-asserted GD line even
+       after masking it. Publish just one wake until the owner rearms it. */
+    if(operation->command_masked) {
+        irq_restore(irq_state);
+        return true;
+    }
 
     /* INTRQ is level-backed, but task-file access while SB_GDST is active is
        prohibited and can hang older Holly revisions. Mask it here; the owner
        acknowledges Status and rearms the event only from thread context after
        it has proved DMA inactive. */
     (void)g1_bus_gd_command_client_mask();
+    /* The G1 command claim is routed to ASIC_IRQB (IML4EXT). */
+    (void)G1_IN32(ASIC_IRQB_B);
+    (void)G1_IN32(ASIC_IRQB_B);
     operation->command_masked = true;
     operation->command_event = true;
+    irq_restore(irq_state);
     sem_signal(operation->event);
     thd_schedule(true);
     return true;
@@ -252,6 +265,56 @@ static void ata_400ns_delay(void) {
     (void)G1_IN8(G1_ATA_ALTSTATUS);
 }
 
+/* CPU interrupts are excluded. Confirm just GD INTRQ, then complete the
+   two ISTEXT readbacks required by Holly erratum case 2. */
+static int confirm_command_irq_clear(void) {
+    const uint32_t gd_bit = BIT(ASIC_EVT_GD_COMMAND & 31u);
+    bool cleared = false;
+
+    /* Let command recovery handle a line that remains asserted. */
+    for(unsigned i = 0; i < 3; ++i) {
+        if(!(G1_IN32(ASIC_ACK_B) & gd_bit)) {
+            cleared = true;
+            break;
+        }
+    }
+    (void)G1_IN32(ASIC_ACK_B);
+    (void)G1_IN32(ASIC_ACK_B);
+    if(!cleared) {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
+}
+
+/* Caller owns G1. Status clears the drive's held interrupt. */
+static int acknowledge_command_irq(uint8_t *status) {
+    irq_disable_scoped();
+
+    if(g1_bus_dma_in_progress()) {
+        errno = EBUSY;
+        return -1;
+    }
+
+    *status = G1_IN8(G1_ATA_STATUS_REG);
+    return confirm_command_irq_clear();
+}
+
+/* nIEN suppresses the line, but does not clear an interrupt held at the
+   drive. Clear stale Status before issuing a polled command. */
+static int enter_polled_command(void) {
+    irq_disable_scoped();
+
+    if(g1_bus_dma_in_progress()) {
+        errno = EBUSY;
+        return -1;
+    }
+
+    G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_OFF);
+    (void)G1_IN8(G1_ATA_STATUS_REG);
+    return confirm_command_irq_clear();
+}
+
 static void rearm_command_irq(gdrom_direct_dma_operation_t *operation) {
     irq_mask_t irq_state;
 
@@ -264,18 +327,15 @@ static void rearm_command_irq(gdrom_direct_dma_operation_t *operation) {
     irq_state = irq_disable();
     operation->command_event = false;
     if(operation->command_masked) {
-        G1_OUT32(ASIC_ACK_B, 1u);
         (void)g1_bus_gd_command_client_unmask();
         operation->command_masked = false;
     }
     irq_restore(irq_state);
 }
 
-/* This helper is called only with G1 owned and SB_GDST known to be zero. A
-   terminal BSY=0/DRQ=0 phase needs only a Status read to deassert INTRQ. A
-   command stranded in any other phase is returned to the command-capable
-   diagnosis state with the SPI-defined 08h soft reset; ATA SRST is not valid
-   for this device. */
+/* G1 is owned and SB_GDST is idle. A terminal BSY=0/DRQ=0 phase can retire
+   after acknowledging Status. A stranded command or uncleared INTRQ
+   needs the SPI-defined 08h soft reset; ATA SRST is not valid here. */
 static int settle_or_recover_command(bool *command_active,
                                      bool restore_dma_mode,
                                      gdrom_direct_result_t *result) {
@@ -286,8 +346,8 @@ static int settle_or_recover_command(bool *command_active,
         return 0;
 
     status = G1_IN8(G1_ATA_ALTSTATUS);
-    if(!(status & (G1_ATA_SR_BSY | G1_ATA_SR_DRQ))) {
-        status = G1_IN8(G1_ATA_STATUS_REG);
+    if(!(status & (G1_ATA_SR_BSY | G1_ATA_SR_DRQ))
+            && acknowledge_command_irq(&status) == 0) {
         if(result) {
             result->ata_status = status;
             result->interrupt_reason = G1_IN8(G1_ATA_IRQ_REASON);
@@ -300,7 +360,16 @@ static int settle_or_recover_command(bool *command_active,
 
     if(result)
         result->recovery_attempted = true;
-    G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_OFF);
+    {
+        irq_mask_t irq_state = irq_disable();
+
+        /* Suppressing INTRQ can remove an enabled external interrupt even
+           when the failed command's Status did not deassert it. */
+        G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_OFF);
+        (void)G1_IN32(ASIC_ACK_B);
+        (void)G1_IN32(ASIC_ACK_B);
+        irq_restore(irq_state);
+    }
     G1_OUT8(G1_ATA_COMMAND_REG, G1_ATA_CMD_SOFT_RESET);
     ata_400ns_delay();
 
@@ -316,7 +385,8 @@ static int settle_or_recover_command(bool *command_active,
         thd_pass();
     }
 
-    status = G1_IN8(G1_ATA_STATUS_REG);
+    if(acknowledge_command_irq(&status) < 0)
+        return -1;
     if(result) {
         result->ata_status = status;
         result->interrupt_reason = G1_IN8(G1_ATA_IRQ_REASON);
@@ -518,6 +588,11 @@ static int packet_pio_data_in_deadline(
         deadline = timer_ms_gettime64() + timeout;
     if(!bus_owned && g1_bus_lock_timed(timeout) < 0)
         return -1;
+    if(g1_bus_dma_in_progress()) {
+        g1_bus_mark_faulted();
+        errno = EBUSY;
+        return -1;
+    }
     if(cancel && cancel(cancel_data)) {
         errno = ECANCELED;
         goto out;
@@ -545,9 +620,12 @@ static int packet_pio_data_in_deadline(
                           timeout, &status) < 0)
         goto out;
 
-    G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_OFF);
+    if(enter_polled_command() < 0) {
+        g1_bus_mark_faulted();
+        bus_faulted = true;
+        goto out;
+    }
     interrupts_disabled = true;
-    (void)G1_IN8(G1_ATA_STATUS_REG); /* Clear a stale device INTRQ. */
 
     G1_OUT8(G1_ATA_FEATURES, 0); /* PIO transfer. */
     G1_OUT8(G1_ATA_LBA_LOW, 0);
@@ -713,6 +791,11 @@ static int packet_pio_data_out_ex(
     deadline = timer_ms_gettime64() + timeout;
     if(!bus_owned && g1_bus_lock_timed(timeout) < 0)
         return -1;
+    if(g1_bus_dma_in_progress()) {
+        g1_bus_mark_faulted();
+        errno = EBUSY;
+        return -1;
+    }
     if(cancel && cancel(cancel_data)) {
         errno = ECANCELED;
         goto out;
@@ -738,9 +821,12 @@ static int packet_pio_data_out_ex(
                           timeout, &status) < 0)
         goto out;
 
-    G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_OFF);
+    if(enter_polled_command() < 0) {
+        g1_bus_mark_faulted();
+        bus_faulted = true;
+        goto out;
+    }
     interrupts_disabled = true;
-    (void)G1_IN8(G1_ATA_STATUS_REG);
 
     G1_OUT8(G1_ATA_FEATURES, 0);
     G1_OUT8(G1_ATA_LBA_LOW, 0);
@@ -1351,6 +1437,11 @@ static int reinitialize_internal(
     deadline = timer_ms_gettime64() + timeout;
     if(g1_bus_lock_timed(timeout) < 0)
         return -1;
+    if(g1_bus_dma_in_progress()) {
+        g1_bus_mark_faulted();
+        errno = EBUSY;
+        return -1;
+    }
     if(cancel && cancel(cancel_data)) {
         errno = ECANCELED;
         goto out;
@@ -1362,8 +1453,10 @@ static int reinitialize_internal(
             || g1_bus_select_device_timed(0, remaining, NULL) < 0)
         goto out;
 
-    G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_OFF);
-    (void)G1_IN8(G1_ATA_STATUS_REG);
+    if(enter_polled_command() < 0) {
+        g1_bus_mark_faulted();
+        goto out;
+    }
     reinit->reset_transport.phase = GDROM_DIRECT_PHASE_WAIT_IDLE;
     reinit->reset_transport.recovery_attempted = true;
     G1_OUT8(G1_ATA_COMMAND_REG, G1_ATA_CMD_SOFT_RESET);
@@ -1385,7 +1478,10 @@ static int reinitialize_internal(
         thd_pass();
     }
 
-    status = G1_IN8(G1_ATA_STATUS_REG);
+    if(acknowledge_command_irq(&status) < 0) {
+        g1_bus_mark_faulted();
+        goto out;
+    }
     reinit->reset_transport.phase = GDROM_DIRECT_PHASE_COMPLETE;
     reinit->reset_transport.ata_status = status;
     reinit->reset_transport.interrupt_reason =
@@ -1412,10 +1508,8 @@ static int reinitialize_internal(
 out:
     if(rv < 0)
         saved_errno = errno;
-    if(!g1_bus_is_faulted()) {
-        G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_ON);
+    if(!g1_bus_is_faulted())
         g1_bus_unlock();
-    }
     if(rv < 0)
         errno = saved_errno;
     return rv;
@@ -2063,6 +2157,12 @@ static int read_sectors_dma_deadline(
             || g1_bus_lock_timed(remaining) < 0)
         goto out;
 
+    if(g1_bus_dma_in_progress()) {
+        g1_bus_mark_faulted();
+        bus_faulted = true;
+        errno = EBUSY;
+        goto out_unlock;
+    }
     if(cancel && cancel(hook_data)) {
         errno = ECANCELED;
         goto out_unlock;
@@ -2079,12 +2179,13 @@ static int read_sectors_dma_deadline(
                                   remaining, &status) < 0)
         goto out_unlock;
 
-    /* Suppress and acknowledge stale drive INTRQ before installing our
-       handler. The ASIC latch is acknowledged separately so it cannot be
-       mistaken for completion of the packet below. */
+    /* Clear stale drive INTRQ before suppressing new device interrupts and
+       installing a handler for the DMA operation. */
+    if(acknowledge_command_irq(&status) < 0) {
+        command_active = true;
+        goto out_stop_dma;
+    }
     G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_OFF);
-    (void)G1_IN8(G1_ATA_STATUS_REG);
-    G1_OUT32(ASIC_ACK_B, 1u);
 
     /* Holly's 1001 timing and the drive's Set Features mode are independent.
        Program both so direct DMA does not depend on a BIOS side effect. */
@@ -2138,7 +2239,8 @@ static int read_sectors_dma_deadline(
     if(wait_packet_ready(deadline, observed, cancel, hook_data) < 0)
         goto out_stop_dma;
 
-    status = G1_IN8(G1_ATA_STATUS_REG);
+    if(acknowledge_command_irq(&status) < 0)
+        goto out_stop_dma;
     reason = G1_IN8(G1_ATA_IRQ_REASON);
     observed->ata_status = status;
     observed->interrupt_reason = reason;
@@ -2187,7 +2289,8 @@ static int read_sectors_dma_deadline(
        rejected the packet without a DMA phase. It is safe to acknowledge now
        because Holly DMA never became active. */
     if(!dma_started) {
-        status = G1_IN8(G1_ATA_STATUS_REG);
+        if(acknowledge_command_irq(&status) < 0)
+            goto out_stop_dma;
         reason = G1_IN8(G1_ATA_IRQ_REASON);
         if(!(status & (G1_ATA_SR_BSY | G1_ATA_SR_DRQ)))
             command_active = false;
@@ -2225,7 +2328,8 @@ check_dma_result:
         goto out_stop_dma;
     }
 
-    status = G1_IN8(G1_ATA_STATUS_REG);
+    if(acknowledge_command_irq(&status) < 0)
+        goto out_stop_dma;
     reason = G1_IN8(G1_ATA_IRQ_REASON);
     if(!(status & (G1_ATA_SR_BSY | G1_ATA_SR_DRQ)))
         command_active = false;
@@ -2275,8 +2379,10 @@ out_stop_dma:
         observed->command_event = operation.command_event;
         observed->dma_event_seen = operation.dma_event;
         observed->dma_event = operation.dma_code;
-        observed->dma_current_address = G1_IN32(G1_ATA_DMA_CURRENT_ADDR);
-        observed->dma_transferred = G1_IN32(G1_ATA_DMA_CURRENT_LEN);
+        if(dma_started) {
+            observed->dma_current_address = G1_IN32(G1_ATA_DMA_CURRENT_ADDR);
+            observed->dma_transferred = G1_IN32(G1_ATA_DMA_CURRENT_LEN);
+        }
     }
     if(rv < 0)
         observed->transferred = observed->dma_transferred < expected_bytes
@@ -2284,11 +2390,6 @@ out_stop_dma:
     if(cacheable && dma_started && !g1_bus_dma_in_progress())
         dcache_inval_range(buffer_address, expected_bytes);
 
-    if(operation.command_masked && !bus_faulted) {
-        G1_OUT32(ASIC_ACK_B, 1u);
-        (void)g1_bus_gd_command_client_unmask();
-        operation.command_masked = false;
-    }
     operation.active = false;
     if(command_client)
         (void)g1_bus_gd_command_client_unregister();
@@ -2760,11 +2861,6 @@ static void direct_stream_release(gdrom_direct_stream_t *stream,
         stream->bus_faulted = true;
     }
 
-    if(stream->operation.command_masked && !stream->bus_faulted) {
-        G1_OUT32(ASIC_ACK_B, 1u);
-        (void)g1_bus_gd_command_client_unmask();
-        stream->operation.command_masked = false;
-    }
     stream->operation.active = false;
     if(stream->command_client)
         (void)g1_bus_gd_command_client_unregister();
@@ -2825,6 +2921,11 @@ gdrom_direct_stream_t *gdrom_direct_stream_begin(
     deadline = timer_ms_gettime64() + timeout;
     if(g1_bus_lock_timed(timeout) < 0)
         goto fail_free;
+    if(g1_bus_dma_in_progress()) {
+        g1_bus_mark_faulted();
+        errno = EBUSY;
+        goto fail_free;
+    }
     if(direct_request_cancelled(owner)) {
         errno = ECANCELED;
         goto fail_release;
@@ -2839,9 +2940,11 @@ gdrom_direct_stream_t *gdrom_direct_stream_begin(
                                   remaining, &status) < 0)
         goto fail_release;
 
+    if(acknowledge_command_irq(&status) < 0) {
+        stream->command_active = true;
+        goto fail_release;
+    }
     G1_OUT8(G1_ATA_CTL, GDROM_CTL_INTERRUPTS_OFF);
-    (void)G1_IN8(G1_ATA_STATUS_REG);
-    G1_OUT32(ASIC_ACK_B, 1u);
 
     stream->command_active = true;
     if(set_dma_mode2(deadline, observed) < 0)
@@ -2873,7 +2976,8 @@ gdrom_direct_stream_t *gdrom_direct_stream_begin(
                          direct_request_cancelled, owner) < 0)
         goto fail_release;
 
-    status = G1_IN8(G1_ATA_STATUS_REG);
+    if(acknowledge_command_irq(&status) < 0)
+        goto fail_release;
     reason = G1_IN8(G1_ATA_IRQ_REASON);
     observed->ata_status = status;
     observed->interrupt_reason = reason;
@@ -2931,7 +3035,8 @@ static int direct_stream_terminal_status(
                        GDROM_DMA_PROGRESS_POLL_MS);
     }
 
-    status = G1_IN8(G1_ATA_STATUS_REG);
+    if(acknowledge_command_irq(&status) < 0)
+        return -1;
     reason = G1_IN8(G1_ATA_IRQ_REASON);
     stream->command_active = false;
     result->phase = GDROM_DIRECT_PHASE_COMPLETE;

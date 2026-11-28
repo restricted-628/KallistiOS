@@ -19,7 +19,10 @@ KOS_INIT_FLAGS(INIT_DEFAULT & ~INIT_CDROM);
 
 static unsigned checks, failures, locks, unlocks, invalidations, submissions;
 static unsigned claims, releases, packet_bytes, starts;
+static unsigned command_masks, command_mask_reads, command_unmasks, irq_wakes;
+static unsigned external_reads_due, external_settle, resets;
 static bool testing, held, packet_phase, done, masked, cancelled;
+static bool command_line, sticky_terminal, sticky_after_reset;
 static uint8_t packet[12], control, feature, mode;
 static uint32_t address, length, protection, direction, enabled, transferred;
 static uintptr_t wanted_address;
@@ -40,7 +43,7 @@ static size_t total_sectors, wire_size;
 static unsigned short_command, fail_lock;
 static bool chaining;
 static bool stuck_dma, fault_latched, watchdog_disabled, stream_probe;
-static bool stop_succeeds, cancel_on_start;
+static bool stop_succeeds, cancel_on_start, unowned_dma;
 static unsigned halts;
 static jmp_buf halt_return;
 static irq_mask_t halt_irq_state;
@@ -55,7 +58,21 @@ uint64_t dma_probe_time(void) {
 } } while(0)
 
 uint8_t dma_probe_in8(uintptr_t reg) {
-    CHECK(held);
+    CHECK(held && !unowned_dma);
+    if(reg == G1_ATA_STATUS_REG && command_line) {
+        irq_mask_t old = irq_disable();
+        CHECK((old & 0xf0u) == 0xf0u && !external_reads_due);
+        irq_restore(old);
+        CHECK(!stuck_dma || !starts || (stop_succeeds && !enabled));
+        if(sticky_terminal && starts) {
+            external_reads_due = 5;
+        }
+        else {
+            command_line = false;
+            external_settle = 1;
+            external_reads_due = 4;
+        }
+    }
     if(reg == G1_ATA_ALTSTATUS || reg == G1_ATA_STATUS_REG)
         return G1_ATA_SR_DRDY | (packet_phase ? G1_ATA_SR_DRQ : 0);
     if(reg == G1_ATA_IRQ_REASON)
@@ -70,6 +87,25 @@ uint16_t dma_probe_in16(uintptr_t reg) {
 }
 uint32_t dma_probe_in32(uintptr_t reg) {
     CHECK(held);
+    if(reg == ASIC_ACK_B) {
+        irq_mask_t old = irq_disable();
+        CHECK((old & 0xf0u) == 0xf0u);
+        irq_restore(old);
+        if(external_reads_due)
+            --external_reads_due;
+        if(external_settle) {
+            --external_settle;
+            return BIT(0) | BIT(3);
+        }
+        return (command_line ? BIT(0) : 0) | BIT(3);
+    }
+    if(reg == ASIC_IRQB_B) {
+        irq_mask_t old = irq_disable();
+        CHECK(masked && (old & 0xf0u) == 0xf0u);
+        irq_restore(old);
+        ++command_mask_reads;
+        return 0;
+    }
     if(reg == G1_ATA_DMA_CURRENT_LEN)
         return transferred;
     if(reg == G1_ATA_DMA_CURRENT_ADDR)
@@ -78,7 +114,7 @@ uint32_t dma_probe_in32(uintptr_t reg) {
     return 0;
 }
 void dma_probe_out8(uintptr_t reg, uint8_t value) {
-    CHECK(held);
+    CHECK(held && !unowned_dma && !external_reads_due);
     if(reg == G1_ATA_CTL)
         control = value;
     else if(reg == G1_ATA_FEATURES)
@@ -88,10 +124,17 @@ void dma_probe_out8(uintptr_t reg, uint8_t value) {
     else if(reg == G1_ATA_COMMAND_REG) {
         if(value == G1_ATA_CMD_SET_FEATURES)
             CHECK(feature == G1_ATA_FEATURE_XFER_MODE && mode == G1_ATA_XFER_WDMA(2));
+        else if(value == G1_ATA_CMD_SOFT_RESET) {
+            CHECK(!enabled && control == 0x0a);
+            ++resets;
+            command_line = sticky_terminal = sticky_after_reset;
+            packet_phase = false;
+        }
         else {
             CHECK(value == G1_ATA_CMD_PACKET && feature == G1_ATA_FEATURE_DMA);
             CHECK(stream_probe || (enabled == 1 && length == wanted_bytes));
             packet_phase = true;
+            command_line = true;
         }
     }
     else
@@ -100,6 +143,7 @@ void dma_probe_out8(uintptr_t reg, uint8_t value) {
 }
 void dma_probe_out16(uintptr_t reg, uint16_t value) {
     CHECK(held && reg == G1_ATA_DATA && packet_phase && packet_bytes < 12);
+    CHECK(!external_reads_due && !command_line);
     if(packet_bytes >= 12)
         return;
     packet[packet_bytes++] = (uint8_t)value;
@@ -115,9 +159,8 @@ void dma_probe_out16(uintptr_t reg, uint16_t value) {
     }
 }
 void dma_probe_out32(uintptr_t reg, uint32_t value) {
-    CHECK(held);
+    CHECK(held && !unowned_dma);
     switch(reg) {
-        case ASIC_ACK_B: CHECK(value == 1); break;
         case G1_ATA_PIO_RACCESS_WAIT:
         case G1_ATA_PIO_WACCESS_WAIT: CHECK(value == G1_ACCESS_PIO_DEFAULT); break;
         case G1_ATA_DMA_RACCESS_WAIT: CHECK(value == G1_ACCESS_WDMA_MODE2); break;
@@ -133,6 +176,7 @@ void dma_probe_out32(uintptr_t reg, uint32_t value) {
             CHECK(protection == (0x88430000u | (((address >> 20) & 127u) << 8)
                                  | (((address + length - 1) >> 20) & 127u)));
             ++starts;
+            command_line = true;
             if(cancel_on_start) cancelled = true;
             transferred = (uint32_t)((int)length +
                 (short_command ? (starts == short_command ? -32 : 0) : transfer_delta));
@@ -145,6 +189,13 @@ void dma_probe_out32(uintptr_t reg, uint32_t value) {
                 CHECK(dma_handler(ASIC_EVT_GD_DMA, dma_data));
                 CHECK(command_handler(ASIC_EVT_GD_COMMAND, command_data));
             }
+            /* An unrelated ASIC IRQ can dispatch the masked GD line again. */
+            unsigned masks_before = command_masks;
+            unsigned reads_before = command_mask_reads;
+            unsigned wakes_before = irq_wakes;
+            CHECK(masked && command_handler(ASIC_EVT_GD_COMMAND, command_data));
+            CHECK(command_masks == masks_before && command_mask_reads == reads_before
+                  && irq_wakes == wakes_before);
             break;
         default: CHECK(false); break;
     }
@@ -196,7 +247,8 @@ int __wrap_g1_bus_unlock(void) {
     return 0;
 }
 void __wrap_thd_schedule(bool front) {
-    if(!testing) __real_thd_schedule(front);
+    if(testing) ++irq_wakes;
+    else __real_thd_schedule(front);
 }
 int __wrap_g1_bus_select_device_timed(uint8_t device, uint32_t timeout, uint8_t *previous) {
     CHECK(held && !device && timeout && !previous);
@@ -224,13 +276,25 @@ int __wrap_g1_bus_gd_command_client_register(g1_bus_dma_irq_handler_t fn, void *
 }
 int __wrap_g1_bus_gd_command_client_unregister(void) {
     CHECK(held && command_handler);
+    CHECK(command_mask_reads == 2u * command_masks);
+    CHECK(!external_reads_due && (!command_line || fault_latched));
     command_handler = NULL;
+    masked = false;
     return 0;
 }
-int __wrap_g1_bus_gd_command_client_mask(void) { masked = true; return 0; }
-int __wrap_g1_bus_gd_command_client_unmask(void) { masked = false; return 0; }
+int __wrap_g1_bus_gd_command_client_mask(void) {
+    masked = true;
+    ++command_masks;
+    return 0;
+}
+int __wrap_g1_bus_gd_command_client_unmask(void) {
+    CHECK(!external_reads_due && !command_line);
+    masked = false;
+    ++command_unmasks;
+    return 0;
+}
 int __wrap_g1_bus_dma_in_progress(void) {
-    return stuck_dma && starts != 0 && (enabled || !stop_succeeds);
+    return unowned_dma || (stuck_dma && starts != 0 && (enabled || !stop_succeeds));
 }
 void __wrap_g1_bus_dma_disable(void) { CHECK(held); enabled = 0; }
 void __wrap_g1_bus_mark_faulted(void) { fault_latched = true; }
@@ -293,14 +357,18 @@ static void prepare(uintptr_t dest, size_t bytes) {
     wanted_address = dest; wanted_bytes = bytes;
     wanted_bus_address = (uint32_t)(dest & 0x1fffffffu);
     locks = unlocks = starts = invalidations = submissions = claims = releases = 0;
+    command_masks = command_mask_reads = command_unmasks = irq_wakes = 0;
+    external_reads_due = external_settle = resets = 0;
+    command_line = sticky_terminal = sticky_after_reset = false;
     packet_bytes = 0; memset(packet, 0, sizeof(packet));
+    control = feature = mode = 0;
     address = length = protection = direction = enabled = transferred = 0;
     packet_phase = done = masked = cancelled = fail_claim = reverse_events = false;
     transfer_delta = 0; progress_bytes = 0; execute = NULL;
     lease_size = GAPS_SRAM_SIZE;
     chaining = false;
     stuck_dma = fault_latched = watchdog_disabled = stream_probe = false;
-    stop_succeeds = cancel_on_start = false;
+    stop_succeeds = cancel_on_start = unowned_dma = false;
     fake_time = 1000;
     unlock_step = lock_step = short_command = fail_lock = 0;
     memset(budgets, 0, sizeof(budgets));
@@ -394,6 +462,7 @@ static void verify(gdrom_direct_sector_type_t type, unsigned sectors, unsigned c
     CHECK(!memcmp(packet, expected, 12) && length == wanted_bytes);
     CHECK(locks == 1 && unlocks == 1 && starts == 1 && !held);
     CHECK(invalidations == cache_calls);
+    CHECK(command_masks == 1 && command_mask_reads == 2 && !command_unmasks);
 }
 static void chain_case(uintptr_t dest, size_t sectors,
                        gdrom_direct_sector_type_t type, unsigned fail_at,
@@ -471,6 +540,25 @@ int main(void) {
           GDROM_DIRECT_SECTOR_RAW2352, 1000, &result) == -1 && errno == EPROTO);
     CHECK(result.transferred == 4672);
     verify(GDROM_DIRECT_SECTOR_RAW2352, 2, 0);
+    prepare(0xac200000, 2048);
+    sticky_terminal = true;
+    CHECK(gdrom_direct_read_sectors_dma((void *)wanted_address, 150, 1,
+          GDROM_DIRECT_SECTOR_MODE1, 1000, &result) == -1 && errno == EIO);
+    CHECK(resets == 1 && result.recovery_attempted && result.recovery_succeeded);
+    CHECK(unlocks == 1 && !fault_latched && !command_unmasks);
+    prepare(0xac200000, 2048);
+    sticky_terminal = sticky_after_reset = true;
+    CHECK(gdrom_direct_read_sectors_dma((void *)wanted_address, 150, 1,
+          GDROM_DIRECT_SECTOR_MODE1, 1000, &result) == -1 && errno == EIO);
+    CHECK(resets == 1 && result.recovery_attempted && !result.recovery_succeeded);
+    CHECK(held && fault_latched && !unlocks && !command_unmasks);
+    held = false; /* Reset only the simulated bus after the retained fault. */
+    prepare(0xac200000, 2048);
+    unowned_dma = true;
+    CHECK(gdrom_direct_read_sectors_dma((void *)wanted_address, 150, 1,
+          GDROM_DIRECT_SECTOR_MODE1, 1000, &result) == -1 && errno == EBUSY);
+    CHECK(fault_latched && !unlocks && !starts && !command_handler && !control);
+    held = false;
     for(unsigned n = 1; n <= 17; n += 2) {
         prepare(0x8c200000, n * 2352);
         CHECK(gdrom_direct_read_sectors_dma((void *)wanted_address, 150, n,

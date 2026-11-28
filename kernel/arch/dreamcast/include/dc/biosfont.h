@@ -361,7 +361,8 @@ bool bfont_sjis_to_jis(uint16_t sjis, uint16_t *jis);
 
     The returned pointer identifies ROM on the G1 bus. Call
     syscall_font_lock() before dereferencing or copying the glyph data, and
-    syscall_font_unlock() afterward. Merely calculating the address does not
+    syscall_font_unlock() afterward. Calculating the address may trigger a
+    guarded firmware lookup, which can fail. Address lookup does not
     acquire the font semaphore.
 
     \param  set             Encoding or glyph collection containing \p code.

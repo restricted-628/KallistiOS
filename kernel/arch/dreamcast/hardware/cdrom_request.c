@@ -29,6 +29,8 @@
 
 #include "cdrom_request.h"
 #include "g1_bus.h"
+#include "g1_dma_retire.h"
+#include "gdrom_bios_internal.h"
 #include "gdrom_direct_internal.h"
 
 #define DIRECT_DMA_COMMAND_TIMEOUT_MS 4000u
@@ -428,6 +430,8 @@ static void callback_worker_routine(void *data) {
 static void abort_command(gdc_cmd_hnd_t handle) {
     irq_mask_t irq = irq_disable();
 
+    if(g1_bus_dma_in_progress())
+        g1_dma_retire_or_halt(true);
     syscall_gdrom_abort_command(handle);
 
     irq_restore(irq);
@@ -436,6 +440,8 @@ static void abort_command(gdc_cmd_hnd_t handle) {
 static void reset_command_server(void) {
     irq_mask_t irq = irq_disable();
 
+    if(g1_bus_dma_in_progress())
+        g1_dma_retire_or_halt(true);
     syscall_gdrom_reset();
     syscall_gdrom_init();
 
@@ -447,9 +453,13 @@ static gdc_cmd_hnd_t submit_to_bios(cdrom_request_t *request) {
     gdc_cmd_hnd_t handle;
 
     do {
+        irq_mask_t irq;
+
         if(cancellation_requested(request))
             return 0;
 
+        irq = irq_disable();
+        g1_dma_retire_or_halt(false);
         handle = syscall_gdrom_send_command(request->status.command,
                                             request->params);
 
@@ -458,13 +468,14 @@ static gdc_cmd_hnd_t submit_to_bios(cdrom_request_t *request) {
                     handle, &request->dma_done,
                     request->dma_segment.io_bytes, false) < 0) {
             abort_command(handle);
+            irq_restore(irq);
             return 0;
         }
 
         /* DMA tracking is armed before the first server call. Keep the BIOS
            server non-reentrant with respect to GD DMA and vblank handlers. */
-        irq_mask_t irq = irq_disable();
-        syscall_gdrom_exec_server();
+        if(!g1_bus_dma_in_progress())
+            syscall_gdrom_exec_server();
         irq_restore(irq);
 
         if(handle > 0)
@@ -474,18 +485,6 @@ static gdc_cmd_hnd_t submit_to_bios(cdrom_request_t *request) {
     } while(timer_ms_gettime64() < deadline);
 
     return 0;
-}
-
-static cd_cmd_chk_t service_and_check(gdc_cmd_hnd_t handle,
-                                      cd_cmd_chk_status_t *detail) {
-    irq_mask_t irq = irq_disable();
-    cd_cmd_chk_t response;
-
-    syscall_gdrom_exec_server();
-    response = syscall_gdrom_check_command(handle, detail);
-
-    irq_restore(irq);
-    return response;
 }
 
 static bool dma_segment_valid(const cdrom_request_t *request,
@@ -712,7 +711,7 @@ static bool stop_stream_command(gdc_cmd_hnd_t handle, uint32_t timeout,
     abort_command(handle);
 
     do {
-        response = service_and_check(handle, detail);
+        response = gdrom_bios_service_and_check(handle, detail);
         if(response == CD_CMD_NOT_FOUND || response == CD_CMD_COMPLETED)
             return true;
         thd_pass();
@@ -785,7 +784,10 @@ static int process_bios_stream_transfer(cdrom_stream_session_t *session,
     params.addr = transfer->dma_segment.params.buffer;
     params.size = transfer->dma_segment.io_bytes;
     irq = irq_disable();
+    g1_dma_retire_or_halt(false);
     int transfer_result = syscall_gdrom_dma_transfer(handle, &params);
+    if(transfer_result < 0 && g1_bus_dma_in_progress())
+        g1_dma_retire_or_halt(true);
     irq_restore(irq);
     if(transfer_result < 0) {
         cdrom_dma_request_end(handle);
@@ -1130,7 +1132,7 @@ static void process_stream_session(cdrom_request_t *request) {
             goto finished;
         }
 
-        response = service_and_check(handle, &detail);
+        response = gdrom_bios_service_and_check(handle, &detail);
         update_request(request, response, &detail);
 
         if(response == CD_CMD_STREAMING)
@@ -1397,7 +1399,7 @@ static void process_request(cdrom_request_t *request) {
             abort_deadline = now + 1000;
         }
 
-        response = service_and_check(handle, &detail);
+        response = gdrom_bios_service_and_check(handle, &detail);
         update_request(request, response, &detail);
 
         if((response == CD_CMD_COMPLETED || response == CD_CMD_NOT_FOUND

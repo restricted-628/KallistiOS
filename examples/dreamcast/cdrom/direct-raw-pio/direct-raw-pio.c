@@ -2,6 +2,7 @@
    Copyright (C) 2026 Joseph Black
 */
 #include <kos.h>
+#include <dc/asic.h>
 #include <dc/gdrom_direct.h>
 #include <errno.h>
 #include <stdio.h>
@@ -16,6 +17,8 @@ _Static_assert(GDROM_DIRECT_SECTOR_MODE1 == 0, "preserve cooked ABI");
 _Static_assert(GDROM_DIRECT_SECTOR_MODE2_FORM1 == 1, "preserve cooked ABI");
 static unsigned checks, failures, locks, unlocks;
 static bool testing, held, mmio_error;
+static bool needs_status, sticky_irq, unowned_dma, bus_faulted;
+static unsigned external_reads_due, posted_reads, ordered_entries;
 static enum { IDLE, PACKET, DATA, DONE } phase;
 static uint8_t packet[12], control;
 static unsigned packet_bytes;
@@ -34,6 +37,8 @@ static unsigned cancel_after;
 static bool cdda_test;
 static unsigned cdda_commands;
 static uint8_t toc_bytes[408];
+static bool mode_test, mode_data_out;
+static uint8_t mode_bytes[8];
 static semaphore_t entered, release_worker;
 
 #define CHECK(c) do { ++checks; if(!(c)) { ++failures; \
@@ -78,10 +83,17 @@ static uint8_t payload(size_t offset) { return (uint8_t)(offset * 17 + 3); }
 uint8_t raw_probe_in8(uintptr_t address) {
     if(!testing || !held)
         mmio_error = true;
+    if(address == G1_ATA_STATUS_REG && needs_status) {
+        irq_mask_t state = irq_disable();
+        CHECK((state & 0xf0u) == 0xf0u);
+        irq_restore(state);
+        needs_status = false;
+    }
     if(address == G1_ATA_ALTSTATUS || address == G1_ATA_STATUS_REG)
         return G1_ATA_SR_DRDY | ((phase == PACKET || phase == DATA) ? G1_ATA_SR_DRQ : 0);
     if(address == G1_ATA_IRQ_REASON)
-        return phase == PACKET ? G1_ATA_IR_COD : phase == DATA ? G1_ATA_IR_IO
+        return phase == PACKET ? G1_ATA_IR_COD
+            : phase == DATA ? (mode_data_out ? 0 : G1_ATA_IR_IO)
             : G1_ATA_IR_COD | G1_ATA_IR_IO;
     if(address == G1_ATA_LBA_MID)
         return (uint8_t)group_size();
@@ -95,8 +107,12 @@ uint16_t raw_probe_in16(uintptr_t address) {
     uint16_t word;
     if(!held || address != G1_ATA_DATA || phase != DATA || consumed >= response_bytes)
         mmio_error = true;
-    word = cdda_test ? toc_bytes[consumed] | ((uint16_t)toc_bytes[consumed + 1] << 8)
-        : payload(consumed) | ((uint16_t)payload(consumed + 1) << 8);
+    if(mode_test)
+        word = 0; /* A valid mode page with all writable fields zero. */
+    else if(cdda_test)
+        word = toc_bytes[consumed] | ((uint16_t)toc_bytes[consumed + 1] << 8);
+    else
+        word = payload(consumed) | ((uint16_t)payload(consumed + 1) << 8);
     consumed += 2;
     if(consumed == command_end)
         phase = DONE;
@@ -104,22 +120,41 @@ uint16_t raw_probe_in16(uintptr_t address) {
 }
 
 uint32_t raw_probe_in32(uintptr_t address) {
-    (void)address;
-    mmio_error = true; /* No Holly DMA register is read on this path. */
-    return 0;
+    irq_mask_t state = irq_disable();
+    CHECK(held && address == ASIC_ACK_B && !needs_status
+          && (state & 0xf0u) == 0xf0u && external_reads_due);
+    irq_restore(state);
+    if(external_reads_due && --external_reads_due == 0)
+        ++ordered_entries;
+    if(posted_reads) {
+        --posted_reads;
+        return BIT(0) | BIT(3);
+    }
+    return (sticky_irq ? BIT(0) : 0) | BIT(3);
 }
 
 void raw_probe_out8(uintptr_t address, uint8_t value) {
     if(!testing || !held)
         mmio_error = true;
-    if(address == G1_ATA_CTL)
+    CHECK(!external_reads_due && !needs_status);
+    if(address == G1_ATA_CTL) {
+        if(value == 0x0a) {
+            irq_mask_t state = irq_disable();
+            CHECK((state & 0xf0u) == 0xf0u);
+            irq_restore(state);
+            needs_status = true;
+            external_reads_due = sticky_irq ? 5 : 4;
+            posted_reads = 1;
+        }
         control = value;
+    }
     else if(address == G1_ATA_LBA_MID)
         capacity = (capacity & 0xff00) | value;
     else if(address == G1_ATA_LBA_HIGH)
         capacity = (capacity & 0xff) | ((uint16_t)value << 8);
     else if(address == G1_ATA_COMMAND_REG) {
-        if(value != G1_ATA_CMD_PACKET || (phase != IDLE && !(cdda_test && phase == DONE)))
+        if(value != G1_ATA_CMD_PACKET
+                || (phase != IDLE && !((cdda_test || mode_test) && phase == DONE)))
             mmio_error = true;
         packet_bytes = 0;
         phase = PACKET;
@@ -129,6 +164,15 @@ void raw_probe_out8(uintptr_t address, uint8_t value) {
 }
 
 void raw_probe_out16(uintptr_t address, uint16_t value) {
+    if(mode_data_out && held && address == G1_ATA_DATA && phase == DATA
+            && consumed < sizeof(mode_bytes)) {
+        CHECK(control == 0x0a && !external_reads_due && !needs_status);
+        mode_bytes[consumed++] = (uint8_t)value;
+        mode_bytes[consumed++] = (uint8_t)(value >> 8);
+        if(consumed == sizeof(mode_bytes))
+            phase = DONE;
+        return;
+    }
     if(!held || address != G1_ATA_DATA || phase != PACKET || packet_bytes >= 12) {
         mmio_error = true;
         return;
@@ -136,6 +180,22 @@ void raw_probe_out16(uintptr_t address, uint16_t value) {
     packet[packet_bytes++] = (uint8_t)value;
     packet[packet_bytes++] = (uint8_t)(value >> 8);
     if(packet_bytes == 12) {
+        if(mode_test) {
+            mode_data_out = packet[0] == 0x12;
+            if(mode_data_out) {
+                CHECK(packet[2] == 2 && packet[4] == sizeof(mode_bytes)
+                      && capacity == sizeof(mode_bytes));
+                response_bytes = command_end = sizeof(mode_bytes);
+            }
+            else {
+                CHECK(packet[0] == 0x11 && !packet[2] && packet[4] == 32
+                      && capacity == 32);
+                response_bytes = command_end = 32;
+            }
+            consumed = 0;
+            phase = DATA;
+            return;
+        }
         if(cdda_test) {
             ++cdda_commands;
             if(packet[0] == 0x14) {
@@ -167,14 +227,26 @@ void raw_probe_out16(uintptr_t address, uint16_t value) {
 }
 
 void raw_probe_out32(uintptr_t address, uint32_t value) {
-    if(!held || (address != G1_ATA_PIO_RACCESS_WAIT && address != G1_ATA_PIO_WACCESS_WAIT)
+    if(!held || unowned_dma
+            || (address != G1_ATA_PIO_RACCESS_WAIT && address != G1_ATA_PIO_WACCESS_WAIT)
             || value != G1_ACCESS_PIO_DEFAULT)
         mmio_error = true;
 }
 
 int __real_g1_bus_lock_timed(uint32_t timeout);
 int __real_g1_bus_unlock(void);
+int __real_g1_bus_dma_in_progress(void);
+void __real_g1_bus_mark_faulted(void);
 uint64_t raw_probe_time(void) { return fake_time; }
+int __wrap_g1_bus_dma_in_progress(void) {
+    return testing ? unowned_dma : __real_g1_bus_dma_in_progress();
+}
+void __wrap_g1_bus_mark_faulted(void) {
+    if(testing)
+        bus_faulted = true;
+    else
+        __real_g1_bus_mark_faulted();
+}
 int __wrap_g1_bus_lock_timed(uint32_t timeout) {
     if(!testing)
         return __real_g1_bus_lock_timed(timeout);
@@ -236,7 +308,7 @@ static void run_read(gdrom_direct_sector_type_t type, size_t sectors, int extra,
     command_end = 0;
     fake_time = 100;
     time_step = step;
-    packet_bytes = locks = unlocks = 0;
+    packet_bytes = locks = unlocks = ordered_entries = 0;
     phase = IDLE;
     mmio_error = false;
     if(run_async) {
@@ -258,6 +330,7 @@ static void run_read(gdrom_direct_sector_type_t type, size_t sectors, int extra,
         CHECK(!error || errno == error);
     }
     CHECK(locks == commands && unlocks == commands && !held && !mmio_error);
+    CHECK(ordered_entries == commands);
     for(size_t i = 0; i < commands; ++i)
         CHECK(lock_timeouts[i] == 10000 - i * step);
     CHECK(result.transferred == returned_bytes
@@ -314,6 +387,50 @@ static void check_cdda_density(void) {
         CHECK(locks == 1 && unlocks == 1 && !held && !mmio_error);
     }
     cdda_test = false;
+}
+
+static void check_pio_admission_faults(void) {
+    gdrom_direct_result_t result;
+
+    for(unsigned live = 0; live < 2; ++live) {
+        locks = unlocks = ordered_entries = control = packet_bytes = 0;
+        phase = IDLE;
+        unowned_dma = live != 0;
+        sticky_irq = !unowned_dma;
+        mmio_error = bus_faulted = false;
+        CHECK(gdrom_direct_read_sectors(buffer, 150, 1,
+              GDROM_DIRECT_SECTOR_MODE1, 1000, &result) == -1);
+        CHECK(errno == (unowned_dma ? EBUSY : EIO));
+        CHECK(bus_faulted && held && locks == 1 && !unlocks && !mmio_error
+              && !packet_bytes && !result.transferred);
+        CHECK(ordered_entries == !unowned_dma && !external_reads_due);
+        CHECK(control == (unowned_dma ? 0 : 0x0a));
+        held = false; /* Reset only the fixture's retained fault. */
+    }
+    unowned_dma = sticky_irq = false;
+}
+
+static void check_mode_data_out(void) {
+    const gdrom_direct_mode_settings_t settings = {
+        .speed = GDROM_DIRECT_SPEED_2X,
+        .standby_seconds = 0x0123,
+        .ecc_retry = true,
+        .form2_retry = true,
+        .read_retry_count = 7
+    };
+    const uint8_t expected[8] = {2, 0, 1, 0x23, 0x11, 0, 0, 7};
+    gdrom_direct_result_t result;
+
+    locks = unlocks = ordered_entries = 0;
+    phase = IDLE;
+    mmio_error = false;
+    mode_test = true;
+    CHECK(gdrom_direct_set_mode(&settings, 1000, &result) == 0);
+    CHECK(!memcmp(mode_bytes, expected, sizeof(expected)));
+    CHECK(result.phase == GDROM_DIRECT_PHASE_COMPLETE
+          && result.transferred == sizeof(expected) && !result.recovery_attempted);
+    CHECK(locks == 1 && unlocks == 1 && !held && !mmio_error && ordered_entries == 2);
+    mode_test = mode_data_out = false;
 }
 
 int main(void) {
@@ -388,6 +505,8 @@ int main(void) {
         cancel_target = NULL;
     }
     check_cdda_density();
+    check_mode_data_out();
+    check_pio_admission_faults();
     cdrom_request_system_shutdown();
     locks = 0;
     memset(&result, 0xa5, sizeof(result));

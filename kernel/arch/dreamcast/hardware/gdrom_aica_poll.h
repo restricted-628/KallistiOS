@@ -16,6 +16,18 @@
                             BIT(ASIC_EVT_GD_DMA_OVERRUN & 31u) | \
                             BIT(ASIC_EVT_GD_DMA_ACCESS & 31u))
 
+/* CPU interrupts are masked, but Holly's GD events may still be enabled for
+   the ATA client. Read each changed status register twice after the clears
+   so a disappearing pending event is ordered before IRQ restore. */
+static void clear_polled_gd_dma_events(void) {
+    G1_OUT32(ASIC_ACK_A, GDROM_GD_COMPLETE_MASK);
+    G1_OUT32(ASIC_ACK_C, GDROM_GD_ERROR_MASK);
+    (void)G1_IN32(ASIC_ACK_A);
+    (void)G1_IN32(ASIC_ACK_A);
+    (void)G1_IN32(ASIC_ACK_C);
+    (void)G1_IN32(ASIC_ACK_C);
+}
+
 /* Caller owns idle G1. This helper masks IRQs before checking autonomous
    DMA, so no SH4 or interrupt callback can introduce a G2 access mid-window.
    It never waits on scheduler objects or reads the drive taskfile. */
@@ -58,8 +70,7 @@ static int poll_aica_dma(uint32_t address, uint32_t bytes, uint64_t deadline,
 
     /* Status/Reason have already acknowledged the packet-request interrupt.
        Discard only our stale normal/error latches before arming GDST. */
-    G1_OUT32(ASIC_ACK_A, GDROM_GD_COMPLETE_MASK);
-    G1_OUT32(ASIC_ACK_C, GDROM_GD_ERROR_MASK);
+    clear_polled_gd_dma_events();
     G1_OUT32(G1_ATA_DMA_ADDRESS, address);
     G1_OUT32(G1_ATA_DMA_LENGTH, bytes);
     G1_OUT32(G1_ATA_DMA_DIRECTION, G1_DMA_TO_MEMORY);
@@ -109,8 +120,7 @@ static int poll_aica_dma(uint32_t address, uint32_t bytes, uint64_t deadline,
         result->dma_event = ASIC_EVT_GD_DMA;
     if(errors)
         error = EIO;
-    G1_OUT32(ASIC_ACK_A, GDROM_GD_COMPLETE_MASK);
-    G1_OUT32(ASIC_ACK_C, GDROM_GD_ERROR_MASK);
+    clear_polled_gd_dma_events();
 
 out:
     irq_restore(irq_state);

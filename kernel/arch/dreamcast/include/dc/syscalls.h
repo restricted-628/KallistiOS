@@ -67,7 +67,7 @@ int syscall_sysinfo_icon(uint32_t icon, uint8_t *dest);
 
     This function returns the unique 64-bit ID for the Dreamcast.
 
-    \return                 The Dreamcast ID.
+    \return                 The Dreamcast ID, or zero if unavailable.
 */
 uint64_t syscall_sysinfo_id(void);
 
@@ -81,21 +81,20 @@ uint64_t syscall_sysinfo_id(void);
     G1 BUS the ROM is located on. Call syscall_font_unlock() when you're
     done accessing the data.
 
-    \note
-    Defined in syscall_font.s
+    The firmware lookup can wait in a schedulable thread. An existing font
+    owner may look up the address without claiming G1 again.
 
-    \return                 The address of the font.
+    \return                 The address of the font, or NULL on failure.
 */
 uint8_t *syscall_font_address(void);
 
 /** \brief   Locks access to ROM font.
 
-    This function tries to lock a mutex for exclusive access to the ROM
-    font. This is needed because you can't access the BIOS font during
-    G1 DMA.
-
-    \note
-    Defined in syscall_font.s
+    This function tries to claim G1 and acquire the firmware font lock.
+    It does not wait, and the thread or boot caller retains both claims
+    until it calls syscall_font_unlock(). IRQ callers cannot borrow the
+    font. G1 contention reports EWOULDBLOCK and an occupied firmware
+    font lock reports EBUSY.
 
     \retval 0               On success.
     \retval -1              On failure.
@@ -107,10 +106,8 @@ int syscall_font_lock(void);
 /** \brief   Unlocks access to ROM font.
     \ingroup system_calls
 
-    This function releases the mutex locked with syscall_font_lock().
-
-    \note
-    Defined in syscall_font.s
+    The owner releases the firmware font lock and its G1 claim. An
+    unmatched or interrupt-context release sets errno to EPERM.
 
     \sa syscall_font_lock()
 */
@@ -119,6 +116,11 @@ void syscall_font_unlock(void);
 /** \brief   Gets info on partition in the flashrom.
 
     This function fetches the info of a partition in the flashrom.
+
+    The flashrom firmware syscalls serialize with G1 DMA. A schedulable
+    thread may wait. A masked caller only tries the claim. On contention
+    in a non-waiting context they return -1 with errno set to EWOULDBLOCK.
+    IRQ-context firmware calls are refused with EPERM when the bus is idle.
 
     \param  part            The partition number (0-4).
     \param  info            The buffer to store info (8 bytes in size).

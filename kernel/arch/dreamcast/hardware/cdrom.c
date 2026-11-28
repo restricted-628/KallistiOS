@@ -34,6 +34,8 @@
 
 #include "cdrom_request.h"
 #include "g1_bus.h"
+#include "g1_dma_retire.h"
+#include "gdrom_bios_internal.h"
 #include "gdrom_direct_internal.h"
 
 /*
@@ -55,6 +57,7 @@ also for the CDDA playback routines.
 struct cmd_req_data {
     cd_cmd_code_t cmd;
     void *data;
+    bool arm_dma_irq;
 };
 
 struct cmd_transfer_data {
@@ -81,6 +84,7 @@ static int vblank_hnd = -1;
 /* Streaming */
 static bool stream_enabled = false;
 static bool stream_dma = false;
+static size_t stream_dma_size;
 static cdrom_bios_stream_callback_t stream_cb = NULL;
 static void *stream_cb_param = NULL;
 
@@ -492,7 +496,13 @@ bool cdrom_dma_request_snapshot(gdc_cmd_hnd_t handle,
         if(dma_request_stream && dma_in_progress) {
             size_t remaining = dma_request_size;
 
-            if(syscall_gdrom_dma_check(handle, &remaining) >= 0) {
+            if(g1_bus_dma_in_progress()) {
+                size_t transferred =
+                    *(volatile const uint32_t *)G1_ATA_DMA_CURRENT_LEN;
+                status->size = transferred < dma_request_size
+                    ? transferred : dma_request_size;
+            }
+            else if(syscall_gdrom_dma_check(handle, &remaining) >= 0) {
                 if(remaining > dma_request_size)
                     remaining = dma_request_size;
                 status->size = dma_request_size - remaining;
@@ -515,6 +525,7 @@ bool cdrom_dma_request_active(gdc_cmd_hnd_t handle) {
 void cdrom_dma_request_end(gdc_cmd_hnd_t handle) {
     irq_mask_t irq = irq_disable();
 
+    g1_dma_retire_or_halt(false);
     if(cmd_hnd == handle) {
         dma_in_progress = false;
         dma_blocking = false;
@@ -545,16 +556,14 @@ int cdrom_bios_stream_request_claim(void) {
     {
         irq_mask_t irq = irq_disable();
 
+        if(g1_bus_dma_in_progress())
+            g1_dma_retire_or_halt(true);
         syscall_gdrom_abort_command(handle);
         irq_restore(irq);
     }
 
     do {
-        irq_mask_t irq = irq_disable();
-
-        syscall_gdrom_exec_server();
-        response = syscall_gdrom_check_command(handle, &status);
-        irq_restore(irq);
+        response = gdrom_bios_service_and_check(handle, &status);
 
         if(response == CD_CMD_NOT_FOUND || response == CD_CMD_COMPLETED)
             break;
@@ -565,6 +574,8 @@ int cdrom_bios_stream_request_claim(void) {
     if(response != CD_CMD_NOT_FOUND && response != CD_CMD_COMPLETED) {
         irq_mask_t irq = irq_disable();
 
+        if(g1_bus_dma_in_progress())
+            g1_dma_retire_or_halt(true);
         syscall_gdrom_reset();
         syscall_gdrom_init();
         irq_restore(irq);
@@ -604,15 +615,28 @@ static gdc_cmd_hnd_t cdrom_submit_cmd(void *d) {
     struct cmd_req_data *req = d;
     gdc_cmd_hnd_t ret;
 
+    irq_disable_scoped();
+
+    if(g1_bus_dma_in_progress())
+        return 0;
     ret = syscall_gdrom_send_command(req->cmd, req->data);
 
-    syscall_gdrom_exec_server();
+    if(ret > 0 && req->arm_dma_irq) {
+        cmd_hnd = ret;
+        cmd_response = CD_CMD_BUSY;
+        cmd_status = (cd_cmd_chk_status_t){0};
+        dma_blocking = true;
+        dma_in_progress = true;
+    }
+
+    if(!g1_bus_dma_in_progress())
+        syscall_gdrom_exec_server();
 
     return ret;
 }
 
 static inline gdc_cmd_hnd_t cdrom_req_cmd(cd_cmd_code_t cmd, void *param) {
-    struct cmd_req_data req = { cmd, param };
+    struct cmd_req_data req = { cmd, param, false };
 
     assert(cmd > 0 && cmd < CD_CMD_MAX);
 
@@ -621,9 +645,10 @@ static inline gdc_cmd_hnd_t cdrom_req_cmd(cd_cmd_code_t cmd, void *param) {
 }
 
 static int cdrom_check_ready(void *d) {
-    syscall_gdrom_exec_server();
+    if(!dma_in_progress)
+        return 1; /* Preserve an IRQ-owned terminal snapshot. */
 
-    cmd_response = syscall_gdrom_check_command(*(int *)d, &cmd_status);
+    cmd_response = gdrom_bios_service_and_check(*(int *)d, &cmd_status);
     if(cmd_response <= CD_CMD_FAILED)
         return ERR_SYS;
 
@@ -631,9 +656,7 @@ static int cdrom_check_ready(void *d) {
 }
 
 static int cdrom_check_cmd_done(void *d) {
-    syscall_gdrom_exec_server();
-
-    cmd_response = syscall_gdrom_check_command(*(int *)d, &cmd_status);
+    cmd_response = gdrom_bios_service_and_check(*(int *)d, &cmd_status);
     if(cmd_response <= CD_CMD_FAILED)
         return ERR_SYS;
 
@@ -641,9 +664,7 @@ static int cdrom_check_cmd_done(void *d) {
 }
 
 static int cdrom_check_abort_done(void *d) {
-    syscall_gdrom_exec_server();
-
-    cmd_response = syscall_gdrom_check_command(*(gdc_cmd_hnd_t *)d, &cmd_status);
+    cmd_response = gdrom_bios_service_and_check(*(gdc_cmd_hnd_t *)d, &cmd_status);
     if(cmd_response <= CD_CMD_FAILED)
         return ERR_SYS;
 
@@ -651,9 +672,7 @@ static int cdrom_check_abort_done(void *d) {
 }
 
 static int cdrom_check_abort_streaming(void *d) {
-    syscall_gdrom_exec_server();
-
-    cmd_response = syscall_gdrom_check_command(*(gdc_cmd_hnd_t *)d, &cmd_status);
+    cmd_response = gdrom_bios_service_and_check(*(gdc_cmd_hnd_t *)d, &cmd_status);
     if(cmd_response <= CD_CMD_FAILED)
         return ERR_SYS;
 
@@ -664,9 +683,7 @@ static int cdrom_check_abort_streaming(void *d) {
 static int cdrom_check_transfer(void *d) {
     struct cmd_transfer_data *data = d;
 
-    syscall_gdrom_exec_server();
-
-    cmd_response = syscall_gdrom_check_command(data->hnd, &cmd_status);
+    cmd_response = gdrom_bios_service_and_check(data->hnd, &cmd_status);
     if(cmd_response <= CD_CMD_FAILED)
         return ERR_SYS;
 
@@ -720,11 +737,19 @@ static int cdrom_abort_cmd_owned(uint32_t timeout) {
     if(cmd_hnd <= 0)
         return ERR_NO_ACTIVE;
 
-    syscall_gdrom_abort_command(cmd_hnd);
+    {
+        irq_disable_scoped();
+        if(g1_bus_dma_in_progress())
+            g1_dma_retire_or_halt(true);
+        syscall_gdrom_abort_command(cmd_hnd);
+    }
 
     if(cdrom_poll(&cmd_hnd, timeout, cdrom_check_abort_done) == ERR_TIMEOUT) {
         dbglog(DBG_ERROR, "cdrom_abort_cmd: Timeout exceeded, resetting.\n");
         rv = ERR_TIMEOUT;
+        irq_disable_scoped();
+        if(g1_bus_dma_in_progress())
+            g1_dma_retire_or_halt(true);
         syscall_gdrom_reset();
         syscall_gdrom_init();
     }
@@ -737,35 +762,35 @@ static int cdrom_abort_cmd_owned(uint32_t timeout) {
 }
 
 int cdrom_abort_cmd(uint32_t timeout, bool abort_dma) {
-    int rv;
     irq_mask_t old = irq_disable();
+    gdc_cmd_hnd_t handle = cmd_hnd;
 
-    if(cmd_hnd <= 0) {
+    if(handle <= 0) {
         irq_restore(old);
         return ERR_NO_ACTIVE;
     }
+    if(irq_inside_int() || (old & UINT32_C(0x100000f0))) {
+        irq_restore(old);
+        return ERR_BUSY;
+    }
 
-    if(abort_dma && dma_in_progress) {
+    /* Only a legacy nonblocking transfer hands off its G1 claim here. A
+       blocking caller or request worker retires its own operation. */
+    bool borrowed = abort_dma && dma_in_progress && dma_auto_unlock;
+    if(borrowed) {
         dma_in_progress = false;
-        dma_blocking = false;
         dma_auto_unlock = false;
-        if(dma_request_done) {
-            sem_signal(dma_request_done);
-            dma_request_done = NULL;
-        }
-        dma_request_stream = false;
-        dma_request_size = 0;
-        /* G1 ATA mutex already locked */
     }
-    else {
-        if(g1_bus_lock() < 0) {
-            irq_restore(old);
-            return g1_bus_failure_result();
-        }
+    irq_restore(old);
+    if(!borrowed && g1_bus_lock() < 0)
+        return g1_bus_failure_result();
+    if(cmd_hnd != handle) {
+        g1_bus_unlock();
+        return ERR_NO_ACTIVE;
     }
 
-    irq_restore(old);
-    rv = cdrom_abort_cmd_owned(timeout);
+    int rv = cdrom_abort_cmd_owned(timeout);
+    g1_dma_retire_or_halt(false);
     g1_bus_unlock();
     return rv;
 }
@@ -1432,19 +1457,19 @@ int cdrom_bios_read_toc(cd_toc_t *toc_buffer, bool high_density) {
 }
 
 static int cdrom_read_sectors_dma_irq(cd_read_params_t *params) {
+    struct cmd_req_data req = { CD_CMD_DMAREAD, params, true };
     int result;
 
     if(g1_bus_lock() < 0)
         return g1_bus_failure_result();
 
-    cmd_hnd = cdrom_req_cmd(CD_CMD_DMAREAD, params);
+    cmd_hnd = (gdc_cmd_hnd_t)cdrom_poll(&req, 10, (int (*)(void *))cdrom_submit_cmd);
 
     if(cmd_hnd <= 0) {
+        g1_dma_retire_or_halt(false);
         g1_bus_unlock();
         return ERR_SYS;
     }
-    dma_in_progress = true;
-    dma_blocking = true;
 
     /* Start the process of executing the command. */
     cdrom_poll(&cmd_hnd, 0, cdrom_check_ready);
@@ -1469,7 +1494,13 @@ static int cdrom_read_sectors_dma_irq(cd_read_params_t *params) {
         }
     }
 
-    cmd_hnd = 0;
+    {
+        irq_disable_scoped();
+        g1_dma_retire_or_halt(false);
+        dma_in_progress = false;
+        dma_blocking = false;
+        cmd_hnd = 0;
+    }
 
     if(cmd_response == CD_CMD_COMPLETED || cmd_response == CD_CMD_NOT_FOUND) {
         g1_bus_unlock();
@@ -1731,8 +1762,9 @@ int cdrom_bios_stream_request(void *buffer, size_t size, bool block) {
     uintptr_t buf_addr = ((uintptr_t)buffer);
     cd_transfer_params_t params;
     struct cmd_transfer_data data;
+    gdc_cmd_hnd_t handle = cmd_hnd;
 
-    if(cmd_hnd <= 0) {
+    if(handle <= 0) {
         return ERR_NO_ACTIVE;
     }
     if(dma_in_progress) {
@@ -1771,20 +1803,31 @@ int cdrom_bios_stream_request(void *buffer, size_t size, bool block) {
     if(g1_bus_lock() < 0)
         return g1_bus_failure_result();
 
+    g1_dma_retire_or_halt(false);
+    if(handle != cmd_hnd || !stream_enabled) {
+        g1_bus_unlock();
+        return ERR_NO_ACTIVE;
+    }
     if(stream_dma) {
+        irq_mask_t irq_state = irq_disable();
         dma_in_progress = true;
         dma_blocking = block;
         dma_auto_unlock = !block;
+        stream_dma_size = size;
 
-        rs = syscall_gdrom_dma_transfer(cmd_hnd, &params);
+        rs = syscall_gdrom_dma_transfer(handle, &params);
 
         if(rs < 0) {
+            if(g1_bus_dma_in_progress())
+                g1_dma_retire_or_halt(true);
             dma_in_progress = false;
             dma_blocking = false;
             dma_auto_unlock = false;
+            irq_restore(irq_state);
             g1_bus_unlock();
             return ERR_SYS;
         }
+        irq_restore(irq_state);
         if(!block) {
             return ERR_OK;
         }
@@ -1796,7 +1839,11 @@ int cdrom_bios_stream_request(void *buffer, size_t size, bool block) {
         }
     }
     else {
-        rs = syscall_gdrom_pio_transfer(cmd_hnd, &params);
+        {
+            irq_disable_scoped();
+            syscall_gdrom_pio_callback((uintptr_t)stream_cb, stream_cb_param);
+            rs = syscall_gdrom_pio_transfer(handle, &params);
+        }
         if(rs < 0) {
             g1_bus_unlock();
             return ERR_SYS;
@@ -1820,6 +1867,7 @@ int cdrom_bios_stream_request(void *buffer, size_t size, bool block) {
 }
 
 int cdrom_bios_stream_progress(size_t *size) {
+    irq_disable_scoped();
     int rv = 0;
     size_t check_size = 0;
 
@@ -1830,7 +1878,15 @@ int cdrom_bios_stream_progress(size_t *size) {
         return rv;
     }
 
-    if(stream_dma) {
+    if(g1_bus_dma_in_progress()) {
+        if(stream_enabled && stream_dma && dma_in_progress && !dma_request_done) {
+            check_size = *(volatile const uint32_t *)G1_ATA_DMA_CURRENT_LEN;
+            if(check_size > stream_dma_size)
+                check_size = stream_dma_size;
+        }
+        rv = 1;
+    }
+    else if(stream_dma) {
         rv = syscall_gdrom_dma_check(cmd_hnd, &check_size);
     }
     else {
@@ -1844,10 +1900,11 @@ int cdrom_bios_stream_progress(size_t *size) {
 }
 
 void cdrom_bios_stream_set_callback(cdrom_bios_stream_callback_t callback, void *param) {
+    irq_disable_scoped();
     stream_cb = callback;
     stream_cb_param = param;
 
-    if(!stream_dma) {
+    if(!stream_dma && !g1_bus_dma_in_progress()) {
         syscall_gdrom_pio_callback((uintptr_t)stream_cb, stream_cb_param);
     }
 }
@@ -2070,11 +2127,10 @@ static void cdrom_vblank(uint32_t evt, void *data) {
     (void)evt;
     (void)data;
 
-    if(dma_in_progress) {
+    if(dma_in_progress && !g1_bus_dma_in_progress()) {
         bool transfer_done = false;
 
-        syscall_gdrom_exec_server();
-        cmd_response = syscall_gdrom_check_command(cmd_hnd, &cmd_status);
+        cmd_response = gdrom_bios_service_and_check(cmd_hnd, &cmd_status);
 
         if(dma_request_stream && cmd_response == CD_CMD_STREAMING) {
             size_t remaining = dma_request_size;
@@ -2120,12 +2176,12 @@ static bool g1_dma_irq_hnd(uint32_t code, void *data) {
     if(!dma_in_progress)
         return false;
 
+    g1_dma_retire_or_halt(code != ASIC_EVT_GD_DMA);
     dma_in_progress = false;
 
     if(code != ASIC_EVT_GD_DMA) {
         /* Holly DMA faults are terminal and are not BIOS command-server
            completion. In particular, do not touch the task-file here. */
-        g1_bus_dma_disable();
         cmd_response = CD_CMD_FAILED;
         cmd_status.err1 = CDROM_SENSE_HARDWARE_ERROR;
         cmd_status.err2 = 0;
@@ -2154,8 +2210,8 @@ static bool g1_dma_irq_hnd(uint32_t code, void *data) {
         return true;
     }
 
-    syscall_gdrom_exec_server();
-    cmd_response = syscall_gdrom_check_command(cmd_hnd, &cmd_status);
+    cmd_response = gdrom_bios_service_and_check(cmd_hnd, &cmd_status);
+    g1_dma_retire_or_halt(false);
 
     if(dma_request_stream)
         cmd_status.size = dma_request_size;
@@ -2176,7 +2232,7 @@ static bool g1_dma_irq_hnd(uint32_t code, void *data) {
         g1_bus_unlock();
         dma_auto_unlock = false;
     }
-    if(stream_enabled)
+    if(stream_enabled && !g1_bus_dma_in_progress())
         syscall_gdrom_dma_callback((uintptr_t)stream_cb, stream_cb_param);
 
     return true;

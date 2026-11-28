@@ -121,6 +121,28 @@
 #define ASIC_EVT_REGS 3
 #define ASIC_EVT_REG_HNDS 32
 
+/* Holly interrupt register procedure, case 1. Complete both volatile reads
+   before restoring CPU interrupt admission after removing a pending IRQ. */
+static void asic_irq_readback(uintptr_t address) {
+    (void)IN32(address);
+    (void)IN32(address);
+}
+
+/* Caller excludes CPU interrupts. Clearing a mask leaves status pending. */
+static void asic_mask_clear(uintptr_t address, uint32_t bits) {
+    uint32_t enabled = IN32(address);
+
+    if(enabled & bits) {
+        OUT32(address, enabled & ~bits);
+        asic_irq_readback(address);
+    }
+}
+
+static void asic_ack_latched(uintptr_t address, uint32_t pending) {
+    OUT32(address, pending);
+    asic_irq_readback(address);
+}
+
 struct asic_thdata {
     asic_evt_handler hdl;
     uint32_t source;
@@ -269,7 +291,7 @@ int asic_evt_claim_mask(asic_evt_claim_t claim) {
 
     level = asic_evt_claim_level[evtreg][evt];
     addr = ASIC_EVT_REG_ADDR(level, evtreg);
-    OUT32(addr, IN32(addr) & ~BIT(evt));
+    asic_mask_clear(addr, BIT(evt));
     irq_restore(irq_state);
     return 0;
 }
@@ -309,7 +331,7 @@ int asic_evt_release(asic_evt_claim_t claim) {
 
     for(level = 0; level < ASIC_IRQ_MAX; ++level) {
         addr = ASIC_EVT_REG_ADDR(level, evtreg);
-        OUT32(addr, IN32(addr) & ~BIT(evt));
+        asic_mask_clear(addr, BIT(evt));
     }
 
     asic_evt_handlers[evtreg][evt] =
@@ -364,12 +386,18 @@ static void handler_irq9(irq_t source, irq_context_t *context, void *data) {
 
     /* Go through each event register and look for pending events */
     for(reg = 0; reg < ASIC_EVT_REGS; reg++) {
-        /* Read the event mask and clear pending */
-        uint32_t mask = IN32(ASIC_ACK_A + (reg * 0x4));
-        OUT32(ASIC_ACK_A + (reg * 0x4), mask);
+        uintptr_t address = ASIC_ACK_A + reg * sizeof(uint32_t);
+        uint32_t mask = IN32(address);
 
-        /* Short circuit going through the table if none on this reg */
-        if(mask == 0) continue;
+        if(!mask)
+            continue;
+
+        /* Complete the normal/error W1C under the IRQ entry's exclusion.
+           External interrupt acknowledgement belongs to the device handler. */
+        if(address != ASIC_ACK_B)
+            asic_ack_latched(address, mask);
+        else
+            OUT32(address, mask); /* Preserve the legacy external dispatch. */
 
         /* Search for relevant handlers */
         for(i = 0; i < ASIC_EVT_REG_HNDS; i++) {
@@ -386,12 +414,13 @@ static void handler_irq9(irq_t source, irq_context_t *context, void *data) {
 /* Disable all G2 events */
 void asic_evt_disable_all(void) {
     uint8_t irq, sub;
+    irq_mask_t irq_state = irq_disable();
 
     for(irq = 0; irq < ASIC_IRQ_MAX; irq++) {
-        for(sub = 0; sub < ASIC_EVT_REGS; sub++) {
-            OUT32(ASIC_EVT_REG_ADDR(irq, sub), 0);
-        }
+        for(sub = 0; sub < ASIC_EVT_REGS; sub++)
+            asic_mask_clear(ASIC_EVT_REG_ADDR(irq, sub), UINT32_MAX);
     }
+    irq_restore(irq_state);
 }
 
 /* Disable a particular G2 event */
@@ -414,9 +443,7 @@ void asic_evt_disable(uint16_t code, uint8_t irqlevel) {
         return;
     }
 
-    uint32_t addr = ASIC_EVT_REG_ADDR(irqlevel, evtreg);
-    uint32_t val = IN32(addr);
-    OUT32(addr, val & ~BIT(evt));
+    asic_mask_clear(ASIC_EVT_REG_ADDR(irqlevel, evtreg), BIT(evt));
     irq_restore(irq_state);
 }
 
@@ -449,10 +476,13 @@ void asic_evt_enable(uint16_t code, uint8_t irqlevel) {
 /* Initialize events */
 static void asic_evt_init(void) {
     /* Clear any pending interrupts and disable all events */
+    irq_mask_t irq_state = irq_disable();
+
     asic_evt_disable_all();
-    OUT32(ASIC_ACK_A, 0xffffffff);
-    OUT32(ASIC_ACK_B, 0xffffffff);
-    OUT32(ASIC_ACK_C, 0xffffffff);
+    asic_ack_latched(ASIC_ACK_A, UINT32_MAX);
+    OUT32(ASIC_ACK_B, UINT32_MAX);
+    asic_ack_latched(ASIC_ACK_C, UINT32_MAX);
+    irq_restore(irq_state);
 
     /* Clear out the event table */
     memset(asic_evt_handlers, 0, sizeof(asic_evt_handlers));

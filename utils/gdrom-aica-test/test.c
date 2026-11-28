@@ -41,6 +41,7 @@ static struct {
     uint32_t normal, errors, inject_error, drain_error, fifo_mask;
     unsigned programmed, starts, restores, fifo_polls, stop_writes;
     unsigned event_reads, idle_reads, event_delay, idle_delay;
+    unsigned normal_acks, error_acks, normal_readbacks, error_readbacks;
     bool masked, busy, enabled, stuck_engine, stuck_fifo, initial_fifo_busy;
     bool timeout, faulted, watchdog_enabled, watchdog_stopped, idle_without_event;
 } bus;
@@ -54,6 +55,8 @@ static irq_mask_t irq_disable(void) {
 
 static void irq_restore(irq_mask_t old) {
     assert(!bus.busy && !bus.enabled && (!bus.starts || bus.fifo_polls >= 3));
+    assert(bus.normal_acks == 2u * bus.starts && bus.error_acks == bus.normal_acks);
+    assert(!bus.normal_readbacks && !bus.error_readbacks);
     bus.masked = old;
     ++bus.restores;
 }
@@ -113,11 +116,16 @@ static uint32_t read_register(uint32_t address) {
     }
     switch(address) {
         case ASIC_ACK_A:
+            if(bus.normal_readbacks)
+                --bus.normal_readbacks;
             if(bus.starts && bus.enabled && bus.event_delay
                     && ++bus.event_reads >= bus.event_delay)
                 bus.normal |= BIT(ASIC_EVT_GD_DMA);
             return bus.normal;
-        case ASIC_ACK_C: return bus.errors;
+        case ASIC_ACK_C:
+            if(bus.error_readbacks)
+                --bus.error_readbacks;
+            return bus.errors;
         case G1_ATA_DMA_CURRENT_ADDR:
         case G1_ATA_DMA_CURRENT_LEN:
             assert(bus.starts && !bus.enabled && !bus.busy && bus.fifo_polls >= 3);
@@ -139,9 +147,23 @@ static uint32_t read_register(uint32_t address) {
 static void write_register(uint32_t address, uint32_t value) {
     assert(bus.masked);
     switch(address) {
-        case ASIC_ACK_A: bus.normal &= ~value; break;
-        case ASIC_ACK_C: bus.errors &= ~value; break;
+        case ASIC_ACK_A:
+            assert(value == BIT(ASIC_EVT_GD_DMA & 31u));
+            bus.normal &= ~value;
+            ++bus.normal_acks;
+            bus.normal_readbacks = 2;
+            break;
+        case ASIC_ACK_C:
+            assert(value == (BIT(ASIC_EVT_GD_DMA_ILLADDR & 31u)
+                           | BIT(ASIC_EVT_GD_DMA_OVERRUN & 31u)
+                           | BIT(ASIC_EVT_GD_DMA_ACCESS & 31u)));
+            bus.errors &= ~value;
+            ++bus.error_acks;
+            bus.error_readbacks = 2;
+            break;
         case G1_ATA_DMA_ADDRESS:
+            assert(bus.normal_acks == 1 && bus.error_acks == 1);
+            assert(!bus.normal_readbacks && !bus.error_readbacks);
             assert(value == 0x00810000u && bus.programmed++ == 0);
             break;
         case G1_ATA_DMA_LENGTH:

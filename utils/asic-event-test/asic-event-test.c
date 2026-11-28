@@ -31,6 +31,8 @@ typedef struct irq_slot {
 } irq_slot_t;
 
 static uint32_t mmio[MMIO_WORDS];
+static unsigned int readbacks[MMIO_WORDS];
+static unsigned int irq_depth;
 static irq_slot_t irq_slots[16];
 static kthread_t *current_thread;
 static unsigned int worker_creates;
@@ -52,21 +54,36 @@ static size_t mmio_index(uintptr_t address) {
 }
 
 uint32_t asic_test_read32(uintptr_t address) {
-    return mmio[mmio_index(address)];
+    size_t index = mmio_index(address);
+
+    if(readbacks[index]) {
+        CHECK(irq_depth > 0);
+        --readbacks[index];
+    }
+    return mmio[index];
 }
 
 void asic_test_write32(uintptr_t address, uint32_t value) {
     size_t index = mmio_index(address);
 
-    /* The three status registers acknowledge pending events by writing ones. */
-    if(address >= ASIC_ACK_A && address <= ASIC_ACK_C)
+    CHECK(readbacks[index] == 0);
+    if(address == ASIC_ACK_A || address == ASIC_ACK_C) {
+        CHECK(irq_depth > 0);
+        readbacks[index] = 2;
         mmio[index] &= ~value;
-    else
+    }
+    else if(address >= ASIC_IRQD_A) {
+        if(mmio[index] & ~value) {
+            CHECK(irq_depth > 0);
+            readbacks[index] = 2;
+        }
         mmio[index] = value;
+    }
+    /* ISTEXT is level-backed. A shared status write cannot clear a device. */
 }
 
 irq_mask_t irq_disable(void) {
-    return 0;
+    return irq_depth++;
 }
 
 int irq_inside_int(void) {
@@ -74,7 +91,12 @@ int irq_inside_int(void) {
 }
 
 void irq_restore(irq_mask_t state) {
-    (void)state;
+    CHECK(irq_depth == state + 1);
+    if(!state) {
+        for(size_t i = 0; i < MMIO_WORDS; ++i)
+            CHECK(readbacks[i] == 0);
+    }
+    irq_depth = state;
 }
 
 void irq_set_handler(irq_t code, irq_hdl_t handler, void *data) {
@@ -133,14 +155,18 @@ static void dispatch(uint8_t level) {
     static const irq_t sources[ASIC_IRQ_MAX] = { EXC_IRQ9, EXC_IRQB, EXC_IRQD };
     irq_slot_t *slot = &irq_slots[sources[level]];
 
+    irq_mask_t state = irq_disable();
+
     CHECK(slot->handler != NULL);
     slot->handler(sources[level], NULL, slot->data);
+    irq_restore(state);
 }
 
 static void count_handler(uint32_t code, void *data) {
     unsigned int *count = data;
 
     CHECK(code == ASIC_EVT_GD_DMA_ILLADDR);
+    CHECK(readbacks[mmio_index(ASIC_ACK_C)] == 0);
     ++*count;
 }
 
@@ -174,7 +200,10 @@ static void test_claim_lifecycle(void) {
     CHECK(asic_evt_get_status(code, &status) == 0);
     CHECK(status.dispatches == 1);
 
+    set_pending(code);
     CHECK(asic_evt_claim_mask(first) == 0);
+    CHECK(asic_test_read32(ASIC_ACK_C)
+          & (UINT32_C(1) << (code & UINT16_C(0xff))));
     CHECK(!(asic_test_read32(mask_address(ASIC_IRQB, code))
             & (UINT32_C(1) << (code & UINT16_C(0xff)))));
     CHECK(asic_evt_claim_unmask(first) == 0);
@@ -209,7 +238,8 @@ static void test_admission_and_errors(void) {
     CHECK(errno == EBUSY);
     CHECK(claim == ASIC_EVT_CLAIM_INVALID);
     CHECK(asic_test_read32(mask_address(ASIC_IRQ9, code)) != 0);
-    asic_test_write32(mask_address(ASIC_IRQ9, code), 0);
+    asic_evt_disable(code, ASIC_IRQ9);
+    CHECK(asic_test_read32(mask_address(ASIC_IRQ9, code)) == 0);
 
     asic_evt_set_handler(code, other_handler, NULL);
     errno = 0;
@@ -257,6 +287,8 @@ static void threaded_unmask(uint16_t code) {
 static void threaded_handler(uint32_t code, void *data) {
     (void)data;
     CHECK(code == threaded_code);
+    CHECK(mmio[mmio_index(ASIC_ACK_B)] & (UINT32_C(1) << (code & 31)));
+    mmio[mmio_index(ASIC_ACK_B)] &= ~(UINT32_C(1) << (code & 31));
     ++threaded_calls;
 
     errno = 0;
@@ -309,7 +341,9 @@ static void test_shutdown_drain(void) {
 
     CHECK(asic_evt_request_threaded_handler(ASIC_EVT_EXP_PCI, other_handler,
                                             NULL, NULL, NULL) == 0);
+    asic_evt_enable(ASIC_EVT_MAPLE_DMA, ASIC_IRQB);
     asic_shutdown();
+    CHECK(asic_test_read32(mask_address(ASIC_IRQB, ASIC_EVT_MAPLE_DMA)) == 0);
     CHECK(worker_destroys == destroys_before + 1);
     CHECK(irq_slots[EXC_IRQ9].handler == NULL);
     CHECK(irq_slots[EXC_IRQB].handler == NULL);
