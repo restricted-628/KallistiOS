@@ -9,13 +9,13 @@ KOSdec groups independently linkable Dreamcast media components:
 - `libACX`: ordinal archive reader, plus host packing and extraction tools.
 - `tools`: host ADX asset compatibility checker.
 
-The KOS Experimental libADX milestone covers all **142 applicable middleware entries** through native implementations or accepted
-native equivalents. Playback qualification applies to the documented Flycast
-profiles. libADX provides incremental float decoding, repeat and release,
+libADX provides incremental float decoding, repeat and release,
 buffered file and direct-disc input, ACX/AFS lookup, stream joints, and a
-fiber-fed player. See the [completion map](libADX/COMPLETION.md) for the
-entry count, known backend failures, and remaining qualifications. Stock KOS
-integration and retail device behavior remain unverified.
+fiber-fed player. Checked playback is qualified for the profiles in the
+[libADX guide](libADX/README.md); stock KOS integration and retail device
+behavior remain unverified.
+
+See [Copyright and licenses](PROVENANCE.md) for contributor and dependency notices.
 
 ## Build the current component
 
@@ -64,5 +64,4 @@ The opt-in [libSFD player](libSFD/README.md) builds independently with
 
 The opt-in [libAHX decoder](libAHX/README.md) builds with
 `make -C libAHX sh4`. FIPR synthesis is the default and
-`AHX_SYNTH=fmac` selects ordered FMAC. Its
-[capability inventory](libAHX/BASELINE_API.csv) maps 41 decoder behaviors to the native parser, synthesis and stream interfaces.
+`AHX_SYNTH=fmac` selects ordered FMAC.

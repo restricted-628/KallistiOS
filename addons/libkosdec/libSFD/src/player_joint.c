@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include "player_joint_internal.h"
 #include <errno.h>
 

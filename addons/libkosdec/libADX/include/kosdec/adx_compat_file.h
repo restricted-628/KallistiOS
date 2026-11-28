@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Caller-owned FILE observations of bounded STREAM transfers. */
 #ifndef KOSDEC_ADX_COMPAT_FILE_H
 #define KOSDEC_ADX_COMPAT_FILE_H

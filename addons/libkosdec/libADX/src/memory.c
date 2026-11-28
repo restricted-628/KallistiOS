@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Independently written resident PCM cursor and carried-history repeat policy. */
 #include <kosdec/adx_memory.h>
 #include "adx_math.h"

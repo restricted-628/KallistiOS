@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original PCM pitch conversion for the supported Dreamcast profile. */
 #include "adx_pitch.h"
 #include <math.h>

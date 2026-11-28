@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/sfd_display_filter.h>
 #include <errno.h>
 

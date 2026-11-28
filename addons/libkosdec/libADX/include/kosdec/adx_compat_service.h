@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Optional owner-serviced ADX pacing for applications with synchronous phases. */
 #ifndef KOSDEC_ADX_COMPAT_SERVICE_H
 #define KOSDEC_ADX_COMPAT_SERVICE_H

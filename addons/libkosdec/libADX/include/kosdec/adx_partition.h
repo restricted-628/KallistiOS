@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original resident AFS directory and caller-owned partition registry. */
 #ifndef KOSDEC_ADX_PARTITION_H
 #define KOSDEC_ADX_PARTITION_H

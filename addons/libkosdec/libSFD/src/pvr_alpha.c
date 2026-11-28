@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include "pvr_alpha_internal.h"
 
 static unsigned ramp(unsigned code, unsigned start, unsigned step, unsigned cap) {

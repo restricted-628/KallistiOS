@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original application-owned PCM stream adapter; shared Audio stays in KOS. */
 #include <kosdec/adx_player.h>
 #include <kosdec/adx_compat_service.h>

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #define _FILE_OFFSET_BITS 64
 #include <kosdec/afs.h>
 

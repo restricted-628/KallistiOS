@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Optional Dreamcast retained PCM output for one finite Sofdec C0 stream. */
 #ifndef KOSDEC_SFD_AUDIO_STREAM_H
 #define KOSDEC_SFD_AUDIO_STREAM_H

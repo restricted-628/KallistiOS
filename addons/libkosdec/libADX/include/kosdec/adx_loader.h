@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original serialized loading controller over borrowed providers and a joint. */
 #ifndef KOSDEC_ADX_LOADER_H
 #define KOSDEC_ADX_LOADER_H

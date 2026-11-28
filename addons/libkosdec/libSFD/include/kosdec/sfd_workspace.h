@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Caller-owned storage for a native Sofdec title and its presenter. */
 #ifndef KOSDEC_SFD_WORKSPACE_H
 #define KOSDEC_SFD_WORKSPACE_H

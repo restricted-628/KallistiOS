@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original staged direct-disc provider; no proprietary runtime dependency. */
 #include <kosdec/adx_disc.h>
 #include <errno.h>

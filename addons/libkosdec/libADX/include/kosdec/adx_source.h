@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original fixed-extent source selection and exclusive consumer loan. */
 #ifndef KOSDEC_ADX_SOURCE_H
 #define KOSDEC_ADX_SOURCE_H

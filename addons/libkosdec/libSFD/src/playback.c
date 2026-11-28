@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/sfd_playback.h>
 #include <errno.h>
 #include <stdalign.h>

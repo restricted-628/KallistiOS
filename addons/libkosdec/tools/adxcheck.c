@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original read-only asset checker. Uses the existing validation math model. */
 #include <kosdec/adx.h>
 #include <errno.h>

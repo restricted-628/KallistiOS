@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Optional Sofdec C0-to-ADX PCM adapter. Link this consumer with libADX. */
 #ifndef KOSDEC_SFD_AUDIO_H
 #define KOSDEC_SFD_AUDIO_H

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded resident-input PCM reader. No audio device ownership. */
 #ifndef KOSDEC_ADX_MEMORY_H
 #define KOSDEC_ADX_MEMORY_H

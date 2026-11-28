@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Compose the native parser and picture decoder under one owner. */
 #include <kosdec/sfd_player.h>
 #include "mpeg_internal.h"

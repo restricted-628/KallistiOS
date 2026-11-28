@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Caller-serviced provider for whole-sector publication and loop prefetch. */
 #include "adx_joint_reader_internal.h"
 

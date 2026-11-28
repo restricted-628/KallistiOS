@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original synchronous KOS VFS adapter. Descriptor ownership stays with caller. */
 #include <kosdec/adx_file.h>
 #include <errno.h>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Kyle Mayer */
+/* Copyright (C) 2026 Joseph Black and Kyle Mayer */
 #include <kosdec/ahx_stream.h>
 
 #include <stdalign.h>

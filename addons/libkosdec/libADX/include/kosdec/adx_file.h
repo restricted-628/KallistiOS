@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* KOS VFS binding, separately linked from the transport-independent reader. */
 #ifndef KOSDEC_ADX_FILE_H
 #define KOSDEC_ADX_FILE_H

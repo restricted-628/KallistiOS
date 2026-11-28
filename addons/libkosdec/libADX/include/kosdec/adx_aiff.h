@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded FORM/AIFF PCM reader; separate from the ADX codec. */
 #ifndef KOSDEC_ADX_AIFF_H
 #define KOSDEC_ADX_AIFF_H

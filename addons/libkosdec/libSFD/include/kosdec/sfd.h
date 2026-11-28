@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded MPEG-1 program-stream and SFD input. */
 #ifndef KOSDEC_SFD_H
 #define KOSDEC_SFD_H

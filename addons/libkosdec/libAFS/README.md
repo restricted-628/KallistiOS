@@ -104,5 +104,3 @@ The combined ID header defaults to the base list's stem. Use
 slots are holes. A matching basename keeps its ID, new names append,
 and ambiguous IDs are rejected. The writer records the full visible
 count, including when an update only replaces existing IDs.
-
-See [the completion inventory](COMPLETION.md) for the supported workflows and validation limits.

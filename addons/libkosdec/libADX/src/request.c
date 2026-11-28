@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/adx_request.h>
 #include <string.h>
 #define REQUEST_MAGIC UINT32_C(0x41445849)

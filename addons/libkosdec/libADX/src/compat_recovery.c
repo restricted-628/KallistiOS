@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Apply previously admitted compatibility faults on the ordinary owner. */
 #include "adx_recovery_internal.h"
 #include <kosdec/adx_compat_service.h>

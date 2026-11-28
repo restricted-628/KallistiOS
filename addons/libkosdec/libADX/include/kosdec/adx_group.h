@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original explicit multi-player service/cleanup collection. */
 #ifndef KOSDEC_ADX_GROUP_H
 #define KOSDEC_ADX_GROUP_H

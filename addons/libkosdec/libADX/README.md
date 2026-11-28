@@ -1,10 +1,5 @@
 # libADX
 
-The KOS Experimental milestone covers all **142 applicable middleware entries** through native implementations or accepted
-native equivalents. Playback qualification applies to the documented Flycast
-profiles. See [COMPLETION.md](COMPLETION.md) for the count and its exclusions,
-and [PARITY.md](PARITY.md) for release scope and remaining work.
-
 This is an independently written, incremental float ADX decoder. It accepts
 encoding 3, unencrypted versions 3, 4 and 5, 18-byte channel blocks, 4-bit residuals, mono/stereo
 at integer rates 1..48000 Hz with integer cutoff 0..floor(rate/2), a 26..65539-byte header (38-byte minimum for version 4),
@@ -876,7 +871,7 @@ the drift comparison, matching the reference implementation's unit handling.
 The VSync query covers active playback and drain. Invalid observations and
 canceled sources leave the result unchanged. At source-output end it reports
 `ENOTSUP`. For checked playback through pause and terminal state, use the
-compatibility clock getters documented in [the completion map](COMPLETION.md).
+compatibility clock getters described below.
 The sample-clock query remains available under its own contract.
 
 Use `kosdec_adx_player_set_time_mode` to select source, NTSC or PAL for
@@ -1044,11 +1039,12 @@ unresolved; fixture success is not full arithmetic or hardware certification.
 
 ## Qualification and tests
 
-[COMPLETION.md](COMPLETION.md) records backend, timing, format and lifecycle
-limits by capability. Checked playback provides logical PLAYEND and retains
-played sound allocations. Retail audio timing and safe allocator reuse remain
-unverified. The checked ordinary playback profile and the retained backend
-have separate evidence.
+Checked playback provides logical PLAYEND and retains played sound allocations.
+Test results for checked ordinary playback do not cover all retained-output
+profiles. The two-player retained group-poll and retained stereo gain
+profiles remain unqualified. Stock KOS integration, retail audio timing and
+safe allocator reuse remain unverified. The public headers describe the
+behavior and limits of each interface.
 
 The synthetic suites cover fragmentation, truncated input, backpressure,
 reset/cancellation, terminal behavior, mono/stereo admission, padded final groups,
@@ -1728,7 +1724,7 @@ errno separately. A cleanup error cannot be retried: the descriptor slot was
 consumed and may already be reused. Constructor failure preserves its primary
 errno and separately reports cleanup failure, leaving the output handle NULL.
 This call owns one file. For collection close/reset, directory resolution and
-service/reload coverage, see [the completion map](COMPLETION.md).
+service/reload behavior, see [Native middleware](NATIVE_MIDDLEWARE.md).
 
 The fault suite covers allocation/open/extent failures, constructor unwind,
 wrong owner/IRQ state, outstanding loans, EOF, reborrow, close callback reentry,

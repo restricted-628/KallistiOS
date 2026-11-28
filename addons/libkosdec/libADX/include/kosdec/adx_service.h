@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded producer control service; output remains caller-owned. */
 #ifndef KOSDEC_ADX_SERVICE_H
 #define KOSDEC_ADX_SERVICE_H

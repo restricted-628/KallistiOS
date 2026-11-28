@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Cooperative SfdFx lifetime for an application-owned OIX workspace. */
 #ifndef KOSDEC_SFD_FX_H
 #define KOSDEC_SFD_FX_H

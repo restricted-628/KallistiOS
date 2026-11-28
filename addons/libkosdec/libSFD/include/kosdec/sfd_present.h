@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Caller-owned display-order picture staging and presentation scheduling. */
 #ifndef KOSDEC_SFD_PRESENT_H
 #define KOSDEC_SFD_PRESENT_H

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original ordered ADX PCM service, independent of output devices. */
 #ifndef KOSDEC_ADX_SEQUENCE_H
 #define KOSDEC_ADX_SEQUENCE_H

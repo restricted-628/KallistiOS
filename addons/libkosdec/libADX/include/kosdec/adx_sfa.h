@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original finite headerless ADX body publisher for a serialized live ring. */
 #ifndef KOSDEC_ADX_SFA_H
 #define KOSDEC_ADX_SFA_H

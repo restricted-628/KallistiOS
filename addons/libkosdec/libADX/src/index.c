@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Independent byte-safe index parsing. No proprietary tables or code. */
 #include <kosdec/adx_index.h>
 #include <string.h>

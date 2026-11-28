@@ -9,6 +9,8 @@ Do not copy private conversation transcripts or research into this file.
 **Public documentation (2026-11-27):** Describe the fork through its APIs, formats,
 examples and verified limits. Keep proprietary reference comparisons and research on
 external titles out of public prose. Retain contributor credits and required notices.
+Keep function-by-function implementation inventories in private handoffs,
+not in public component guides.
 
 **Movie playback (2026-11-28):** Keep libSFD independently buildable. Video-only
 clients need not link libADX; applications that use synchronized audio opt in.
@@ -693,9 +695,8 @@ The optional player uses an ordinary owning thread for sound control and a
 private fiber executor for production. It does not initialize global sound.
 Successful software stop does not authorize sound-allocation reuse: retain the
 sound allocation until Audio establishes the required device-retirement proof.
-Source EOF is not audible completion. Use the published completion matrix for
-remaining format, middleware, clock and output-control gates; host tests and
-target links do not establish physical-hardware behavior.
+Source EOF is not audible completion. Host tests and target links do not
+establish physical-hardware behavior.
 
 **Scope clarification, 2026-11-11:** Finish the complete applicable libADX middleware baseline; application adaptation is separate. The
 validated metadata/prefix-query slice is accepted with deliberately stricter
@@ -709,8 +710,8 @@ reuse the existing producer/retained-output contract. Start readiness is not
 audible readiness, production pause or permission to free sound memory. Packed
 WAV4 follows the documented AICA reconstruction model, not a hardware-qualified
 equivalence claim; SPSD remains the verified mono-PCM16 subset. Rebuild consumers
-for public state growth. Full host/sanitizer and current SH-4 C/C++ links pass;
-the completion matrix remains authoritative for unimplemented obligations.
+for public state growth. The checkpoint passed host/sanitizer and SH-4 C/C++
+links, not physical hardware validation.
 
 **Accepted continuation, 2026-11-14:** Explicit caller-owned player/file
 collections and native paths replace process-global reset/directory behavior.
@@ -757,7 +758,7 @@ first surviving frame at the staged pitch (or the existing pitch if none
 was staged). It reports the new applied rate only after checked START.
 Key-on begins a fresh phase; it does not promise continuity of fractional
 interpolation across silence. Public sample time remains at nominal
-source Hz. The libADX completion matrix records the qualified rate range.
+source Hz. The libADX guide records the qualified rate range.
 
 ### Standalone AHX and AFS addons
 

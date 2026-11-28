@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/adx_group.h>
 #include <errno.h>
 #include <string.h>

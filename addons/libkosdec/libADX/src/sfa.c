@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/adx_sfa.h>
 #include "adx_joint_reader_internal.h"
 #include <string.h>

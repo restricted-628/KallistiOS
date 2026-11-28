@@ -6,13 +6,16 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-11-28 — KOSdec attribution and documentation
+
+- Correct source credits for original KOSdec work and keep third-party
+  notices limited to the code and data they cover. Consolidate public media
+  documentation around supported interfaces and their limits.
+
 ## 2026-11-28 — Managed SFD playback
 
 - The opt-in movie player now supports incremental file and queue input,
-  synchronized video and audio, and managed texture presentation. The
-  [coverage ledger](addons/libkosdec/libSFD/COMPLETION.md) records 72
-  implemented operations, 11 partial, four awaiting an applicability
-  decision, and one verified no-op.
+  synchronized video and audio, and managed texture presentation.
 - Named input recognizes raw MPEG video and mixed program streams. Linked
   raw-video playlists can mix VFS and direct ISO9660 files and archive
   members without restarting the timeline. Linked program-stream audio
@@ -205,9 +208,8 @@ it is a historical index, not evidence that those changes passed tests.
   filesystem. On this error the caller's file and cleanup outputs are
   unchanged. Shorter paths still go through normal filesystem checks.
 
-- Completed the applicable Dreamcast ADX baseline inventory: 142 of 142
-  functions on the documented Flycast profiles. Pause and discard now
-  support a direct source with an embedded repeat. Releasing the loop
+- Pause and discard now support a direct source with an embedded repeat
+  in the documented Flycast profiles. Releasing the loop
   while paused preserves the first surviving frame and drains the full
   output before PLAYEND. Retail hardware was not part of this milestone.
 

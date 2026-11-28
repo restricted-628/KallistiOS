@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded SPSD audio reader; separate from the ADX codec. */
 #ifndef KOSDEC_ADX_SPSD_H
 #define KOSDEC_ADX_SPSD_H

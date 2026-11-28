@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded PCM amplitude analyzer. No device or clock ownership. */
 #ifndef KOSDEC_ADX_AMPLITUDE_H
 #define KOSDEC_ADX_AMPLITUDE_H

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* One native ADX record in a Sofdec C0 stream. This object is opt-in at link time. */
 #include <kosdec/sfd_audio.h>
 

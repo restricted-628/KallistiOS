@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original KOS Experimental direct-disc input binding. */
 #ifndef KOSDEC_ADX_DISC_H
 #define KOSDEC_ADX_DISC_H

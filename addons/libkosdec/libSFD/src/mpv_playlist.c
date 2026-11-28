@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/sfd_mpv_playlist.h>
 #include "mpeg_internal.h"
 #include "player_disc_internal.h"

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Experimental bounded MPEG-1 video decoder; see libSFD/README.md. */
 #ifndef KOSDEC_SFD_MPEG_H
 #define KOSDEC_SFD_MPEG_H

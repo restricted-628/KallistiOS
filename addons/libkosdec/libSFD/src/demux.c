@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Source-defined packet walker. No proprietary implementation or tables. */
 #include <kosdec/sfd.h>
 #include <string.h>

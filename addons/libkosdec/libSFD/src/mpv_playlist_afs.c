@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/sfd_mpv_afs.h>
 #include "mpv_playlist_internal.h"
 #include <errno.h>

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded reader for Dreamcast-era AFS archives. */
 #ifndef KOSDEC_AFS_H
 #define KOSDEC_AFS_H

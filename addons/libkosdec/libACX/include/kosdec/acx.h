@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Bounded ordinal access to Dreamcast-era ACX archives. */
 #ifndef KOSDEC_ACX_H
 #define KOSDEC_ACX_H

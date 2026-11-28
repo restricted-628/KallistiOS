@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded descriptor queue and independent-file PCM transitions. */
 #include "adx_stream_internal.h"
 #include "adx_filter.h"

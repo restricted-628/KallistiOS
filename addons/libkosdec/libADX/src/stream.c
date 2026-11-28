@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Independent short-read staging and PCM cursor; no device ownership. */
 #include "adx_stream_internal.h"
 #include "adx_decoder_internal.h"

@@ -1,8 +1,9 @@
 # libSFD
 
-This preserves the original KOSdec video-only player as an independently
-linkable, experimental `libSFD.a` and a standalone Dreamcast example.
-The [completion map](COMPLETION.md) tracks the native player interface.
+The opt-in `libSFD.a` provides movie input, MPEG-1 video decoding and
+presentation, and optional synchronized ADX playback. Video-only consumers
+do not need libADX. The managed paths have host and SH-4 build coverage;
+the combined A/V profiles still need end-to-end runtime qualification.
 
 ## Current profile
 
@@ -16,8 +17,9 @@ The [completion map](COMPLETION.md) tracks the native player interface.
   counters and final pixel storage retain their integer representations.
 - The resident picture decoder uses synchronous callbacks. The incremental
   decoder keeps separate state and accepts bounded compressed input with
-  explicit frame loans. Audio playback, A/V synchronization, fibers and
-  seeking remain open. Normal KOS FPU mode is required. IDCT and color
+  explicit frame loans. The standalone resident path does not play audio;
+  see the managed A/V path below for synchronized audio. Normal KOS FPU
+  mode is required. IDCT and color
   conversion preserve caller XMTRX.
 
 The decoder uses the hybrid SH4ZAM IDCT in [idct.c](src/idct.c) for dense

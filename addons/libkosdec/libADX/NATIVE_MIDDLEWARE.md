@@ -4,8 +4,7 @@ These interfaces implement original KOS behavior against the fixed Dreamcast
 baseline. They are not legacy ABI replacements. Rebuild consumers: source,
 service and player state layouts have changed. Integration accepted the
 explicit-context, native scheduling and facade designs on 2026-11-14.
-The [completion map](COMPLETION.md) records the published 142-entry milestone
-and the scope of its runtime evidence.
+See the [libADX guide](README.md) for supported playback profiles.
 
 ## Sources and filenames
 
@@ -508,5 +507,4 @@ API declarations alone do not prove a matching reference facade implementation.
 
 Host tests distinguish control models, actual codec/player composition and Audio
 mocks. SH-4 compile/link proves target consumption, not physical sound retirement,
-multi-player hardware behavior, audible seams or performance. Those qualifications
-and all remaining COMPLETION.md rows still apply.
+multi-player hardware behavior, audible seams or performance.

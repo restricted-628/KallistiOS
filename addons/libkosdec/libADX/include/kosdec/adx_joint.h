@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original caller-owned compressed-byte chunk transport. */
 #ifndef KOSDEC_ADX_JOINT_H
 #define KOSDEC_ADX_JOINT_H

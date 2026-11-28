@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include "title_internal.h"
 
 #include "present_internal.h"

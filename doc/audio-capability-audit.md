@@ -11,8 +11,8 @@ fixture passed in both BIOS Flycast CPU modes.
 Each function is counted for its documented native behavior. The scope
 uses KOS interfaces and native content formats. Played reservations
 remain owned after coordinated stop. Retail fetch retirement and broader
-backend combinations require separate evidence. libADX has its own
-[completion record](../addons/libkosdec/libADX/COMPLETION.md).
+backend combinations require separate evidence. See the
+[libADX guide](../addons/libkosdec/libADX/README.md) for its playback profiles.
 
 ## Original audit scope
 

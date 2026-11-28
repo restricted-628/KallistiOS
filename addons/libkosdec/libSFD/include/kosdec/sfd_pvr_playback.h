@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Managed PVR textures for a combined video and C0 playback owner. */
 #ifndef KOSDEC_SFD_PVR_PLAYBACK_H
 #define KOSDEC_SFD_PVR_PLAYBACK_H

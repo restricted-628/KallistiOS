@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original coefficient setup. The two profiles use different rounding contracts. */
 #include "adx_math.h"
 #include <stddef.h>

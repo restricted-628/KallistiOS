@@ -1,21 +1,15 @@
 # KOSdec media addon
 
 KOSdec owns `addons/libkosdec`: independent `libADX`, `libSFD`, `libAHX`,
-`libAFS` and `libACX` components plus host tools. libADX covers all 142 applicable entries through original implementations or accepted native equivalents.
-Playback qualification applies to the documented Flycast profiles on KOS
-Experimental. The [completion map](../../addons/libkosdec/libADX/COMPLETION.md)
-records applicability, published evidence and remaining qualification. Stock KOS
-is a separate target. The original bounded SFD video-only prototype is preserved
-under `addons/libkosdec/libSFD`. Its explicit archive,
-standalone OIX/AMX example and host fixture tests are opt-in. The example owns
-startup cache/MMU state; the archive does not. Preserve the documented profile,
-float math, dependency provenance and separate hardware/runtime gates.
-The [release scope](../../addons/libkosdec/libADX/PARITY.md) also tracks
-named-file admission, host authoring and the native interface boundary.
+`libAFS` and `libACX` components plus host tools. libADX playback qualification
+applies to the documented Flycast profiles on KOS Experimental. Stock KOS is a
+separate target. libSFD has independent video and optional synchronized audio
+paths. Its standalone OIX/AMX example owns startup cache/MMU state; the archive
+does not. Preserve the documented profiles, numerical contracts, source notices
+and separate hardware/runtime gates.
 
 The opt-in [libAHX decoder](../../addons/libkosdec/libAHX/README.md)
-provides finite-source mono PCM16. Its [inventory](../../addons/libkosdec/libAHX/BASELINE_API.csv)
-lists framing, synthesis and finite-reader capabilities.
+provides finite-source mono PCM16.
 Preserve default FIPR, optional ordered FMAC, FPSCR restoration and the distinct
 coded and declared sample counts. The synchronous stream service leaves input
 and PCM scheduling to the caller. Device playback stays downstream.
@@ -128,8 +122,7 @@ only committed bytes. `kosdec_adx_joint_get_next_data` admits a second DATA
 loan. Keep one outstanding loan on each other line. Consume DATA prefixes
 oldest first with Put, move or detach. Return DATA suffixes newest first with
 Unget. Keep token and bounds checks and reject reset or close while any loan
-is held. Join external providers separately. See the completion map for the
-remaining SJ conformance work.
+is held. Join external providers separately.
 
 Generic byte queues have four lines and caller-owned node workspace. Separate
 mode returns whole heads; Join permits splitting/adjacent merging within one
@@ -275,7 +268,7 @@ legacy call. Checked update failure retains the previous requested snapshot but
 may partially affect hardware, so FAILED/stop is mandatory. Discrete pan encoding
 needs no FPU transform. Checked ordinary playback applies stock attenuation
 through Audio's confirmed raw TL path. Default KOS linear volume remains a
-separate control. See the completion map for qualified gain combinations.
+separate control. See the libADX guide for qualified gain combinations.
 
 Owned filename input is opt-in through `adx_named_file.h`. Its opaque private fd
 is restricted to synchronous stable sources and the creating ordinary owner
@@ -308,5 +301,4 @@ mailbox. Buffered linked scan owns two ordered DATA spans until it selects a
 header, stops following, or unwinds on close. Rebuild joint-reader, service
 and player consumers for their state layout changes.
 Integration accepted the native context, event-driven scheduling and namespaced facade
-design on 2026-11-14. Runtime and Audio qualification remain in the completion
-map.
+design on 2026-11-14. See the libADX guide for runtime limits.

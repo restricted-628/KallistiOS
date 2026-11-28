@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/sfd_disc_file.h>
 #include "player_disc_internal.h"
 #include <dc/fs_iso9660.h>

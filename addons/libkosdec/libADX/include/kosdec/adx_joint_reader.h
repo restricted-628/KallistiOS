@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original forward-only joint-to-PCM reader. */
 #ifndef KOSDEC_ADX_JOINT_READER_H
 #define KOSDEC_ADX_JOINT_READER_H

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original stream/sequence PCM bridge. SPSC ownership/order follows KOS's
    snd_adx_pipe.c, Copyright(C)2026 Joseph Black, under the KOS license. */
 #include "adx_service_internal.h"

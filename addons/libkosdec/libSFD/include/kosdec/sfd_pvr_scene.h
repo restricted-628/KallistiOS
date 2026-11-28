@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Buffered Dreamcast framebuffer composition for native libSFD presenters. */
 #ifndef KOSDEC_SFD_PVR_SCENE_H
 #define KOSDEC_SFD_PVR_SCENE_H

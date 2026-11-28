@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/adx_source.h>
 #include <kosdec/adx_joint.h>
 #include <string.h>

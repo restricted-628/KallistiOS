@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original caller-serviced sector requests over an immutable byte provider. */
 #ifndef KOSDEC_ADX_REQUEST_H
 #define KOSDEC_ADX_REQUEST_H

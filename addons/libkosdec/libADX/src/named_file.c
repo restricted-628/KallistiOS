@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Kyle Mayer */
+/* Copyright (C) 2026 Joseph Black and Kyle Mayer */
 /* Original private-descriptor lifecycle; no global VFS/Audio state changes. */
 #include <kosdec/adx_named_file.h>
 #include <kosdec/adx_file.h>

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Optional direct ISO9660 file input for libSFD on KOS Experimental. */
 #ifndef KOSDEC_SFD_DISC_FILE_H
 #define KOSDEC_SFD_DISC_FILE_H

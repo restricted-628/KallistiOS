@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/sfd_pvr_scene.h>
 
 #include "present_internal.h"

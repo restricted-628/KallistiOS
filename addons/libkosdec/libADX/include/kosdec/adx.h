@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original incremental ADX decoder; no device or scheduler ownership. */
 #ifndef KOSDEC_ADX_DECODER_H
 #define KOSDEC_ADX_DECODER_H

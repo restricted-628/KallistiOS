@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Owner-serviced Sofdec program playback with borrowed output. */
 #ifndef KOSDEC_SFD_PLAYER_H
 #define KOSDEC_SFD_PLAYER_H

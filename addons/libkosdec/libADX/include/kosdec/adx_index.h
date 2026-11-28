@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original indexed container lookup and bounded member input views. */
 #ifndef KOSDEC_ADX_INDEX_H
 #define KOSDEC_ADX_INDEX_H

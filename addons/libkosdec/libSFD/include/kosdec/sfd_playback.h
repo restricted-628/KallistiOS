@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #ifndef KOSDEC_SFD_PLAYBACK_H
 #define KOSDEC_SFD_PLAYBACK_H
 #include <kosdec/sfd_audio_stream.h>

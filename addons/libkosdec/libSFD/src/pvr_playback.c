@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/sfd_pvr_playback.h>
 
 #include "pvr_internal.h"

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded RIFF/WAVE PCM and packed4 reader; separate from the ADX codec. */
 #ifndef KOSDEC_ADX_WAVE_H
 #define KOSDEC_ADX_WAVE_H

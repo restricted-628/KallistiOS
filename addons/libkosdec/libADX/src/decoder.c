@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Independent framing and lifetime policy for incremental ADX decoding. */
 #include "adx_decoder_internal.h"
 #include "adx_math.h"

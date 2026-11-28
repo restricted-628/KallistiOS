@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/sfd_fx.h>
 #include <kos/fiber.h>
 #include <kos/irq.h>

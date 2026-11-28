@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Video-only elementary-stream playlist for direct ISO9660 and VFS files. */
 #ifndef KOSDEC_SFD_MPV_PLAYLIST_H
 #define KOSDEC_SFD_MPV_PLAYLIST_H

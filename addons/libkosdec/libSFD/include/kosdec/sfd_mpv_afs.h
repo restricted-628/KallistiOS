@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Optional resident-AFS registration for the direct MPV playlist. */
 #ifndef KOSDEC_SFD_MPV_AFS_H
 #define KOSDEC_SFD_MPV_AFS_H

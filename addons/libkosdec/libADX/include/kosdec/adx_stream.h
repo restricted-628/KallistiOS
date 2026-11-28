@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded compressed-input reader, independent of any transport. */
 #ifndef KOSDEC_ADX_STREAM_H
 #define KOSDEC_ADX_STREAM_H

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Caller-owned system service and field hook for native libSFD. */
 #ifndef KOSDEC_SFD_SYSTEM_H
 #define KOSDEC_SFD_SYSTEM_H

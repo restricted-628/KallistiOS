@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded fixture adapter; upstream changes are listed in PROVENANCE. */
 #include <kosdec/sfd_mpeg.h>
 #include "idct.h"

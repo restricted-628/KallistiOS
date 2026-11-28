@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #ifndef KOSDEC_SFD_VIDEO_CONVERT_H
 #define KOSDEC_SFD_VIDEO_CONVERT_H
 #include <stdint.h>

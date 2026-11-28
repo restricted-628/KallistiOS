@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include "adx_recovery_internal.h"
 #include <errno.h>
 #define RECOVERY_MAGIC UINT32_C(0x41445859)

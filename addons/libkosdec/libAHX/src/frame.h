@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black and Kyle Mayer */
+
 #ifndef MEDIA_AHX_FRAME_H
 #define MEDIA_AHX_FRAME_H
 

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include "system_internal.h"
 
 #include <dc/vblank.h>

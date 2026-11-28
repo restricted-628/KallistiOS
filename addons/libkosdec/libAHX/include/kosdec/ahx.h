@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Kyle Mayer */
+/* Copyright (C) 2026 Joseph Black and Kyle Mayer */
 /* Original incremental framing for Dreamcast mono AHX. */
 #ifndef KOSDEC_AHX_H
 #define KOSDEC_AHX_H

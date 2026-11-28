@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Kyle Mayer */
+/* Copyright (C) 2026 Joseph Black and Kyle Mayer */
 #ifndef KOSDEC_AHX_STREAM_H
 #define KOSDEC_AHX_STREAM_H
 

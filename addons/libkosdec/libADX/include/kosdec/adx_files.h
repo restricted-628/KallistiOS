@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original explicit filename handle collection; no process-global file state. */
 #ifndef KOSDEC_ADX_FILES_H
 #define KOSDEC_ADX_FILES_H

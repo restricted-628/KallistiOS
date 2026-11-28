@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/adx_partition.h>
 #include <string.h>
 #define PARTITION_MAGIC UINT32_C(0x41445854)

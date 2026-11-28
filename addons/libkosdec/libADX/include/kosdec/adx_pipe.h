@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original PCM bridge; concurrency contract follows the licensed KOS pipe. */
 #ifndef KOSDEC_ADX_PIPE_H
 #define KOSDEC_ADX_PIPE_H

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original single-controller command exchange over the PCM producer. */
 #include "adx_service_internal.h"
 #include "adx_container_internal.h"

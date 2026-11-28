@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/adx_amplitude.h>
 #include <string.h>
 #define AMPLITUDE_MAGIC UINT32_C(0x41445841)

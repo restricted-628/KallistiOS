@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include "adx_joint_reader_internal.h"
 #include "adx_decoder_internal.h"
 #include "adx_filter.h"

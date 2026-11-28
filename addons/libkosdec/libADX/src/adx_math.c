@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original scalar ADX math. */
 #include "adx_math.h"
 #include <sh4zam/shz_cdefs.h>

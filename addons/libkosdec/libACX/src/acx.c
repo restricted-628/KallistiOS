@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include <kosdec/acx.h>
 
 enum { HEADER_BYTES = 8, ENTRY_BYTES = 8 };

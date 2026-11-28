@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original owner-driven failure policy over checked native player shutdown. */
 #ifndef KOSDEC_ADX_RECOVERY_H
 #define KOSDEC_ADX_RECOVERY_H

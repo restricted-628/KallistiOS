@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original bounded AU audio reader; separate from the ADX codec. */
 #ifndef KOSDEC_ADX_AU_H
 #define KOSDEC_ADX_AU_H

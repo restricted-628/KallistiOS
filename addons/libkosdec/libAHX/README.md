@@ -1,6 +1,6 @@
 # libAHX
 
-Copyright (C) 2026 Kyle Mayer
+Copyright (C) 2026 Joseph Black and Kyle Mayer
 
 libAHX decodes the unencrypted mono AHX type 0x10, version 6. It exposes
 incremental framing, PCM16 decoding and a serviced reader for finite
@@ -20,7 +20,8 @@ on the host. Run each with `AHX_SYNTH=fmac` to cover the other mode. The
 decoder test also takes pairs of AHX and matching little-endian PCM16 files.
 The oracle should contain every coded sample, including the final padding.
 `python3 tools/generate_tables.py` reproduces `src/tables.h` from MPEG
-equations and the MIT-licensed PL_MPEG window in libSFD.
+equations and the bundled synthesis window. See the generator's source
+notice for the window data.
 
 ## Decode
 
@@ -49,8 +50,7 @@ footer and trailing bytes. The shared requantizer uses fused multiply-add
 in both builds. Synthesis restores the calling thread's FPSCR at each
 granule boundary.
 
-`BASELINE_API.csv` lists the supported decoder behaviors. The native
-interface uses caller-owned state and explicit errors in place of global
+The native interface uses caller-owned state and explicit errors in place of global
 pools and implicit stream ownership. The explicit `kosdec_ahx_scan_sync` helper locates legacy markers in
 a bounded span. Normal playback uses strict frame validation. Header
 info preserves the optional header records and their count, with no

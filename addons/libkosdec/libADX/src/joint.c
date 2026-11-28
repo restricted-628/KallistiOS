@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Joseph Black */
+
 #include "adx_joint_internal.h"
 #include <string.h>
 

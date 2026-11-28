@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 Joseph Black */
 /* Original fork-native audio owner over the bounded ADX producer service. */
 #ifndef KOSDEC_ADX_PLAYER_H
 #define KOSDEC_ADX_PLAYER_H
