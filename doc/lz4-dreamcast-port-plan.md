@@ -277,16 +277,17 @@ Host timing cannot rank SH7091 kernels; emulator timing is not hardware proof.
 
 ## Reproducing this study's compiler checks
 
-From the KOS root, source `environ.sh`, create a dedicated temporary directory,
-and compile (replace OUTPUT with that directory):
+From the KOS root, initialize `addons/liblz4/upstream`, source `environ.sh`,
+create a dedicated temporary directory, and compile (replace OUTPUT with that
+directory):
 
 ```sh
-kos-cc -dM -E addons/liblz4/lz4.c
-kos-cc -O2 -fstack-usage -c addons/liblz4/lz4.c -o OUTPUT/lz4-O2.o
-kos-cc -Os -fstack-usage -c addons/liblz4/lz4.c -o OUTPUT/lz4-Os.o
-kos-cc -O2 -DLZ4F_HEAPMODE=1 -fstack-usage -c addons/liblz4/lz4frame.c -o OUTPUT/frame-O2.o
-kos-cc -Os -DLZ4F_HEAPMODE=1 -fstack-usage -c addons/liblz4/lz4frame.c -o OUTPUT/frame-Os.o
-kos-cc -O2 -DLZ4_HEAPMODE=1 -fstack-usage -c addons/liblz4/lz4.c -o OUTPUT/lz4-heap.o
+kos-cc -dM -E addons/liblz4/upstream/lib/lz4.c
+kos-cc -O2 -fstack-usage -c addons/liblz4/upstream/lib/lz4.c -o OUTPUT/lz4-O2.o
+kos-cc -Os -fstack-usage -c addons/liblz4/upstream/lib/lz4.c -o OUTPUT/lz4-Os.o
+kos-cc -O2 -DLZ4F_HEAPMODE=1 -fstack-usage -c addons/liblz4/upstream/lib/lz4frame.c -o OUTPUT/frame-O2.o
+kos-cc -Os -DLZ4F_HEAPMODE=1 -fstack-usage -c addons/liblz4/upstream/lib/lz4frame.c -o OUTPUT/frame-Os.o
+kos-cc -O2 -DLZ4_HEAPMODE=1 -fstack-usage -c addons/liblz4/upstream/lib/lz4.c -o OUTPUT/lz4-heap.o
 ```
 
 Inspect `.su` files and use the same toolchain's `sh-elf-size`, `sh-elf-nm -S`

@@ -1,0 +1,12 @@
+# Use the same pinned LZ4 sources and headers as the Dreamcast addon.
+LZ4_HOST_LIB = ../../addons/liblz4/upstream/lib
+LZ4_HOST_SOURCES = $(addprefix $(LZ4_HOST_LIB)/,lz4.c lz4frame.c lz4hc.c xxhash.c)
+LZ4_HOST_HEADERS = $(addprefix $(LZ4_HOST_LIB)/,lz4.h lz4frame.h lz4hc.h xxhash.h)
+
+ifeq ($(wildcard $(LZ4_HOST_LIB)/lz4.h),)
+ifneq ($(MAKECMDGOALS),clean)
+$(error LZ4 is missing. Run git submodule update --init addons/liblz4/upstream from the KOS root)
+endif
+endif
+
+CPPFLAGS += -I$(LZ4_HOST_LIB)

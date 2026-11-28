@@ -1,8 +1,17 @@
 # Bundled LZ4
 
-KallistiOS builds the upstream LZ4 1.10.0 library as the optional static
-archive `addons/lib/dreamcast/liblz4.a`. The public LZ4 block, high-compression,
-Frame, and xxHash headers are available from `addons/include`.
+KallistiOS builds LZ4 as the optional static archive
+`addons/lib/dreamcast/liblz4.a`. From the KOS root, initialize the pinned source
+before building the addon or its host tools:
+
+```sh
+git submodule update --init addons/liblz4/upstream
+```
+
+`upstream/` points to [lz4/lz4](https://github.com/lz4/lz4) at v1.11.1
+(`aa4647fad575d01a874aaaadcdbe8e6a40e072f5`). The addon and host tools compile
+the same files under `upstream/lib`. The public LZ4 block, high-compression,
+Frame and xxHash header paths in `addons/include` link to the pinned headers.
 
 `<kos/pvr_chunk_asset_lz4.h>` supplies the optional LZ4 Frame decoder callback
 for versioned compact-model assets. It accepts one exact frame, checks its
@@ -13,7 +22,7 @@ State/job creation prepares the upstream context and scratch buffers without
 decoding payload or writing output. Allocation failure is reported as `ENOMEM`
 during setup; subsequent decode steps allocate nothing. This moves allocation
 earlier, not into less memory: each queued job owns its own prepared decoder.
-For upstream 1.10.0, scratch requests are `2*block_size+4` bytes for independent
+For upstream 1.11.1, scratch requests are `2*block_size+4` bytes for independent
 frames, with another 128 KiB for linked frames, plus context and allocator
 overhead. The original entry points still accept all upstream block sizes.
 
@@ -54,11 +63,12 @@ cancellations without yielding. Output budgets are not CPU-time guarantees:
 an upstream call can decode a whole block for a small output buffer, or multiple
 blocks for a large buffer. Callbacks must remain short and nonblocking.
 
-The vendored library files are byte-identical to the upstream `v1.10.0`
-release (`ebb370ca83af193212df4dcbadcc5d87bc0de2f0`) from
-<https://github.com/lz4/lz4> and remain under their BSD 2-Clause license.
-KOS-specific build policy is kept in the surrounding Makefile instead of
-patching those sources.
+The upstream library sources retain their BSD 2-Clause license in
+`upstream/lib/LICENSE`. KOS owns the build flags and asset adapters outside
+the submodule. For an update, review the upstream diff and record the new
+commit in the parent repository after rebuilding the addon and host tools
+and running the adapter regressions. Include the pinned submodule contents
+when preparing a standalone source distribution.
 
 The archive is not linked into applications that do not request it. Frame
 compression uses heap-backed context storage on Dreamcast so a one-shot

@@ -5,7 +5,8 @@ Read root `AGENTS.md` and relevant `notes.md` decisions first. Owning lane:
 
 ## Scope and entry points
 
-- `addons/liblz4`: upstream codec, frame API, build and fork adapters.
+- `addons/liblz4/upstream`: pinned upstream codec and Frame API.
+- `addons/liblz4`: KOS build and decode/service adapters.
 - `addons/include/lz4*.h` and related vendor headers: preserve provenance/API.
 - `addons/include/kos/pvr_chunk_asset_lz4*.h`: fork decode/service contracts.
 - `addons/liblz4/README.md` and `doc/lz4-dreamcast-port-plan.md`: recheck claims

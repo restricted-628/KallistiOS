@@ -32,7 +32,7 @@ typedef struct pvr_chunk_asset_lz4_dictionary {
 
 /** \brief Header-derived requirements for one resident frame.
 
-    Scratch bytes are the two upstream 1.10.0 buffer requests, not total heap
+    Scratch bytes are the two upstream 1.11.1 buffer requests, not total heap
     use: context, wrapper, job, allocator overhead, and service storage are
     excluded. Source, output, and dictionary storage are caller-owned. The
     dictionary count is zero when the frame does not use a dictionary.
@@ -101,7 +101,7 @@ typedef struct pvr_chunk_asset_lz4_progress {
     and all frame scratch buffers before returning; ENOMEM is reported here.
     No payload is consumed or output written during creation. Subsequent steps
     allocate nothing. Scratch depends on the frame's advertised block size:
-    upstream 1.10.0 requests 2*block_size+4 bytes for independent blocks, plus
+    upstream 1.11.1 requests 2*block_size+4 bytes for independent blocks, plus
     128 KiB for linked blocks, excluding context/allocator overhead. This API
     retains support for all upstream frame block sizes; creation is not a
     memory-budget admission policy. Use state_create_with_limits() to opt in

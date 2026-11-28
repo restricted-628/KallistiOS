@@ -8,6 +8,7 @@ CC ?= cc
 PYTHON ?= python3
 CFLAGS ?= -O2
 include ../Makefile.host-test
+include ../Makefile.host-lz4
 CFLAGS += $(HOST_LZ4_WARNINGS)
 CPPFLAGS += -Iinclude -I../pvr-chunk-render-test/include \
             -I../../kernel/arch/dreamcast/include \
@@ -42,15 +43,14 @@ SOURCES = pvr-model-convert.c pvr-scene-ir.c pvr-skeleton-ir.c \
           ../../kernel/arch/dreamcast/hardware/pvr/pvr_lighting.c \
           ../../kernel/arch/dreamcast/math/matrix_compose.c \
           ../../addons/liblz4/pvr_chunk_asset_lz4.c \
-          ../../addons/liblz4/lz4.c ../../addons/liblz4/lz4frame.c \
-          ../../addons/liblz4/lz4hc.c ../../addons/liblz4/xxhash.c \
+          $(LZ4_HOST_SOURCES) \
           ../pvrtex/stb_image_impl.c
 
 .PHONY: all clean install test
 
 all: $(TARGET)
 
-$(TARGET): $(SOURCES) pvr-uv-ir.h pvr-reference-ir.h
+$(TARGET): $(SOURCES) $(LZ4_HOST_HEADERS) pvr-uv-ir.h pvr-reference-ir.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(SOURCES) $(LDLIBS) -o $@
 
 test: $(TARGET)

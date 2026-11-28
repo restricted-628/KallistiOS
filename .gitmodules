@@ -4,3 +4,6 @@
 [submodule "addons/libsh4der/upstream"]
 	path = addons/libsh4der/upstream
 	url = https://github.com/JiltedValkyrie/SH4DER-PVR.git
+[submodule "addons/liblz4/upstream"]
+	path = addons/liblz4/upstream
+	url = https://github.com/lz4/lz4.git
