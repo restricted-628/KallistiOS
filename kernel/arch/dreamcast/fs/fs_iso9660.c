@@ -1335,7 +1335,7 @@ static ssize_t iso_read(void *h, void *buf, size_t bytes) {
     int rv, c;
     size_t toread, thissect;
     uint8_t *outbuf;
-    size_t remain_size = 0, req_size;
+    size_t remain_size = 0;
     uint32_t data_extent, sector;
     iso_fd_t *fd = (iso_fd_t *)h;
     mutex_lock_scoped(&cache_mutex);
@@ -1353,6 +1353,10 @@ static ssize_t iso_read(void *h, void *buf, size_t bytes) {
 
     rv = 0;
     outbuf = (uint8_t *)buf;
+
+    /* The BIOS stream accepts whole sectors. Leave any partial EOF
+       sector for the ordinary read path so the stream can retire. */
+    const uint32_t stream_end = fd->size & ~UINT32_C(2047);
 
     /* Read zero or more sectors into the buffer from the current pos */
     while(bytes > 0) {
@@ -1381,33 +1385,25 @@ static ssize_t iso_read(void *h, void *buf, size_t bytes) {
         /* How much more can we read in the current sector? */
         thissect = 2048 - (fd->ptr % 2048);
         sector = data_extent + (fd->ptr / 2048);
+        size_t stream_bytes = fd->ptr < stream_end ? stream_end - fd->ptr : 0;
 
         if(iso_backend == FS_ISO9660_BACKEND_BIOS
-                && (thissect & 31) == 0 && toread >= 32
+                && stream_bytes >= 32 && (thissect & 31) == 0 && toread >= 32
                 && (((uintptr_t)outbuf) & 31) == 0) {
 
-            if(stream_fd == fd) {
-                toread &= ~31;
-                c = cdrom_bios_stream_request(outbuf, toread, 1);
+            if(stream_fd != fd) {
+                if(thissect != 2048)
+                    goto read_loop;
 
-                if(c) {
-                    goto read_error;
-                }
-                cdrom_bios_stream_progress(&remain_size);
-                // dbglog(DBG_DEBUG, "Stream request: read=%d remain=%d out=%p fd=%p\n",
-                //         toread, remain_size, outbuf, fd);
-            }
-            else if(thissect == 2048) {
-                req_size = (fd->size - fd->ptr);
-
-                if(req_size & 2047) {
-                    req_size = (req_size + 2048) & ~2047;
-                }
-                if(stream_fd) {
+                if(stream_fd)
                     iso_abort_stream();
-                    // dbglog(DBG_DEBUG, "Stream stop for file fd: %p -> %p\n", stream_fd, fd);
-                }
-                c = cdrom_bios_stream_start(sector + 150, req_size / 2048, true);
+
+                const size_t sectors = stream_bytes / 2048;
+                /* The BIOS interprets this count as "to end of disc". */
+                if(sectors == 0x1ff)
+                    goto read_loop;
+
+                c = cdrom_bios_stream_start(sector + 150, sectors, true);
 
                 if(c) {
                     goto read_loop;
@@ -1416,31 +1412,18 @@ static ssize_t iso_read(void *h, void *buf, size_t bytes) {
                 mutex_lock(&fh_mutex);
                 stream_fd = fd;
                 mutex_unlock(&fh_mutex);
-                // dbglog(DBG_DEBUG, "Stream start: lba=%ld cnt=%d fd=%p\n",
-                //     sector + 150, req_size / 2048, fd);
-
-                toread &= ~31;
-                c = cdrom_bios_stream_request(outbuf, toread, 1);
-
-                if(c) {
-                    goto read_error;
-                }
-                cdrom_bios_stream_progress(&remain_size);
-                // dbglog(DBG_DEBUG, "Stream request: read=%d remain=%d out=%p fd=%p\n",
-                //         toread, remain_size, outbuf, fd);
             }
-            else {
-                goto read_loop;
-            }
-
-            if(remain_size == 0) {
+            toread = (toread < stream_bytes ? toread : stream_bytes) & ~(size_t)31;
+            c = cdrom_bios_stream_request(outbuf, toread, 1);
+            if(c)
+                goto read_error;
+            cdrom_bios_stream_progress(&remain_size);
+            if(remain_size == 0)
                 iso_abort_stream();
-                // dbglog(DBG_DEBUG, "Stream stop on end, fd=%p\n", fd);
-            }
             goto end_loop;
         }
         else if(iso_backend == FS_ISO9660_BACKEND_BIOS
-                && stream_fd == fd && toread < 32) {
+                && stream_fd == fd && stream_bytes >= 32 && toread < 32) {
 
             toread = (toread > thissect) ? thissect : toread;
 

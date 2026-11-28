@@ -18,7 +18,8 @@ static int scenario, hook_once;
 static unsigned char image[64][2048];
 static int direct_reads, bios_reads, stops, read_error, submit_error;
 static uint32_t stream_fad;
-static size_t stream_offset;
+static size_t stream_offset, stream_size;
+static int stream_starts, stops_with_data;
 static iso_fd_t *other_fd, *opened;
 static int other_result;
 static cdrom_request_t *pending_request;
@@ -110,17 +111,35 @@ int cdrom_media_recognize(uint32_t t) { CHECK(t); return 1; }
 void cdrom_media_monitor_use_direct(bool d) { (void)d; }
 int cdrom_media_event_handler_add(cdrom_media_event_callback_t cb, void *data) { (void)cb; (void)data; return 1; }
 int cdrom_media_event_handler_remove(int h) { (void)h; return 0; }
-int cdrom_bios_stream_stop(bool abort) { (void)abort; ++stops; CHECK(!fh_held); return 0; }
+int cdrom_bios_stream_stop(bool abort) {
+    (void)abort;
+    CHECK(!fh_held);
+    ++stops;
+    if(stream_offset < stream_size)
+        ++stops_with_data;
+    stream_offset = stream_size = 0;
+    return ERR_OK;
+}
 int cdrom_bios_stream_start(int s, int n, bool dma) {
-    CHECK(!fh_held && n > 0 && dma); stream_fad = s; stream_offset = 0; return ERR_OK;
+    CHECK(!fh_held && n > 0 && dma);
+    CHECK(n != 0x1ff);
+    stream_fad = s;
+    stream_offset = 0;
+    stream_size = (size_t)n * 2048;
+    ++stream_starts;
+    return ERR_OK;
 }
 int cdrom_bios_stream_request(void *b, size_t n, bool block) {
     (void)block; CHECK(!fh_held && stream_fad >= 150);
     if(scenario == 10 && !hook_once++) { atomic_store(&go, 1); await(&progressed); }
-    memcpy(b, image[stream_fad - 150] + stream_offset, n); stream_offset += n;
+    CHECK(n <= stream_size - stream_offset);
+    size_t offset = (stream_fad - 150) * 2048 + stream_offset;
+    CHECK(offset + n <= sizeof(image));
+    memcpy(b, (const unsigned char *)image + offset, n);
+    stream_offset += n;
     return ERR_OK;
 }
-int cdrom_bios_stream_progress(size_t *n) { *n = 2048 - stream_offset; return 0; }
+int cdrom_bios_stream_progress(size_t *n) { *n = stream_size - stream_offset; return 0; }
 int thd_poll(thd_cb_t cb, void *d, unsigned t) { (void)t; return cb(d); }
 int nmmgr_handler_add(nmmgr_handler_t *h) { (void)h; return 0; }
 int nmmgr_handler_remove(nmmgr_handler_t *h) { (void)h; return 0; }
@@ -282,6 +301,45 @@ static void reentry(cdrom_request_t *r, const cdrom_request_status_t *s, void *d
     (void)r; (void)s; (void)data; CHECK(!fh_held);
     struct stat st; CHECK(!iso_stat(&vh, "B/TWO", &st, 0)); ++callback_count;
 }
+static void test_stream_tail(bool bios) {
+    static const size_t sizes[] = {
+        1, 31, 32, 33, 2047, 2048, 2049, 2079, 2080, 2081, 4095, 4096, 4097
+    };
+    const unsigned char *data = (const unsigned char *)image + 40 * 2048;
+    unsigned char out[3 * 2048] __attribute__((aligned(32)));
+
+    for(size_t i = 0; i < 3 * 2048; ++i)
+        image[40 + i / 2048][i % 2048] = (unsigned char)(i * 29 + i / 2048);
+
+    for(size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        iso_fd_t *fd = new_fd(40, false);
+        fd->size = sizes[i];
+        int starts_before = stream_starts;
+        memset(out, 0xa5, sizeof(out));
+        CHECK(iso_read(fd, out, sizeof(out)) == (ssize_t)fd->size);
+        CHECK(!memcmp(out, data, fd->size) && out[fd->size] == 0xa5);
+        CHECK(iso_read(fd, out, 1) == 0 && !stream_fd);
+        CHECK(!iso_close(fd) && !stops_with_data);
+        CHECK(stream_starts - starts_before == (bios && sizes[i] >= 2048));
+    }
+
+    iso_fd_t *fd = new_fd(40, false);
+    fd->size = 2081;
+    int starts_before = stream_starts;
+    CHECK(iso_read(fd, out, 2016) == 2016);
+    CHECK(iso_read(fd, out + 2016, 1) == 1);
+    CHECK(iso_read(fd, out + 2017, sizeof(out) - 2017) == 64);
+    CHECK(!memcmp(out, data, fd->size) && !stream_fd);
+    CHECK(!iso_close(fd) && !stops_with_data);
+    CHECK(stream_starts - starts_before == bios);
+
+    fd = new_fd(40, false);
+    fd->size = 0x1ff * 2048 + 1;
+    starts_before = stream_starts;
+    CHECK(iso_read(fd, out, 32) == 32 && !memcmp(out, data, 32));
+    CHECK(!iso_close(fd) && stream_starts == starts_before && !stops_with_data);
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 3); bool bios = !strcmp(argv[2], "bios"); setup(bios);
     role = 1;
@@ -305,6 +363,8 @@ int main(int argc, char **argv) {
         CHECK(iso_read(fd, b, sizeof(b)) == 32 && b[0] == 0x5a && fd->ptr == 32);
         CHECK(!pthread_join(other_thread, NULL)); CHECK(!other_result && stops == 1);
         iso_close(fd);
+    } else if(!strcmp(argv[1], "stream-tail")) {
+        test_stream_tail(bios);
     } else if(!strcmp(argv[1], "legacy-close")) {
         CHECK(bios); iso_fd_t *fd = new_fd(40, false); stream_fd = fd;
         CHECK(iso_seek(fd, 1, SEEK_SET) == 1 && stops == 1 && !stream_fd);

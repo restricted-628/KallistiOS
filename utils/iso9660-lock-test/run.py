@@ -8,7 +8,8 @@ cases = ["metadata", "reset", "media", "bios-order", "readdir",
          "partial-interleave", "partial", "async", "direct-async",
          "close-callback", "cancel", "preseek", "stream", "stream-close",
          "prefetch-reset", "errors", "mount", "direct-bypass", "sync-busy",
-         "retire-under-cache", "bios-stream", "legacy-close", "submit-failure"]
+         "retire-under-cache", "bios-stream", "stream-tail", "legacy-close",
+         "submit-failure"]
 results = []
 for case in cases:
     for backend in ("direct", "bios"):
