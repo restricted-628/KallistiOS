@@ -73,3 +73,21 @@ when preparing a standalone source distribution.
 The archive is not linked into applications that do not request it. Frame
 compression uses heap-backed context storage on Dreamcast so a one-shot
 encoder does not place its large state on a normal thread or fiber stack.
+
+## SH4ZAM copy option
+
+With the pinned SH4ZAM submodule initialized, build the addon with:
+
+```sh
+make -C addons/liblz4 LZ4_SH4ZAM_COPY=1
+```
+
+This uses the public `shz_memcpy` and `shz_memmove` routines for the upstream
+copy hooks used by `lz4.c` and `lz4hc.c`. Frame and block support, the decode
+loop, match distance, and heap policy use the same configuration as the
+standard build. KOS's normal Dreamcast link group supplies `libsh4zam.a`.
+
+The default `LZ4_SH4ZAM_COPY=0` selects the standard copies. Rebuilding the addon
+with either setting selects its corresponding objects without a clean. Relink
+consumers after switching. The option supports A/B comparisons on Dreamcast
+hardware. The host tools keep their portable build.
