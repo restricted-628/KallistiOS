@@ -311,6 +311,37 @@ static void limits(struct kosdec_sfd_mpv_playlist *p) {
            disc_mock.opens == disc_mock.closes);
 }
 
+static void named_mpv(struct kosdec_sfd_player *title, struct kosdec_sfd_disc_file *file,
+    const char *vfs_path, const char *direct_path, const uint64_t *hashes) {
+    for(unsigned direct = 0; direct < 2; ++direct) {
+        assert((direct ? kosdec_sfd_player_start_disc_file(title, file, direct_path) :
+               kosdec_sfd_player_start_file(title, vfs_path)) == KOSDEC_SFD_PLAYER_OK);
+        unsigned shown = 0;
+        for(unsigned step = 0;; ++step) {
+            assert(step < 400000);
+            union kosdec_sfd_player_output output;
+            enum kosdec_sfd_player_result r = kosdec_sfd_player_service(title, &output);
+            if(r == KOSDEC_SFD_PLAYER_DONE)
+                break;
+            if(r != KOSDEC_SFD_PLAYER_VIDEO) {
+                assert(r == KOSDEC_SFD_PLAYER_PROGRESS || r == KOSDEC_SFD_PLAYER_NEED_INPUT);
+                continue;
+            }
+            const struct kosdec_sfd_mpeg_frame *f = &output.video;
+            assert(shown < 6 && f->index == shown && f->timing.has_pts &&
+                   f->timing.pts == shown * UINT64_C(3000));
+            uint64_t pixels = hash_bytes(UINT64_C(14695981039346656037), f->y, 320 * 240);
+            pixels = hash_bytes(pixels, f->cb, 160 * 120);
+            assert(hash_bytes(pixels, f->cr, 160 * 120) == hashes[shown++]);
+            assert(kosdec_sfd_player_release(title) == KOSDEC_SFD_PLAYER_OK);
+        }
+        assert(shown == 6 && kosdec_sfd_player_stop(title) == KOSDEC_SFD_PLAYER_OK);
+    }
+    assert(disc_mock.opens == disc_mock.closes &&
+           disc_mock.submits && disc_mock.submits == disc_mock.destroys);
+    puts("SFD RAW NAMED PASS VFS and direct with fragmented source probe");
+}
+
 static void prefetch_controls(struct kosdec_sfd_mpv_playlist *p, bool reject_next) {
     assert(!kosdec_sfd_mpv_playlist_entry_file(p, "/cd/a.m1v"));
     assert(!kosdec_sfd_mpv_playlist_entry_file(p, "/cd/b.m1v"));
@@ -409,6 +440,35 @@ int main(int argc, char **argv) {
     assert(p);
 #ifndef __DREAMCAST__
     if(argc == 2) {
+        struct sfd_disc_mock fresh = disc_mock;
+        struct kosdec_sfd_player_config narrow = config;
+        narrow.input_queue_bytes = 3;
+        assert(kosdec_sfd_player_init(title_mem, title_size, &narrow) == title);
+#ifdef MEDIA_SFD_MPV_FILE_JOINT_TEST
+        assert(kosdec_sfd_player_get_input_joint(title) == joint);
+#endif
+        named_mpv(title, file_a, argv[1], name_a, hashes);
+#ifdef MEDIA_SFD_MPV_FILE_JOINT_TEST
+        assert(kosdec_sfd_player_close_input_joint(title) == KOSDEC_SFD_PLAYER_OK);
+#endif
+        assert(kosdec_sfd_player_init(title_mem, title_size, &config) == title);
+#ifdef MEDIA_SFD_MPV_FILE_JOINT_TEST
+        assert(kosdec_sfd_player_get_input_joint(title) == joint);
+#endif
+        disc_mock = fresh;
+
+        disc_mock.bios = true;
+        assert(kosdec_sfd_mpv_playlist_entry_file(p, name_a) == ENOTSUP);
+        assert(!kosdec_sfd_mpv_playlist_entry_vfs_file(p, name_a));
+        assert(!kosdec_sfd_mpv_playlist_start(p));
+        disc_mock.bios = false;
+        assert(!kosdec_sfd_mpv_playlist_entry_file(p, name_b));
+        play(p, first, second, hashes, ticks_a, ticks_b, false, false);
+        stop(p);
+        assert(disc_mock.opens == 2 && disc_mock.closes == 2 && disc_mock.submits == disc_mock.destroys);
+        disc_mock = fresh;
+        puts("SFD MPV PROVIDER PASS VFS registration, late direct entry, cross-provider PTS");
+
         limits(p);
         prefetch_controls(p, false);
         prefetch_controls(p, true);

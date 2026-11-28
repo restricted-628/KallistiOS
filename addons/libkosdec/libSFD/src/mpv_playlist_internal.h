@@ -9,5 +9,5 @@ struct kosdec_sfd_mpv_range {
 
 int kosdec_sfd_private_mpv_entry_ready(const struct kosdec_sfd_mpv_playlist *playlist);
 int kosdec_sfd_private_mpv_entry_range(struct kosdec_sfd_mpv_playlist *playlist, const char *path,
-    const struct kosdec_sfd_mpv_range *range);
+    const struct kosdec_sfd_mpv_range *range, bool vfs);
 #endif

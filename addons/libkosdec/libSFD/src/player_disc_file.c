@@ -14,7 +14,7 @@ struct kosdec_sfd_disc_file {
     uint8_t *staging;
     size_t capacity, cursor, available, requested;
     uint32_t remaining, timeout;
-    bool cancel_requested, owned, exact_tail;
+    bool cancel_requested, owned, exact_tail, vfs;
 };
 
 size_t kosdec_sfd_disc_file_workspace_size(void) {
@@ -82,6 +82,17 @@ static int read_file(void *context, uint8_t *out, size_t room, size_t *bytes, bo
         file->available -= *bytes;
     } else if(file->remaining) {
         size_t wanted = file->remaining < file->capacity ? file->remaining : file->capacity;
+        if(file->vfs) {
+            ssize_t received = fs_read(file->fd, file->staging, wanted);
+            if(received < 0)
+                return errno == EAGAIN ? EAGAIN : transfer_error(errno);
+            if(!received || (size_t)received > wanted)
+                return EIO;
+            file->remaining -= (size_t)received;
+            file->cursor = 0;
+            file->available = (size_t)received;
+            return 0;
+        }
         if(file->exact_tail && wanted % SECTOR) {
             file->requested = wanted;
             file->request = fs_iso9660_read_async(file->fd, file->staging, wanted,
@@ -137,7 +148,7 @@ void kosdec_sfd_private_disc_attach(struct kosdec_sfd_disc_file *file, file_t fd
     file->fd = fd;
     file->remaining = size;
     file->owned = owned;
-    file->exact_tail = false;
+    file->exact_tail = file->vfs = false;
     file->cursor = file->available = 0;
 }
 
@@ -146,6 +157,12 @@ void kosdec_sfd_private_disc_attach_range(struct kosdec_sfd_disc_file *file,
     file_t fd, uint32_t bytes) {
     kosdec_sfd_private_disc_attach(file, fd, bytes, false);
     file->exact_tail = true;
+}
+
+void kosdec_sfd_private_disc_attach_vfs(struct kosdec_sfd_disc_file *file,
+    file_t fd, uint32_t bytes) {
+    kosdec_sfd_private_disc_attach(file, fd, bytes, false);
+    file->vfs = true;
 }
 
 int kosdec_sfd_private_disc_prefetch(struct kosdec_sfd_disc_file *file) {

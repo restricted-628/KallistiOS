@@ -138,7 +138,7 @@ void sfd_test_mpv_afs(struct kosdec_sfd_mpv_playlist *p,
     assert(!kosdec_sfd_mpv_playlist_start(p));
     struct kosdec_sfd_mpeg_frame pending;
     assert(kosdec_sfd_mpv_playlist_service(p, &pending) == KOSDEC_SFD_PLAYER_NEED_INPUT);
-    assert(!kosdec_sfd_mpv_playlist_entry_afs(p, &registry, 17, 1, resolve, &path));
+    assert(!kosdec_sfd_mpv_playlist_entry_vfs_afs(p, &registry, 17, 1, resolve, &path));
     assert(path.calls == 2 && kosdec_sfd_mpv_playlist_count(p) == 2);
     assert(kosdec_afs_partition_pop(&registry, 17) == KOSDEC_AFS_OK);
     assert(kosdec_afs_partition_pop(&registry, 17) == KOSDEC_AFS_OK);
@@ -150,7 +150,7 @@ void sfd_test_mpv_afs(struct kosdec_sfd_mpv_playlist *p,
     unsigned shown = 0;
     uint64_t pts = 0;
     for(unsigned step = 0;; ++step) {
-        assert(step < 10000);
+        assert(step < 400000);
         struct kosdec_sfd_mpeg_frame frame;
         enum kosdec_sfd_player_result r = kosdec_sfd_mpv_playlist_service(p, &frame);
         if(r == KOSDEC_SFD_PLAYER_DONE)
@@ -165,9 +165,9 @@ void sfd_test_mpv_afs(struct kosdec_sfd_mpv_playlist *p,
         } else
             assert(r == KOSDEC_SFD_PLAYER_PROGRESS || r == KOSDEC_SFD_PLAYER_NEED_INPUT);
     }
-    assert(shown == 12 && pts == 36018 && disc_mock.byte_reads == tails + 2);
+    assert(shown == 12 && pts == 36018 && disc_mock.byte_reads == tails + 1);
     checked_stop(p);
     free(patch.data);
     free(base.data);
-    puts("SFD MPV AFS PASS overlay order, independent registration, exact tails and pending cancel");
+    puts("SFD MPV AFS PASS overlay order, exact mixed-provider fences and pending cancel");
 }

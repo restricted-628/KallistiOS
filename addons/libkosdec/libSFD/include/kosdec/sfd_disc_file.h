@@ -21,7 +21,8 @@ struct kosdec_sfd_disc_file *kosdec_sfd_disc_file_init(void *workspace, size_t b
     void *staging, size_t staging_bytes, uint32_t timeout_ms);
 
 /* Open a contiguous regular file on the direct ISO9660 mount. The caller
-   provides the normal player input queue. Open and metadata lookup can
+   provides the normal player input queue. Accepts the same program and
+   raw MPEG video formats as the VFS file entry point. Metadata lookup can
    block. Payload service submits and polls one asynchronous request at a
    time. BIOS mounts return ENOTSUP. The adapter never selects a backend.
    Preflight failures preserve the bound title. A valid replacement can

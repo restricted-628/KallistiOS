@@ -37,6 +37,7 @@ typedef void (*cdrom_request_callback_t)(cdrom_request_t *, const cdrom_request_
 
 int fs_open(const char *path, int mode);
 int fs_close(file_t fd);
+int64_t fs_total64(file_t fd);
 int64_t fs_seek64(file_t fd, int64_t offset, int whence);
 ssize_t fs_read(file_t fd, void *buffer, size_t bytes);
 fs_iso9660_backend_t fs_iso9660_get_backend(void);

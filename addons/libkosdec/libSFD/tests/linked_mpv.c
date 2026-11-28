@@ -167,6 +167,36 @@ int main(int argc, char **argv) {
     assert(kosdec_sfd_player_stop(p.player) == KOSDEC_SFD_PLAYER_OK);
     assert(kosdec_sfd_player_decoded_pictures(p.player) == 2 * PICTURES);
 
+    /* Defer release through an unfinished metadata footer. The joint
+       stays writable after DONE, with every DATA loan settled. */
+    assert(kosdec_adx_joint_ring_init(&joint, ring, sizeof(ring), 0) == KOSDEC_ADX_JOINT_OK);
+    assert(kosdec_sfd_player_start_linked_mpv_joint(p.player, &joint) == KOSDEC_SFD_PLAYER_OK);
+    p.shown = 0;
+    feed(&p, &joint, input, bytes);
+    feed(&p, &joint, footer, FOOTER_BYTES - 1);
+    assert(kosdec_sfd_player_release_linked_mpv(p.player));
+    assert(drain(&p) == KOSDEC_SFD_PLAYER_NEED_INPUT && p.shown == PICTURES);
+    struct kosdec_adx_chunk final_byte;
+    assert(kosdec_adx_joint_get(&joint, KOSDEC_ADX_JOINT_FREE, 1, &final_byte) == KOSDEC_ADX_JOINT_OK);
+    *final_byte.data = footer[FOOTER_BYTES - 1];
+    assert(kosdec_adx_joint_put(&joint, &final_byte) == KOSDEC_ADX_JOINT_OK);
+    assert(drain(&p) == KOSDEC_SFD_PLAYER_DONE && !kosdec_sfd_player_release_linked_mpv(p.player));
+    struct kosdec_adx_joint_info open_joint;
+    assert(kosdec_adx_joint_query(&joint, &open_joint) == KOSDEC_ADX_JOINT_OK &&
+           !open_joint.sealed && !open_joint.borrowed[KOSDEC_ADX_JOINT_DATA] &&
+           open_joint.available[KOSDEC_ADX_JOINT_FREE] == sizeof(ring));
+    assert(kosdec_adx_joint_close(&joint) == KOSDEC_ADX_JOINT_OK);
+    assert(kosdec_sfd_player_stop(p.player) == KOSDEC_SFD_PLAYER_OK);
+
+    assert(kosdec_adx_joint_memory_init(&joint, input, 2 * bytes + FOOTER_BYTES) == KOSDEC_ADX_JOINT_OK);
+    assert(kosdec_sfd_player_start_linked_mpv_joint(p.player, &joint) == KOSDEC_SFD_PLAYER_OK);
+    assert(kosdec_sfd_player_release_linked_mpv(p.player));
+    p.shown = 0;
+    assert(drain(&p) == KOSDEC_SFD_PLAYER_DONE && p.shown == 2 * PICTURES);
+    assert(kosdec_adx_joint_close(&joint) == KOSDEC_ADX_JOINT_OK);
+    assert(kosdec_sfd_player_stop(p.player) == KOSDEC_SFD_PLAYER_OK);
+    puts("SFD LINK RELEASE PASS queued clips and incomplete footer on an open joint");
+
     check_bad_tail(&p, input, bytes + 3, KOSDEC_SFD_MPEG_STREAM_TRUNCATED);
     check_bad_tail(&p, input, bytes + FOOTER_BYTES - 1, KOSDEC_SFD_MPEG_STREAM_TRUNCATED);
     footer[FOOTER_BYTES - 2] ^= 1;

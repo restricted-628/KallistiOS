@@ -3,6 +3,7 @@
 #include "player_disc_internal.h"
 #include "mpv_playlist_internal.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdalign.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 struct entry {
     file_t fd;
     uint32_t offset, bytes, video_bytes;
+    bool vfs;
 };
 
 struct kosdec_sfd_mpv_playlist {
@@ -119,10 +121,26 @@ int kosdec_sfd_private_mpv_entry_ready(const struct kosdec_sfd_mpv_playlist *p) 
     return kosdec_sfd_mpv_playlist_count(p) == FILES ? ENOSPC : 0;
 }
 
+static int open_vfs(const char *path, file_t *out, uint32_t *bytes) {
+    file_t fd = fs_open(path, O_RDONLY);
+    if(fd == FILEHND_INVALID)
+        return io_error();
+    int64_t length = fs_total64(fd);
+    if(length <= 0 || (uint64_t)length > UINT32_MAX) {
+        int error = length < 0 ? io_error() : !length ? ENODATA : EFBIG;
+        (void)fs_close(fd);
+        return error;
+    }
+    *out = fd;
+    *bytes = (uint32_t)length;
+    return 0;
+}
+
 int kosdec_sfd_private_mpv_entry_range(struct kosdec_sfd_mpv_playlist *p, const char *path,
-    const struct kosdec_sfd_mpv_range *range) {
-    struct entry entry = {0};
-    int error = kosdec_sfd_private_disc_open(path, &entry.fd, &entry.bytes);
+    const struct kosdec_sfd_mpv_range *range, bool vfs) {
+    struct entry entry = {.vfs = vfs};
+    int error = vfs ? open_vfs(path, &entry.fd, &entry.bytes) :
+        kosdec_sfd_private_disc_open(path, &entry.fd, &entry.bytes);
     if(error)
         return error;
     if(range) {
@@ -143,11 +161,19 @@ int kosdec_sfd_private_mpv_entry_range(struct kosdec_sfd_mpv_playlist *p, const 
     return 0;
 }
 
-int kosdec_sfd_mpv_playlist_entry_file(struct kosdec_sfd_mpv_playlist *p, const char *path) {
+static int entry_file(struct kosdec_sfd_mpv_playlist *p, const char *path, bool vfs) {
     if(!path || !*path)
         return EINVAL;
     int error = kosdec_sfd_private_mpv_entry_ready(p);
-    return error ? error : kosdec_sfd_private_mpv_entry_range(p, path, NULL);
+    return error ? error : kosdec_sfd_private_mpv_entry_range(p, path, NULL, vfs);
+}
+
+int kosdec_sfd_mpv_playlist_entry_file(struct kosdec_sfd_mpv_playlist *p, const char *path) {
+    return entry_file(p, path, false);
+}
+
+int kosdec_sfd_mpv_playlist_entry_vfs_file(struct kosdec_sfd_mpv_playlist *p, const char *path) {
+    return entry_file(p, path, true);
 }
 
 bool kosdec_sfd_mpv_playlist_set_repeat(struct kosdec_sfd_mpv_playlist *p, bool repeat) {
@@ -163,7 +189,9 @@ static int prepare(struct kosdec_sfd_mpv_playlist *p) {
     struct entry *entry = &p->slots[p->head];
     if(fs_seek64(entry->fd, entry->offset, SEEK_SET) != entry->offset)
         return io_error();
-    if(entry->offset)
+    if(entry->vfs)
+        kosdec_sfd_private_disc_attach_vfs(p->next, entry->fd, entry->bytes);
+    else if(entry->offset)
         kosdec_sfd_private_disc_attach_range(p->next, entry->fd, entry->bytes);
     else
         kosdec_sfd_private_disc_attach(p->next, entry->fd, entry->bytes, false);

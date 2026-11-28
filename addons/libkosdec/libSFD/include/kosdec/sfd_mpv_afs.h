@@ -26,6 +26,12 @@ int kosdec_sfd_mpv_playlist_entry_afs(struct kosdec_sfd_mpv_playlist *playlist,
     const struct kosdec_afs_registry *registry, unsigned partition_id, uint32_t member_id,
     kosdec_sfd_mpv_archive_path_fn resolve, void *context);
 
+/* Register the same resident member through a seekable VFS descriptor.
+   Payload reads are bounded by the exact member and may block. */
+int kosdec_sfd_mpv_playlist_entry_vfs_afs(struct kosdec_sfd_mpv_playlist *playlist,
+    const struct kosdec_afs_registry *registry, unsigned partition_id, uint32_t member_id,
+    kosdec_sfd_mpv_archive_path_fn resolve, void *context);
+
 #ifdef __cplusplus
 }
 #endif

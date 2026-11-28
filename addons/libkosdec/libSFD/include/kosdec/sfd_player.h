@@ -140,6 +140,9 @@ enum kosdec_sfd_player_result kosdec_sfd_player_start_stream(
     struct kosdec_sfd_player *player);
 
 /* Open a regular VFS file, using the configured input queue for read-ahead.
+   Playback accepts a program stream or a single raw MPEG video sequence
+   with a complete sequence end and optional recognized MPV footer.
+   Service selects the input format from its leading bytes.
    No queue or held output loan prevents admission. An open/preflight error
    leaves the previous source intact and returns ERROR with errno set.
    The player owns the descriptor through EOF, stop or replacement. */
@@ -197,6 +200,13 @@ enum kosdec_sfd_player_result kosdec_sfd_player_close_input_joint(
    waits for the producer, including between clips. Link with libADX. */
 enum kosdec_sfd_player_result kosdec_sfd_player_start_linked_mpv_joint(
     struct kosdec_sfd_player *player, struct kosdec_adx_joint *joint);
+
+/* End the linked title when an observed empty joint follows a complete
+   clip, or before the first clip if no input is available. Already queued
+   clips remain eligible. The caller retains the writable joint after DONE
+   and serializes producer publication with service. A partial clip or
+   footer still needs its remaining bytes or explicit producer EOF. */
+bool kosdec_sfd_player_release_linked_mpv(struct kosdec_sfd_player *player);
 
 /* Copy as much of the offered stream input as fits. FULL leaves a suffix.
    Paused or borrowed states permit writes. finish_input seals only a push

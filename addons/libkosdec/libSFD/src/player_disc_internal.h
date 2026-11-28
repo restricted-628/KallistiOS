@@ -12,5 +12,7 @@ void kosdec_sfd_private_disc_attach(struct kosdec_sfd_disc_file *file, file_t fd
     uint32_t size, bool owned);
 void kosdec_sfd_private_disc_attach_range(struct kosdec_sfd_disc_file *file,
     file_t fd, uint32_t bytes);
+void kosdec_sfd_private_disc_attach_vfs(struct kosdec_sfd_disc_file *file,
+    file_t fd, uint32_t bytes);
 int kosdec_sfd_private_disc_prefetch(struct kosdec_sfd_disc_file *file);
 #endif

@@ -54,6 +54,11 @@ int fs_close(file_t fd) {
     return 0;
 }
 
+int64_t fs_total64(file_t fd) {
+    assert(fd >= 0 && fd < FILES && files[fd].used);
+    return files[fd].length;
+}
+
 int64_t fs_seek64(file_t fd, int64_t offset, int whence) {
     assert(fd >= 0 && fd < FILES && files[fd].used);
     assert(!request.active || request.fd != fd);

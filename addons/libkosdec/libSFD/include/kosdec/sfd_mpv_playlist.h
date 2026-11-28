@@ -1,4 +1,4 @@
-/* Video-only elementary-stream playlist for the direct ISO9660 mount. */
+/* Video-only elementary-stream playlist for direct ISO9660 and VFS files. */
 #ifndef KOSDEC_SFD_MPV_PLAYLIST_H
 #define KOSDEC_SFD_MPV_PLAYLIST_H
 #include <kosdec/sfd_disc_file.h>
@@ -27,6 +27,11 @@ struct kosdec_sfd_mpv_playlist *kosdec_sfd_mpv_playlist_init(void *workspace, si
    header/footer probes may block. New files can be registered during play
    and after a release request until the playlist reports DONE. */
 int kosdec_sfd_mpv_playlist_entry_file(struct kosdec_sfd_mpv_playlist *playlist, const char *path);
+
+/* Register the same MPV profile through a seekable VFS descriptor.
+   Each service turn can read synchronously. Direct and VFS entries
+   can share a playlist. The selected provider is explicit. */
+int kosdec_sfd_mpv_playlist_entry_vfs_file(struct kosdec_sfd_mpv_playlist *playlist, const char *path);
 
 /* Includes an active file until its final read is validated and retired.
    At read end, repeat places that file at the back of the queue. */
