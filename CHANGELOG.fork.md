@@ -6,6 +6,24 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-11-28 — Storage, platform, renderer and toolchain fixes
+
+- Direct GD-ROM now orders command acknowledgements and interrupt clears;
+  BIOS and ATA transfers retain G1 ownership until the DMA engine is idle.
+  Managed firmware reads share that exclusion. Repeated disc fills can
+  target a wave-RAM reservation before the application adopts it.
+- BIOS ISO9660 reads leave partial final sectors to the cache. FAT reads
+  and writes honor the reserved-sector offset and active or mirrored copies.
+- Rendering to a 16-bit texture from a 24/32-bit display restores the
+  display pack mode after rendering. The flash settings reader preserves
+  split telephone-number fields across block reads.
+- The Dreamcast Newlib patch includes `fnmatch` without requiring the
+  optional POSIX collation subsystem. Existing toolchains need a Newlib
+  rebuild to pick up the change.
+- LZ4 uses the pinned upstream v1.11.1 submodule. Initialize the new
+  submodule when updating an existing checkout. `LZ4_SH4ZAM_COPY=1` opts
+  into SH4ZAM copies; standard copies remain the default.
+
 ## 2026-11-27 — Sheltered rain example
 
 - Hide raindrops under an eave without pausing their motion or lifetime.
