@@ -1,7 +1,10 @@
 /* Copyright (C) 2026 Joseph Black */
 /* Source-defined packet walker. No proprietary implementation or tables. */
-#include <kosdec/sfd.h>
+#include "demux_internal.h"
 #include <string.h>
+
+static const char outer_marker[] = "Sofdec Stream                   ";
+enum { OUTER_BYTES = 8192 };
 
 static int timestamp(const uint8_t *p, unsigned prefix, uint64_t *value) {
     if((p[0] >> 4) != prefix || !(p[0] & 1) || !(p[2] & 1) || !(p[4] & 1))
@@ -22,10 +25,16 @@ enum kosdec_sfd_result kosdec_sfd_video_extract(const uint8_t *input, size_t byt
     memset(info, 0, sizeof(*info));
     if(!input) return KOSDEC_SFD_INVALID;
     if(bytes > KOSDEC_SFD_MAX_BYTES) return KOSDEC_SFD_LIMIT;
-    if(bytes < 12) return KOSDEC_SFD_TRUNCATED;
-    if(memcmp(input, "\0\0\1\xba", 4)) return KOSDEC_SFD_INVALID;
     size_t pos = 0;
-    int metadata = 0, system = 0;
+    if(bytes >= 4 && !memcmp(input, outer_marker, 4)) {
+        size_t prefix = bytes < sizeof(outer_marker) - 1 ? bytes : sizeof(outer_marker) - 1;
+        if(memcmp(input, outer_marker, prefix)) return KOSDEC_SFD_INVALID;
+        if(bytes < OUTER_BYTES) return KOSDEC_SFD_TRUNCATED;
+        pos = OUTER_BYTES;
+    }
+    if(bytes - pos < 12) return KOSDEC_SFD_TRUNCATED;
+    if(memcmp(input + pos, "\0\0\1\xba", 4)) return KOSDEC_SFD_INVALID;
+    int metadata = pos != 0, system = 0;
     while(pos < bytes) {
         if(bytes - pos < 4) return KOSDEC_SFD_TRUNCATED;
         if(memcmp(input + pos, "\0\0\1", 3)) return KOSDEC_SFD_INVALID;
@@ -103,6 +112,7 @@ enum kosdec_sfd_result kosdec_sfd_video_extract(const uint8_t *input, size_t byt
 }
 
 enum demux_state {
+    DEMUX_FIRST_CODE, DEMUX_OUTER_MARKER, DEMUX_OUTER_SKIP,
     DEMUX_CODE, DEMUX_PACK, DEMUX_LENGTH, DEMUX_SKIP,
     DEMUX_PES_START, DEMUX_PES_STD, DEMUX_PES_TIME, DEMUX_PAYLOAD,
     DEMUX_PADDING, DEMUX_EOF
@@ -135,9 +145,37 @@ static void begin_payload(struct kosdec_sfd_demux *d) {
 }
 
 static enum kosdec_sfd_demux_result demux_next(struct kosdec_sfd_demux *d,
-    struct demux_input *in, struct kosdec_sfd_packet *packet) {
+    struct demux_input *in, struct kosdec_sfd_packet *packet, bool linked) {
     for(;;) {
         switch(d->state) {
+        case DEMUX_FIRST_CODE:
+            if(!take_header(d, in, 4))
+                return KOSDEC_SFD_DEMUX_NEED_INPUT;
+            d->state = memcmp(d->header, outer_marker, 4) == 0
+                ? DEMUX_OUTER_MARKER : DEMUX_CODE;
+            break;
+        case DEMUX_OUTER_MARKER: {
+            size_t bytes = available(in, sizeof(outer_marker) - 1 - d->have);
+            if(bytes && memcmp(in->data + in->used, outer_marker + d->have, bytes))
+                return KOSDEC_SFD_DEMUX_INVALID;
+            d->have += bytes;
+            in->used += bytes;
+            if(d->have != sizeof(outer_marker) - 1)
+                return KOSDEC_SFD_DEMUX_NEED_INPUT;
+            d->remaining = OUTER_BYTES - d->have;
+            d->have = 0;
+            d->state = DEMUX_OUTER_SKIP;
+            break;
+        }
+        case DEMUX_OUTER_SKIP: {
+            size_t bytes = available(in, d->remaining);
+            d->remaining -= bytes;
+            in->used += bytes;
+            if(d->remaining)
+                return KOSDEC_SFD_DEMUX_NEED_INPUT;
+            d->state = DEMUX_CODE;
+            break;
+        }
         case DEMUX_CODE:
             if(!take_header(d, in, 4))
                 return KOSDEC_SFD_DEMUX_NEED_INPUT;
@@ -273,6 +311,8 @@ static enum kosdec_sfd_demux_result demux_next(struct kosdec_sfd_demux *d,
             d->state = DEMUX_EOF;
             break;
         case DEMUX_EOF:
+            if(linked)
+                return KOSDEC_SFD_DEMUX_DONE;
             return in->used == in->bytes ? KOSDEC_SFD_DEMUX_NEED_INPUT : KOSDEC_SFD_DEMUX_INVALID;
         default:
             return KOSDEC_SFD_DEMUX_INVALID;
@@ -285,9 +325,9 @@ void kosdec_sfd_demux_init(struct kosdec_sfd_demux *d) {
         *d = (struct kosdec_sfd_demux){0};
 }
 
-enum kosdec_sfd_demux_result kosdec_sfd_demux_feed(struct kosdec_sfd_demux *d,
+static enum kosdec_sfd_demux_result demux_feed(struct kosdec_sfd_demux *d,
     const uint8_t *input, size_t bytes, bool final_input, size_t *consumed,
-    struct kosdec_sfd_packet *packet) {
+    struct kosdec_sfd_packet *packet, bool linked) {
     if(!consumed)
         return KOSDEC_SFD_DEMUX_INVALID;
     *consumed = 0;
@@ -297,7 +337,7 @@ enum kosdec_sfd_demux_result kosdec_sfd_demux_feed(struct kosdec_sfd_demux *d,
         return d->terminal == KOSDEC_SFD_DEMUX_DONE && bytes ? KOSDEC_SFD_DEMUX_INVALID : d->terminal;
 
     struct demux_input in = { .data = input, .bytes = bytes };
-    enum kosdec_sfd_demux_result result = demux_next(d, &in, packet);
+    enum kosdec_sfd_demux_result result = demux_next(d, &in, packet, linked);
     *consumed = in.used;
     d->sector_offset = (d->sector_offset + in.used % 2048) % 2048;
     if(result == KOSDEC_SFD_DEMUX_NEED_INPUT && final_input)
@@ -305,4 +345,16 @@ enum kosdec_sfd_demux_result kosdec_sfd_demux_feed(struct kosdec_sfd_demux *d,
     if(result != KOSDEC_SFD_DEMUX_PACKET && result != KOSDEC_SFD_DEMUX_NEED_INPUT)
         d->terminal = result;
     return result;
+}
+
+enum kosdec_sfd_demux_result kosdec_sfd_demux_feed(struct kosdec_sfd_demux *d,
+    const uint8_t *input, size_t bytes, bool final_input, size_t *consumed,
+    struct kosdec_sfd_packet *packet) {
+    return demux_feed(d, input, bytes, final_input, consumed, packet, false);
+}
+
+enum kosdec_sfd_demux_result sfd_demux_feed_segment(struct kosdec_sfd_demux *d,
+    const uint8_t *input, size_t bytes, bool final_input, size_t *consumed,
+    struct kosdec_sfd_packet *packet) {
+    return demux_feed(d, input, bytes, final_input, consumed, packet, true);
 }

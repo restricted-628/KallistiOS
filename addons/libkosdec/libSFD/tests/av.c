@@ -100,6 +100,122 @@ static void compare_pcm(const struct source_pcm *pcm, const char *path) {
     free(reference);
 }
 
+#ifdef MEDIA_SFD_LINKED_PROGRAM_TEST
+static void check_linked_program(struct kosdec_sfd_player *title, struct source_pcm *pcm,
+    const char *movie, const char *encoded_audio, const uint32_t hashes[PICTURES]) {
+    size_t bytes;
+    uint8_t *input = read_file(movie, &bytes);
+    uint8_t ring[257], coded_audio[83];
+    size_t audio_bytes = kosdec_sfd_audio_workspace_size();
+    void *audio_state = malloc(audio_bytes);
+    assert(audio_state);
+
+    /* Pass the first padding boundary with part of the next pack in the
+       same input window. Use deferred release and explicit EOF in turn. */
+    for(unsigned sealed = 0; sealed < 2; ++sealed) {
+        struct kosdec_adx_joint joint;
+        assert(kosdec_adx_joint_ring_init(&joint, ring, sizeof(ring), 0) == KOSDEC_ADX_JOINT_OK);
+        assert(kosdec_sfd_player_start_linked_program_joint(title, &joint) == KOSDEC_SFD_PLAYER_OK);
+        assert(kosdec_sfd_player_set_audio_enabled(title, true));
+        assert(!kosdec_sfd_player_release_linked_mpv(title));
+        struct kosdec_sfd_audio *audio_decoder = kosdec_sfd_audio_init(audio_state, audio_bytes,
+            coded_audio, sizeof(coded_audio));
+        assert(audio_decoder);
+        *pcm = (struct source_pcm){0};
+        size_t position = 0, pictures = 0, segments = 0;
+
+        for(size_t calls = 0;; ++calls) {
+            assert(calls < 8 * bytes);
+            union kosdec_sfd_player_output output = {0};
+            enum kosdec_sfd_player_result result = kosdec_sfd_player_service(title, &output);
+            if(result == KOSDEC_SFD_PLAYER_PROGRESS)
+                continue;
+            if(result == KOSDEC_SFD_PLAYER_DONE)
+                break;
+            if(result == KOSDEC_SFD_PLAYER_NEED_INPUT) {
+                assert(position < 2 * bytes);
+                size_t offer = 67;
+                if(2 * bytes - position < offer)
+                    offer = 2 * bytes - position;
+                struct kosdec_adx_chunk chunk;
+                assert(kosdec_adx_joint_get(&joint, KOSDEC_ADX_JOINT_FREE, offer, &chunk) ==
+                       KOSDEC_ADX_JOINT_OK && chunk.bytes);
+                for(size_t i = 0; i < chunk.bytes; ++i)
+                    chunk.data[i] = input[(position + i) % bytes];
+                position += chunk.bytes;
+                assert(kosdec_adx_joint_put(&joint, &chunk) == KOSDEC_ADX_JOINT_OK);
+                if(sealed && position == 2 * bytes)
+                    assert(kosdec_adx_joint_finish(&joint) == KOSDEC_ADX_JOINT_OK);
+                continue;
+            }
+            if(result == KOSDEC_SFD_PLAYER_SEGMENT_END) {
+                assert(++segments <= 2 && pictures == segments * PICTURES);
+                assert(output.video.y == NULL);
+                assert(kosdec_sfd_player_release(title) == KOSDEC_SFD_PLAYER_INVALID);
+                struct kosdec_sfd_audio_info info;
+                assert(kosdec_sfd_audio_finish(audio_decoder) == KOSDEC_ADX_JOINT_OK);
+                drain_codec(audio_decoder, pcm);
+                assert(pcm->done && pcm->count == FRAMES);
+                assert(kosdec_sfd_audio_get_info(audio_decoder, &info) == KOSDEC_ADX_DONE);
+                assert(info.has_first_pts && info.first_pts == AUDIO_PTS);
+                compare_pcm(pcm, encoded_audio);
+                assert(kosdec_sfd_audio_close(audio_decoder) == KOSDEC_ADX_JOINT_OK);
+                if(segments == 1) {
+                    audio_decoder = kosdec_sfd_audio_init(audio_state, audio_bytes,
+                        coded_audio, sizeof(coded_audio));
+                    assert(audio_decoder);
+                    *pcm = (struct source_pcm){0};
+                    if(!sealed)
+                        assert(kosdec_sfd_player_release_linked_program(title));
+                }
+                continue;
+            }
+            assert(segments < 2);
+            if(result == KOSDEC_SFD_PLAYER_VIDEO) {
+                size_t local_index = pictures % PICTURES;
+                assert(output.video.index == pictures++ && frame_hash(&output.video) == hashes[local_index]);
+                assert(output.video.timing.has_pts == (local_index != 4));
+                if(local_index != 4)
+                    assert(output.video.timing.pts == local_index * UINT64_C(3000));
+            } else {
+                assert(result == KOSDEC_SFD_PLAYER_AUDIO);
+                admit_c0(audio_decoder, pcm, output.audio);
+            }
+            assert(kosdec_sfd_player_stop(title) == KOSDEC_SFD_PLAYER_BUSY);
+            assert(kosdec_sfd_player_release(title) == KOSDEC_SFD_PLAYER_OK);
+        }
+        assert(position == 2 * bytes && segments == 2 && pictures == 2 * PICTURES);
+        assert(kosdec_sfd_player_decoded_pictures(title) == pictures);
+        assert(!kosdec_sfd_player_release_linked_program(title));
+        assert(kosdec_adx_joint_close(&joint) == KOSDEC_ADX_JOINT_OK);
+    }
+
+    struct kosdec_adx_joint joint;
+    assert(kosdec_adx_joint_memory_init(&joint, input, bytes - 1) == KOSDEC_ADX_JOINT_OK);
+    assert(kosdec_adx_joint_finish(&joint) == KOSDEC_ADX_JOINT_OK);
+    assert(kosdec_sfd_player_start_linked_program_joint(title, &joint) == KOSDEC_SFD_PLAYER_OK);
+    for(size_t calls = 0;; ++calls) {
+        assert(calls < bytes);
+        union kosdec_sfd_player_output output;
+        enum kosdec_sfd_player_result result = kosdec_sfd_player_service(title, &output);
+        if(result == KOSDEC_SFD_PLAYER_ERROR)
+            break;
+        assert(result == KOSDEC_SFD_PLAYER_PROGRESS || result == KOSDEC_SFD_PLAYER_VIDEO ||
+               result == KOSDEC_SFD_PLAYER_AUDIO);
+        if(result != KOSDEC_SFD_PLAYER_PROGRESS)
+            assert(kosdec_sfd_player_release(title) == KOSDEC_SFD_PLAYER_OK);
+    }
+    struct kosdec_sfd_player_info info;
+    kosdec_sfd_player_get_info(title, &info);
+    assert(info.demux_error == KOSDEC_SFD_DEMUX_TRUNCATED);
+    assert(kosdec_sfd_player_stop(title) == KOSDEC_SFD_PLAYER_OK);
+    assert(kosdec_adx_joint_close(&joint) == KOSDEC_ADX_JOINT_OK);
+    free(audio_state);
+    free(input);
+    puts("SFD LINKED PROGRAM PASS two E0/C0 segments, raw clocks, checked loans and release");
+}
+#endif
+
 static void check_time_before_first_picture(struct kosdec_sfd_player *title, bool audio) {
     size_t bytes = kosdec_sfd_present_workspace_size(1);
     void *mem = malloc(bytes);
@@ -458,6 +574,9 @@ int main(int argc, char **argv) {
 #endif
     assert(!kosdec_sfd_present_queued(parts.present));
     puts("SFD WORKSPACE PASS exact video arena, malformed capacities, reuse and six decoded pictures");
+#ifdef MEDIA_SFD_LINKED_PROGRAM_TEST
+    check_linked_program(parts.player, pcm, movie, audio, hashes);
+#endif
     check_destroy(&parts, &area, &config, movie);
     free(pcm);
     free(storage);

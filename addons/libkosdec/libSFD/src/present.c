@@ -15,7 +15,7 @@ struct present_slot {
     size_t index;
     uint64_t due;
     uint8_t effect_brightness, effect_offset;
-    bool resolved, timed, skipped, displayed, refresh, load_acquired, effect_bound;
+    bool resolved, timed, skipped, displayed, refresh, load_acquired, effect_bound, unanchored;
 };
 
 enum clock_mode { CLOCK_UNBOUND, CLOCK_IMMEDIATE, CLOCK_AUDIO, CLOCK_VSYNC, CLOCK_AUDIO_TAIL };
@@ -113,8 +113,16 @@ static void release_head(struct kosdec_sfd_present *p) {
     --p->count;
 }
 
-enum kosdec_sfd_present_result kosdec_sfd_present_stage(struct kosdec_sfd_present *p,
-    const struct kosdec_sfd_mpeg_frame *frame) {
+static void remember_picture_origin(struct kosdec_sfd_present *p,
+    const struct kosdec_sfd_mpeg_timing *timing) {
+    if(timing->has_pts && !p->has_picture_origin) {
+        p->picture_origin = timing->pts;
+        p->has_picture_origin = true;
+    }
+}
+
+static enum kosdec_sfd_present_result stage_picture(struct kosdec_sfd_present *p,
+    const struct kosdec_sfd_mpeg_frame *frame, bool unanchored) {
     if(!p || !frame || !frame->y || !frame->cb || !frame->cr ||
        frame->profile != p->profile ||
        !!frame->alpha != (p->layout.height != p->layout.coded_height) ||
@@ -131,10 +139,9 @@ enum kosdec_sfd_present_result kosdec_sfd_present_stage(struct kosdec_sfd_presen
     slot->displayed = false;
     slot->load_acquired = false;
     slot->effect_bound = false;
-    if(frame->timing.has_pts && !p->has_picture_origin) {
-        p->picture_origin = frame->timing.pts;
-        p->has_picture_origin = true;
-    }
+    slot->unanchored = unanchored;
+    if(!unanchored)
+        remember_picture_origin(p, &slot->timing);
     size_t y = (size_t)p->layout.width * p->layout.height;
     size_t c = y / 4;
     uint8_t *planes = slot_pixels(p, p->tail);
@@ -146,6 +153,42 @@ enum kosdec_sfd_present_result kosdec_sfd_present_stage(struct kosdec_sfd_presen
     p->tail = next_slot(p->tail, p->capacity);
     ++p->count;
     return KOSDEC_SFD_PRESENT_OK;
+}
+
+enum kosdec_sfd_present_result kosdec_sfd_present_stage(struct kosdec_sfd_present *p,
+    const struct kosdec_sfd_mpeg_frame *frame) {
+    return stage_picture(p, frame, false);
+}
+
+enum kosdec_sfd_present_result sfd_present_stage_unanchored(struct kosdec_sfd_present *p,
+    const struct kosdec_sfd_mpeg_frame *frame) {
+    return stage_picture(p, frame, true);
+}
+
+void sfd_present_shift_timing(struct kosdec_sfd_mpeg_timing *timing, uint64_t shift) {
+    if(timing->has_pts)
+        timing->pts = (timing->pts + shift) & (PTS_WRAP - 1);
+    if(timing->has_dts)
+        timing->dts = (timing->dts + shift) & (PTS_WRAP - 1);
+}
+
+void sfd_present_anchor_pictures(struct kosdec_sfd_present *p, uint64_t shift) {
+    size_t index = p->head;
+    for(size_t i = 0; i < p->count; ++i, index = next_slot(index, p->capacity)) {
+        struct present_slot *slot = &p->slots[index];
+        if(slot->unanchored) {
+            sfd_present_shift_timing(&slot->timing, shift);
+            slot->unanchored = false;
+            remember_picture_origin(p, &slot->timing);
+        }
+    }
+}
+
+bool sfd_present_waiting_for_anchor(const struct kosdec_sfd_present *p) {
+    if(p->rendering || p->display_waiting || p->count <= p->current_idle)
+        return false;
+    size_t next = p->current_idle ? next_slot(p->head, p->capacity) : p->head;
+    return p->slots[next].unanchored;
 }
 
 size_t kosdec_sfd_present_queued(const struct kosdec_sfd_present *p) {
@@ -470,7 +513,7 @@ static void resolve_deadline(const struct kosdec_sfd_present *p, struct present_
 
 static enum kosdec_sfd_present_result frame_ready(struct kosdec_sfd_present *p,
     struct present_slot *slot) {
-    if(!p->valid && p->clock != CLOCK_IMMEDIATE)
+    if(slot->unanchored || (!p->valid && p->clock != CLOCK_IMMEDIATE))
         return KOSDEC_SFD_PRESENT_NO_CLOCK;
     if(!slot->resolved)
         resolve_deadline(p, slot);
@@ -856,6 +899,8 @@ enum kosdec_sfd_present_result kosdec_sfd_present_upload(struct kosdec_sfd_prese
 
     size_t slot = render_slot(p, offset);
     struct present_slot *picture = &p->slots[slot];
+    if(picture->unanchored)
+        return KOSDEC_SFD_PRESENT_NO_CLOCK;
     if(!picture->load_acquired) {
         if(p->load_count == UINT64_MAX)
             return KOSDEC_SFD_PRESENT_INVALID;

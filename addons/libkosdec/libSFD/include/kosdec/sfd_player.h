@@ -31,7 +31,8 @@ enum kosdec_sfd_player_result {
     KOSDEC_SFD_PLAYER_OK, KOSDEC_SFD_PLAYER_PROGRESS, KOSDEC_SFD_PLAYER_NEED_INPUT,
     KOSDEC_SFD_PLAYER_VIDEO, KOSDEC_SFD_PLAYER_AUDIO, KOSDEC_SFD_PLAYER_DONE,
     KOSDEC_SFD_PLAYER_FULL, KOSDEC_SFD_PLAYER_PAUSED, KOSDEC_SFD_PLAYER_BUSY,
-    KOSDEC_SFD_PLAYER_INVALID, KOSDEC_SFD_PLAYER_ERROR
+    KOSDEC_SFD_PLAYER_INVALID, KOSDEC_SFD_PLAYER_ERROR,
+    KOSDEC_SFD_PLAYER_SEGMENT_END
 };
 
 struct kosdec_sfd_player_info {
@@ -208,6 +209,25 @@ enum kosdec_sfd_player_result kosdec_sfd_player_start_linked_mpv_joint(
    and serializes producer publication with service. A partial clip or
    footer still needs its remaining bytes or explicit producer EOF. */
 bool kosdec_sfd_player_release_linked_mpv(struct kosdec_sfd_player *player);
+
+/* Read consecutive complete MPEG-1 program streams from one DATA joint.
+   Each stream starts at a pack and includes B9 and its sector padding.
+   SEGMENT_END follows the last picture and C0 span of each segment,
+   including the final one. It leaves output untouched with no output loan.
+   Video indices and counts are title-wide; SCR/PTS/DTS remain in each
+   segment's native clock domain. The owner services and drains each C0
+   decoder/output epoch at the boundary before servicing the next segment.
+   An empty open joint waits. Seal the joint to finish the title. Link
+   with libADX. The combined playback owner can handle these boundaries
+   when each segment has compatible, timestamped C0 audio. Its optional
+   compressed read-ahead keeps the segment events inside that owner. */
+enum kosdec_sfd_player_result kosdec_sfd_player_start_linked_program_joint(
+    struct kosdec_sfd_player *player, struct kosdec_adx_joint *joint);
+
+/* Request logical end at the next empty DATA observation after a complete
+   program. Queued programs still drain. Partial programs or padding
+   require the remaining input, or report truncation on producer seal. */
+bool kosdec_sfd_player_release_linked_program(struct kosdec_sfd_player *player);
 
 /* Copy as much of the offered stream input as fits. FULL leaves a suffix.
    Paused or borrowed states permit writes. finish_input seals only a push

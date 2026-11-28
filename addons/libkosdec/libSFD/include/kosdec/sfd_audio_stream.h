@@ -1,5 +1,5 @@
 /* Copyright (C) 2026 Joseph Black */
-/* Optional Dreamcast retained PCM output for one finite Sofdec C0 stream. */
+/* Optional Dreamcast retained PCM output for Sofdec C0 audio. */
 #ifndef KOSDEC_SFD_AUDIO_STREAM_H
 #define KOSDEC_SFD_AUDIO_STREAM_H
 #include <kosdec/sfd_audio.h>
@@ -15,7 +15,7 @@ struct kosdec_sfd_audio_stream_status {
     size_t queued_frames;
     uint64_t committed_frames;
     uint64_t source_frames;
-    bool codec_end;
+    bool codec_end; /* End of the current record, which may be one of several. */
     bool clock_valid;
     bool source_output_end;
 };
@@ -42,8 +42,8 @@ struct kosdec_sfd_audio_stream *kosdec_sfd_audio_stream_init(
 int kosdec_sfd_audio_stream_decode(struct kosdec_sfd_audio_stream *stream);
 
 /* Opt into checked device volume before start. This profile covers
-   mono 44.1 kHz with an 8192-frame ring and requires observed raw TL
-   support. A combined player continues to use its normal volume request
+   mono 44.1 kHz with an 8192- or 20480-frame ring and requires observed
+   raw TL support. A combined player continues to use its normal volume request
    setter. The start and poll calls apply the request on the owner. */
 int kosdec_sfd_audio_stream_enable_gain(struct kosdec_sfd_audio_stream *stream);
 

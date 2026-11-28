@@ -28,7 +28,11 @@ struct kosdec_sfd_playback_parts {
 /* Include the C0 decoder, stereo-capable PCM FIFO, stream and playback
    owner in a title's workspace. Set title.expose_audio. ring_frames
    specifies the device geometry and sizes only the CPU work; initialize
-   the sound runtime separately. False leaves requirements unchanged. */
+   the sound runtime separately. For a managed linked external joint, a
+   separate title input queue of at least 4 KiB supplies compressed video
+   read-ahead. Keep that queue disjoint from the joint storage. Audio can
+   advance one program ahead of picture decode, with backpressure when
+   the queue fills. False leaves requirements unchanged. */
 bool kosdec_sfd_playback_measure(const struct kosdec_sfd_playback_config *config,
     struct kosdec_sfd_workspace_requirements *requirements);
 
@@ -47,7 +51,10 @@ size_t kosdec_sfd_playback_workspace_alignment(void);
    retained stream attached to this presenter. All resources and disjoint
    buffers remain owned by one caller through successful stop. The caller
    presents and releases pictures using the presenter's pull interface.
-   Reserve enough picture slots for the E0 prefix before audio starts. */
+   Reserve enough picture slots for the E0 prefix before audio starts.
+   With linked program input, every segment must provide C0 with a first
+   PTS and the original sample rate and channel count. Reserve enough
+   slots for pictures preceding that timestamp in each segment. */
 struct kosdec_sfd_playback *kosdec_sfd_playback_init(void *workspace, size_t bytes,
     struct kosdec_sfd_player *player, struct kosdec_sfd_audio *audio,
     struct kosdec_sfd_audio_stream *stream, struct kosdec_sfd_present *present,

@@ -117,6 +117,39 @@ static void check_rejected(void) {
     assert(!irq_depth && scale_calls == 4 && !writes);
 }
 
+static void check_native_timings(void) {
+    static const struct {
+        vid_mode_t mode;
+        uint16_t normal_scale;
+    } cases[] = {
+        {{320, 240, VID_PIXELDOUBLE | VID_LINEDOUBLE, 2}, 0x400},
+        {{320, 240, VID_PIXELDOUBLE | VID_LINEDOUBLE | VID_PAL, 2}, 0x400},
+        {{320, 240, VID_PIXELDOUBLE | VID_LINEDOUBLE, CT_VGA}, 0x400},
+        {{640, 480, 0, CT_VGA}, 0x400},
+        {{768, 576, VID_INTERLACE | VID_PAL, 2}, 0x401},
+    };
+    assert(kosdec_sfd_display_set_filter_weights(128, 2.0f) == 0);
+    for(unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        signal_mode = cases[i].mode;
+        unsigned previous_updates = scale_calls;
+        hardware.vertical_scale = 0x403;
+        assert(kosdec_sfd_display_set_filter(KOSDEC_SFD_DISPLAY_FILTER_SQUARE_PIXEL) == 0);
+        assert(hardware.vertical_scale == 0x403 && scale_calls == previous_updates);
+        assert(kosdec_sfd_display_set_filter(KOSDEC_SFD_DISPLAY_FILTER_NORMAL) == 0);
+        assert(hardware.vertical_scale == cases[i].normal_scale);
+        assert(kosdec_sfd_display_set_filter(KOSDEC_SFD_DISPLAY_FILTER_OFF) == 0);
+        assert(hardware.vertical_scale == 0x400 && scale_calls == previous_updates + 2);
+        assert(weights == 0x0040 && writes == 1 && !irq_depth);
+    }
+
+    unsigned previous_updates = scale_calls;
+    signal_mode = (vid_mode_t){320, 240, VID_PIXELDOUBLE, 2};
+    assert(kosdec_sfd_display_set_filter(KOSDEC_SFD_DISPLAY_FILTER_NORMAL) == -1 && errno == ENOTSUP);
+    signal_mode = (vid_mode_t){768, 576, VID_INTERLACE, 2};
+    assert(kosdec_sfd_display_set_filter(KOSDEC_SFD_DISPLAY_FILTER_NORMAL) == -1 && errno == ENOTSUP);
+    assert(scale_calls == previous_updates && weights == 0x0040 && writes == 1 && !irq_depth);
+}
+
 static unsigned clip(int value) {
     return value < 0 ? 0u : value > 255 ? 255u : (unsigned)value;
 }
@@ -124,6 +157,7 @@ static unsigned clip(int value) {
 int main(void) {
     check_modes();
     check_rejected();
+    check_native_timings();
     assert(kosdec_sfd_display_set_filter_weights(256, 1.0f) == 0 && weights == 0x8040);
     assert(kosdec_sfd_display_set_filter_weights(128, 2.0f) == 0 && weights == 0x0040);
     assert(kosdec_sfd_display_set_filter_weights(256, -1.0f) == 0 && weights == 0xff00);
@@ -138,7 +172,7 @@ int main(void) {
             assert(weights == expected && !irq_depth);
         }
     }
-    assert(writes == 5 + 512 * 1537);
+    assert(writes == 6 + 512 * 1537);
     puts("SFD DISPLAY FILTER PASS mode, ownership, packed weights and parameter bounds");
     return 0;
 }

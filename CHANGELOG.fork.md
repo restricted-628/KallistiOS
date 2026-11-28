@@ -6,6 +6,17 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-11-28 — Linked libSFD playback and display controls
+
+- Play consecutive program streams through the managed A/V owner, with
+  bounded video read-ahead and timestamp rebasing across same-format audio
+  records. The checked mono retained profile supports initial and live
+  attenuation on the wider A/V ring.
+- Admit the fixed outer movie wrapper before scanning the program stream.
+  Add display-filter modes and document the movie quad's relationship to
+  the application's PVR clip plane. Mounted input and linked playback
+  were exercised in Flycast; physical playback is unverified.
+
 ## 2026-11-28 — Native libSFD picture decoder
 
 - Replace the bundled MPEG-1 decoder with an in-tree picture core. Keep

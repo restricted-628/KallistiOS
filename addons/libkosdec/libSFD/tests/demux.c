@@ -112,17 +112,17 @@ static const struct expected packets[] = {
     { 0xc0, sizeof(audio_next), true, false, 3, 5, 0, audio_next }
 };
 
-static void verify(const struct fixture *f, size_t split, size_t chunk, bool final) {
+static void verify(const uint8_t *data, size_t bytes, size_t split, size_t chunk, bool final) {
     struct kosdec_sfd_demux d;
     kosdec_sfd_demux_init(&d);
     size_t pos = 0, index = 0, offset = 0;
     for(;;) {
-        size_t end = pos < split ? split : f->bytes;
+        size_t end = pos < split ? split : bytes;
         size_t offered = end - pos < chunk ? end - pos : chunk;
         size_t used;
         struct kosdec_sfd_packet event = { .stream_id = 0x11 };
-        enum kosdec_sfd_demux_result result = kosdec_sfd_demux_feed(&d, f->data + pos,
-            offered, final && pos + offered == f->bytes, &used, &event);
+        enum kosdec_sfd_demux_result result = kosdec_sfd_demux_feed(&d, data + pos,
+            offered, final && pos + offered == bytes, &used, &event);
         CHECK(used <= offered);
         if(result == KOSDEC_SFD_DEMUX_PACKET) {
             CHECK(index < sizeof(packets) / sizeof(packets[0]));
@@ -133,7 +133,7 @@ static void verify(const struct fixture *f, size_t split, size_t chunk, bool fin
             CHECK(event.offset == offset && event.bytes <= p->bytes - offset);
             if(event.bytes) {
                 CHECK(event.bytes <= used);
-                CHECK(event.data == f->data + pos + used - event.bytes);
+                CHECK(event.data == data + pos + used - event.bytes);
                 CHECK(!memcmp(event.data, p->data + offset, event.bytes));
             } else {
                 CHECK(!event.data && !p->bytes);
@@ -148,7 +148,7 @@ static void verify(const struct fixture *f, size_t split, size_t chunk, bool fin
             CHECK(result == KOSDEC_SFD_DEMUX_NEED_INPUT || result == KOSDEC_SFD_DEMUX_DONE);
         }
         pos += used;
-        if(pos == f->bytes && result != KOSDEC_SFD_DEMUX_PACKET) {
+        if(pos == bytes && result != KOSDEC_SFD_DEMUX_PACKET) {
             CHECK(result == (final ? KOSDEC_SFD_DEMUX_DONE : KOSDEC_SFD_DEMUX_NEED_INPUT));
             break;
         }
@@ -223,12 +223,50 @@ static void maximum_packet(void) {
     free(data);
 }
 
+static void check_outer_header(const struct fixture *f) {
+    enum { OUTER_BYTES = 8192 };
+    static const char marker[] = "Sofdec Stream                   ";
+    size_t bytes = OUTER_BYTES + f->bytes;
+    uint8_t *wrapped = calloc(1, bytes);
+    CHECK(wrapped);
+    memcpy(wrapped, marker, sizeof(marker) - 1);
+    /* A start code in the opaque wrapper must not select an earlier pack. */
+    memcpy(wrapped + 80, f->data, 12);
+    memcpy(wrapped + OUTER_BYTES, f->data, f->bytes);
+
+    for(size_t split = 1; split < sizeof(marker); ++split)
+        verify(wrapped, bytes, split, bytes, true);
+    verify(wrapped, bytes, OUTER_BYTES - 1, bytes, true);
+    verify(wrapped, bytes, OUTER_BYTES + 2, bytes, true);
+    verify(wrapped, bytes, 0, 1, true);
+
+    struct kosdec_sfd_info info;
+    uint8_t output[sizeof(video)];
+    CHECK(kosdec_sfd_video_extract(wrapped, bytes, output, sizeof(output), &info) == KOSDEC_SFD_OK);
+    CHECK(info.video_bytes == sizeof(output) && !memcmp(output, video, sizeof(output)));
+    CHECK(kosdec_sfd_video_extract(f->data, f->bytes, NULL, 0, &info) == KOSDEC_SFD_INVALID);
+    finishes_as(wrapped, 31, KOSDEC_SFD_DEMUX_TRUNCATED);
+    finishes_as(wrapped, OUTER_BYTES - 1, KOSDEC_SFD_DEMUX_TRUNCATED);
+    finishes_as(wrapped, OUTER_BYTES + 3, KOSDEC_SFD_DEMUX_TRUNCATED);
+    CHECK(kosdec_sfd_video_extract(wrapped, OUTER_BYTES - 1, NULL, 0, &info) == KOSDEC_SFD_TRUNCATED);
+    wrapped[31] = 0;
+    finishes_as(wrapped, bytes, KOSDEC_SFD_DEMUX_INVALID);
+    CHECK(kosdec_sfd_video_extract(wrapped, bytes, NULL, 0, &info) == KOSDEC_SFD_INVALID);
+    wrapped[31] = ' ';
+    wrapped[OUTER_BYTES + 3] = 0xbb;
+    finishes_as(wrapped, bytes, KOSDEC_SFD_DEMUX_INVALID);
+    CHECK(kosdec_sfd_video_extract(wrapped, bytes, NULL, 0, &info) == KOSDEC_SFD_INVALID);
+    free(wrapped);
+    puts("SFD OUTER HEADER PASS exact framing, one-byte input and packet identity");
+}
+
 int main(void) {
     struct fixture f = make_fixture();
     for(size_t split = 1; split <= f.bytes; ++split)
-        verify(&f, split, f.bytes, true);
-    verify(&f, 0, 1, true);
-    verify(&f, 0, 23, false);
+        verify(f.data, f.bytes, split, f.bytes, true);
+    verify(f.data, f.bytes, 0, 1, true);
+    verify(f.data, f.bytes, 0, 23, false);
+    check_outer_header(&f);
 
     for(size_t end = 0; end < f.bytes; ++end)
         finishes_as(f.data, end, KOSDEC_SFD_DEMUX_TRUNCATED);

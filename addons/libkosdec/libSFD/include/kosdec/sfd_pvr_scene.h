@@ -241,6 +241,9 @@ int kosdec_sfd_pvr_set_vertex_buffer(pvr_list_t list, void *buffer, size_t bytes
    DMA OP and TR polygon lists and budget space for all geometry plus PVR
    list terminators. The owner may append other geometry and should draw
    movies via present_draw_pass. Up to eight movie draws share the scene.
+   The owner must set the clip plane below the movie's reciprocal depth
+   (1.0f / depth). For the default depth of 65536, a dedicated movie
+   scene can use pvr_set_zclip(0x1p-17f) between scenes.
    The owner must exclusively finish through this adapter. Keep the scene
    open and call finish again on a recoverable failure of that same PVR
    scene. On a lost/abandoned scene, all unresolved leases stay pinned. */

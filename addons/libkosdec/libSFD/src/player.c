@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Joseph Black */
 /* Compose the native parser and picture decoder under one owner. */
 #include <kosdec/sfd_player.h>
+#include "demux_internal.h"
 #include "mpeg_internal.h"
 #include "player_joint_internal.h"
 #include "player_file_internal.h"
@@ -16,6 +17,16 @@ struct adaptive_cutoff {
     uint64_t pts;
     unsigned max_consecutive;
     bool qualified, forecast;
+};
+
+/* The external joint has its own input storage. In managed linked mode
+   the otherwise unused title input queue stores E0 fragments and end records. */
+enum { LINKED_DEMUX_BYTES = 2048 };
+
+struct linked_video_queue {
+    struct kosdec_sfd_packet packet;
+    size_t head, bytes, audio_segment, video_segment;
+    bool enabled, input_end;
 };
 
 struct player_run {
@@ -39,8 +50,10 @@ struct player_run {
     uint32_t video_left;
     bool program_ended, natural_stop, decode_drained, mpv, linked_mpv, file_input_finished;
     bool probe_file, named_mpv, unlink_pending, mpv_has_input;
+    bool linked_program, segment_reported;
+    struct linked_video_queue linked_video;
     struct adaptive_cutoff mpv_cutoff;
-    size_t mpv_prior_pictures, mpv_prior_skips;
+    size_t prior_pictures, prior_skips;
     uint8_t mpv_prefix[4];
     unsigned mpv_prefix_bytes, mpv_footer_bytes;
 };
@@ -136,6 +149,27 @@ bool kosdec_sfd_player_set_audio_enabled(struct kosdec_sfd_player *p, bool enabl
 
 bool kosdec_sfd_player_audio_enabled(const struct kosdec_sfd_player *p) {
     return p && p->audio_enabled;
+}
+
+bool sfd_player_is_linked_program(const struct kosdec_sfd_player *p) {
+    return p->run.linked_program;
+}
+
+bool sfd_player_enable_linked_read_ahead(struct kosdec_sfd_player *p) {
+    struct player_run *run = &p->run;
+    if(!run->linked_program || p->input_joint_ops || run->chunk.bytes ||
+       run->info.video_frames || p->config.input_queue_bytes < 4096)
+        return false;
+    run->linked_video.enabled = true;
+    return true;
+}
+
+size_t sfd_player_linked_video_segment(const struct kosdec_sfd_player *p) {
+    return p->run.linked_video.video_segment;
+}
+
+bool sfd_player_linked_input_end(const struct kosdec_sfd_player *p) {
+    return p->run.linked_video.input_end;
 }
 
 static enum kosdec_sfd_player_result source_failed(struct player_run *run, int error) {
@@ -356,7 +390,8 @@ struct kosdec_adx_joint *kosdec_sfd_private_get_input_joint(
         return NULL;
     }
     if(!p->input_joint_ops) {
-        if(p->run.streaming && p->run.info.state != KOSDEC_SFD_PLAYER_PLAYEND) {
+        if((p->run.streaming || p->run.linked_video.enabled) &&
+           p->run.info.state != KOSDEC_SFD_PLAYER_PLAYEND) {
             errno = EBUSY;
             return NULL;
         }
@@ -390,15 +425,16 @@ enum kosdec_sfd_player_result kosdec_sfd_player_close_input_joint(struct kosdec_
 
 enum kosdec_sfd_player_result kosdec_sfd_private_start_joint(
     struct kosdec_sfd_player *p, struct kosdec_adx_joint *joint,
-    const struct kosdec_sfd_joint_ops *ops, bool linked_mpv) {
+    const struct kosdec_sfd_joint_ops *ops, enum sfd_joint_input input) {
     enum kosdec_sfd_player_result result = start(p, NULL, 0, false);
     if(result == KOSDEC_SFD_PLAYER_OK) {
         p->run.joint = joint;
         p->run.owned_joint = joint == &p->input_joint;
         p->run.joint_ops = ops;
         p->run.input_sealed = false;
-        p->run.linked_mpv = linked_mpv;
-        if(linked_mpv)
+        p->run.linked_mpv = input == SFD_JOINT_LINKED_MPV;
+        p->run.linked_program = input == SFD_JOINT_LINKED_PROGRAM;
+        if(p->run.linked_mpv)
             kosdec_sfd_private_mpv_timeline(p->run.decoder, 0);
     }
     return result;
@@ -509,24 +545,89 @@ static enum kosdec_sfd_player_result feed_picture(struct kosdec_sfd_player *p) {
     return KOSDEC_SFD_PLAYER_PROGRESS;
 }
 
+static void linked_video_write(struct kosdec_sfd_player *p, const void *data, size_t bytes) {
+    struct linked_video_queue *q = &p->run.linked_video;
+    const size_t capacity = p->config.input_queue_bytes;
+    const size_t tail = ring_add(q->head, q->bytes, capacity);
+    size_t first = capacity - tail;
+    if(first > bytes)
+        first = bytes;
+    memcpy(p->config.input_queue + tail, data, first);
+    if(first < bytes)
+        memcpy(p->config.input_queue, (const uint8_t *)data + first, bytes - first);
+    q->bytes += bytes;
+}
+
+static void linked_video_drop(struct kosdec_sfd_player *p, size_t bytes) {
+    struct linked_video_queue *q = &p->run.linked_video;
+    q->head = ring_add(q->head, bytes, p->config.input_queue_bytes);
+    q->bytes -= bytes;
+}
+
+static enum kosdec_sfd_player_result linked_video_feed(struct kosdec_sfd_player *p) {
+    struct player_run *run = &p->run;
+    struct linked_video_queue *q = &run->linked_video;
+    struct kosdec_sfd_packet *packet = &q->packet;
+    if(!packet->bytes) {
+        if(!q->bytes)
+            return KOSDEC_SFD_PLAYER_NEED_INPUT;
+        size_t first = p->config.input_queue_bytes - q->head;
+        if(first > sizeof(*packet))
+            first = sizeof(*packet);
+        memcpy(packet, p->config.input_queue + q->head, first);
+        if(first < sizeof(*packet))
+            memcpy((uint8_t *)packet + first, p->config.input_queue, sizeof(*packet) - first);
+        linked_video_drop(p, sizeof(*packet));
+        if(!packet->bytes) {
+            enum kosdec_sfd_mpeg_stream_result r = kosdec_sfd_mpeg_stream_finish(run->decoder);
+            return r == KOSDEC_SFD_MPEG_STREAM_OK ? KOSDEC_SFD_PLAYER_PROGRESS :
+                picture_error(run, r);
+        }
+    }
+
+    struct kosdec_sfd_packet span = *packet;
+    span.data = p->config.input_queue + q->head;
+    size_t contiguous = p->config.input_queue_bytes - q->head;
+    if(span.bytes > contiguous)
+        span.bytes = contiguous;
+    size_t used;
+    enum kosdec_sfd_mpeg_stream_result r = kosdec_sfd_private_mpeg_write_packet(
+        run->decoder, &span, &used);
+    linked_video_drop(p, used);
+    packet->bytes -= used;
+    packet->offset += used;
+    if(r != KOSDEC_SFD_MPEG_STREAM_OK && r != KOSDEC_SFD_MPEG_STREAM_FULL)
+        return picture_error(run, r);
+    return used ? KOSDEC_SFD_PLAYER_PROGRESS : picture_error(run, KOSDEC_SFD_MPEG_STREAM_LIMIT);
+}
+
 static enum kosdec_sfd_player_result demux_window(struct kosdec_sfd_player *p,
     union kosdec_sfd_player_output *output) {
     struct player_run *run = &p->run;
     size_t queued = source_queued(run);
-    size_t offered = queued < 2048 ? queued : 2048;
+    size_t offered = queued < LINKED_DEMUX_BYTES ? queued : LINKED_DEMUX_BYTES;
     if(run->streaming && offered > p->config.input_queue_bytes - run->queue_head)
         offered = p->config.input_queue_bytes - run->queue_head;
 
     struct kosdec_sfd_packet packet;
     size_t consumed;
-    enum kosdec_sfd_demux_result result = kosdec_sfd_demux_feed(&run->demux,
-        source_data(p), offered, run->input_sealed && offered == queued,
-        &consumed, &packet);
+    bool final = run->input_sealed && offered == queued;
+    enum kosdec_sfd_demux_result result = run->linked_program
+        ? sfd_demux_feed_segment(&run->demux, source_data(p), offered, final, &consumed, &packet)
+        : kosdec_sfd_demux_feed(&run->demux, source_data(p), offered, final, &consumed, &packet);
     switch(result) {
     case KOSDEC_SFD_DEMUX_PACKET:
         if(packet.stream_id == 0xe0) {
-            consume(p, consumed - packet.bytes);
-            run->pending_video = packet;
+            if(run->linked_video.enabled) {
+                const uint8_t *data = packet.data;
+                packet.data = NULL;
+                linked_video_write(p, &packet, sizeof(packet));
+                linked_video_write(p, data, packet.bytes);
+                consume(p, consumed);
+            } else {
+                consume(p, consumed - packet.bytes);
+                run->pending_video = packet;
+            }
         } else if(p->audio_enabled) {
             consume(p, consumed - packet.bytes);
             run->pending_audio = packet.bytes;
@@ -543,6 +644,11 @@ static enum kosdec_sfd_player_result demux_window(struct kosdec_sfd_player *p,
     case KOSDEC_SFD_DEMUX_DONE: {
         consume(p, consumed);
         run->program_ended = true;
+        if(run->linked_video.enabled) {
+            const struct kosdec_sfd_packet end = {0};
+            linked_video_write(p, &end, sizeof(end));
+            return KOSDEC_SFD_PLAYER_SEGMENT_END;
+        }
         enum kosdec_sfd_mpeg_stream_result sealed =
             kosdec_sfd_mpeg_stream_finish(run->decoder);
         if(sealed != KOSDEC_SFD_MPEG_STREAM_OK)
@@ -708,6 +814,98 @@ bool kosdec_sfd_player_release_linked_mpv(struct kosdec_sfd_player *p) {
     return true;
 }
 
+bool kosdec_sfd_player_release_linked_program(struct kosdec_sfd_player *p) {
+    if(!p || p->destroying || !active(&p->run) || !p->run.linked_program)
+        return false;
+    p->run.unlink_pending = true;
+    return true;
+}
+
+static void reset_linked_decoder(struct kosdec_sfd_player *p) {
+    struct player_run *run = &p->run;
+    run->prior_pictures = kosdec_sfd_player_decoded_pictures(p);
+    run->prior_skips = kosdec_sfd_player_skipped_pictures(p);
+    run->decoder = kosdec_sfd_mpeg_stream_init_profile(p->config.picture_workspace,
+        p->config.picture_workspace_bytes, p->config.coded, p->config.coded_bytes, p->config.profile);
+    kosdec_sfd_mpeg_stream_set_controls(run->decoder, &p->decode_controls);
+}
+
+static enum kosdec_sfd_player_result next_linked_program(struct kosdec_sfd_player *p) {
+    struct player_run *run = &p->run;
+    if(!run->segment_reported) {
+        run->segment_reported = true;
+        return KOSDEC_SFD_PLAYER_SEGMENT_END;
+    }
+    if(!run->memory_left) {
+        if(run->input_sealed)
+            return finish_playback(run);
+        enum kosdec_sfd_player_result r = read_joint_window(run);
+        if(r == KOSDEC_SFD_PLAYER_NEED_INPUT && run->unlink_pending)
+            return finish_playback(run);
+        return r;
+    }
+
+    reset_linked_decoder(p);
+    kosdec_sfd_demux_init(&run->demux);
+    run->program_ended = run->segment_reported = false;
+    return KOSDEC_SFD_PLAYER_PROGRESS;
+}
+
+/* C0 may run at most one program ahead of the picture decoder. Drain
+   queued E0 when the joint needs data or the caller's spool is full. */
+static enum kosdec_sfd_player_result linked_read_ahead(struct kosdec_sfd_player *p,
+    union kosdec_sfd_player_output *output) {
+    struct player_run *run = &p->run;
+    struct linked_video_queue *q = &run->linked_video;
+    if(q->input_end)
+        return KOSDEC_SFD_PLAYER_NEED_INPUT;
+    if(run->program_ended) {
+        if(!run->memory_left && !run->input_sealed) {
+            enum kosdec_sfd_player_result r = read_joint_window(run);
+            if(r == KOSDEC_SFD_PLAYER_ERROR ||
+               (r == KOSDEC_SFD_PLAYER_NEED_INPUT && !run->unlink_pending))
+                return r;
+        }
+        if(!run->memory_left) {
+            q->input_end = true;
+            return KOSDEC_SFD_PLAYER_PROGRESS;
+        }
+        if(q->audio_segment != q->video_segment)
+            return KOSDEC_SFD_PLAYER_NEED_INPUT;
+        if(q->audio_segment == SIZE_MAX)
+            return source_failed(run, EOVERFLOW);
+        ++q->audio_segment;
+        kosdec_sfd_demux_init(&run->demux);
+        run->program_ended = false;
+    }
+    if(p->config.input_queue_bytes - q->bytes < sizeof(q->packet) + LINKED_DEMUX_BYTES)
+        return KOSDEC_SFD_PLAYER_NEED_INPUT;
+    if(!run->memory_left && !run->input_sealed)
+        return read_joint_window(run);
+    return demux_window(p, output);
+}
+
+enum kosdec_sfd_player_result sfd_player_service_linked_input(struct kosdec_sfd_player *p,
+    union kosdec_sfd_player_output *output) {
+    const struct player_run *run = &p->run;
+    if(!run->linked_video.enabled || !active(run) || run->info.paused ||
+       run->loan != KOSDEC_SFD_PLAYER_OK)
+        return KOSDEC_SFD_PLAYER_NEED_INPUT;
+    return linked_read_ahead(p, output);
+}
+
+static enum kosdec_sfd_player_result linked_video_next(struct kosdec_sfd_player *p) {
+    struct player_run *run = &p->run;
+    struct linked_video_queue *q = &run->linked_video;
+    if(q->input_end && !q->bytes)
+        return finish_playback(run);
+    if(q->video_segment == q->audio_segment)
+        return KOSDEC_SFD_PLAYER_NEED_INPUT;
+    ++q->video_segment;
+    reset_linked_decoder(p);
+    return KOSDEC_SFD_PLAYER_PROGRESS;
+}
+
 static enum kosdec_sfd_player_result refill_mpv(struct kosdec_sfd_player *p, bool boundary) {
     struct player_run *run = &p->run;
     enum kosdec_sfd_player_result r = refill_file_or_joint(p);
@@ -788,11 +986,7 @@ static enum kosdec_sfd_player_result next_linked_mpv(struct kosdec_sfd_player *p
         return picture_error(run, KOSDEC_SFD_MPEG_STREAM_INVALID);
 
     uint64_t next_pts = kosdec_sfd_private_mpv_next_pts(run->decoder);
-    run->mpv_prior_pictures = kosdec_sfd_player_decoded_pictures(p);
-    run->mpv_prior_skips = kosdec_sfd_player_skipped_pictures(p);
-    run->decoder = kosdec_sfd_mpeg_stream_init_profile(p->config.picture_workspace,
-        p->config.picture_workspace_bytes, p->config.coded, p->config.coded_bytes, p->config.profile);
-    kosdec_sfd_mpeg_stream_set_controls(run->decoder, &p->decode_controls);
+    reset_linked_decoder(p);
     kosdec_sfd_private_mpv_timeline(run->decoder, next_pts);
     (void)apply_cutoff(run, run->mpv_cutoff);
     run->mpv_prefix_bytes = run->mpv_footer_bytes = 0;
@@ -835,13 +1029,18 @@ enum kosdec_sfd_player_result kosdec_sfd_player_service(struct kosdec_sfd_player
 
     if(run->probe_file)
         return probe_named_file(p);
+    if(run->linked_video.enabled && run->info.video_frames) {
+        enum kosdec_sfd_player_result r = linked_read_ahead(p, output);
+        if(r != KOSDEC_SFD_PLAYER_NEED_INPUT)
+            return r;
+    }
 
     struct kosdec_sfd_mpeg_frame frame;
     enum kosdec_sfd_mpeg_stream_result result =
         kosdec_sfd_mpeg_stream_pull(run->decoder, &frame);
     switch(result) {
     case KOSDEC_SFD_MPEG_STREAM_FRAME:
-        if(run->linked_mpv) {
+        if(run->linked_mpv || run->linked_program) {
             if(run->info.video_frames == SIZE_MAX) {
                 kosdec_sfd_mpeg_stream_release(run->decoder);
                 return picture_error(run, KOSDEC_SFD_MPEG_STREAM_LIMIT);
@@ -853,8 +1052,15 @@ enum kosdec_sfd_player_result kosdec_sfd_player_service(struct kosdec_sfd_player
         run->info.state = KOSDEC_SFD_PLAYER_PLAYING;
         return run->loan = KOSDEC_SFD_PLAYER_VIDEO;
     case KOSDEC_SFD_MPEG_STREAM_DONE:
+        if(run->linked_program)
+            return run->linked_video.enabled ? linked_video_next(p) : next_linked_program(p);
         return run->linked_mpv || run->named_mpv ? next_linked_mpv(p) : finish_playback(run);
     case KOSDEC_SFD_MPEG_STREAM_NEED_INPUT:
+        if(run->linked_video.enabled) {
+            enum kosdec_sfd_player_result r = linked_video_feed(p);
+            return r == KOSDEC_SFD_PLAYER_NEED_INPUT && !run->info.video_frames
+                ? linked_read_ahead(p, output) : r;
+        }
         if(run->linked_mpv || run->named_mpv)
             return feed_linked_mpv(p);
         if(run->joint && !run->memory_left && !run->input_sealed)
@@ -942,8 +1148,8 @@ size_t kosdec_sfd_player_decoded_pictures(const struct kosdec_sfd_player *p) {
     if(!p->run.decoder)
         return p->run.stopped_decoded_pictures;
     size_t decoded = kosdec_sfd_mpeg_stream_decoded_pictures(p->run.decoder);
-    return decoded > SIZE_MAX - p->run.mpv_prior_pictures ? SIZE_MAX :
-        p->run.mpv_prior_pictures + decoded;
+    return decoded > SIZE_MAX - p->run.prior_pictures ? SIZE_MAX :
+        p->run.prior_pictures + decoded;
 }
 
 size_t kosdec_sfd_player_skipped_pictures(const struct kosdec_sfd_player *p) {
@@ -952,8 +1158,8 @@ size_t kosdec_sfd_player_skipped_pictures(const struct kosdec_sfd_player *p) {
     if(!p->run.decoder)
         return p->run.stopped_skipped_pictures;
     size_t skipped = kosdec_sfd_private_mpeg_skipped_pictures(p->run.decoder);
-    return skipped > SIZE_MAX - p->run.mpv_prior_skips ? SIZE_MAX :
-        p->run.mpv_prior_skips + skipped;
+    return skipped > SIZE_MAX - p->run.prior_skips ? SIZE_MAX :
+        p->run.prior_skips + skipped;
 }
 
 bool kosdec_sfd_player_get_image_size(const struct kosdec_sfd_player *p,

@@ -3,6 +3,7 @@
 #include <kosdec/sfd_audio.h>
 
 #include "audio_workspace_internal.h"
+#include "audio_link_internal.h"
 #include <errno.h>
 #include <stdalign.h>
 #include <string.h>
@@ -19,6 +20,7 @@ struct kosdec_sfd_audio {
     int output_fault;
     int16_t tenths_db;
     int8_t pan[2];
+    uint8_t linked_channels;
     bool joint_open, reader_open, sealed, began, has_first_pts;
 };
 
@@ -28,6 +30,15 @@ size_t kosdec_sfd_audio_workspace_size(void) {
 
 size_t kosdec_sfd_audio_workspace_alignment(void) {
     return alignof(struct kosdec_sfd_audio);
+}
+
+static bool open_record(struct kosdec_sfd_audio *a) {
+    if(kosdec_adx_joint_reader_init(&a->reader, &a->joint) != KOSDEC_ADX_JOINT_OK)
+        return false;
+    a->reader_open = true;
+    /* Stop at the record footer even when its C0 payload has mux suffix bytes. */
+    return kosdec_adx_joint_reader_enable_linked(&a->reader) == KOSDEC_ADX_DONE &&
+           kosdec_adx_joint_reader_release_link(&a->reader) == KOSDEC_ADX_MORE;
 }
 
 struct kosdec_sfd_audio *kosdec_sfd_audio_init(void *workspace, size_t workspace_bytes,
@@ -42,19 +53,36 @@ struct kosdec_sfd_audio *kosdec_sfd_audio_init(void *workspace, size_t workspace
     if(kosdec_adx_joint_ring_init(&a->joint, coded, coded_bytes, 0) != KOSDEC_ADX_JOINT_OK)
         return NULL;
     a->joint_open = true;
-    if(kosdec_adx_joint_reader_init(&a->reader, &a->joint) != KOSDEC_ADX_JOINT_OK) {
-        (void)kosdec_sfd_audio_close(a);
-        return NULL;
-    }
-
-    /* Finish the first record at its footer even when the mux carries a suffix. */
-    a->reader_open = true;
-    if(kosdec_adx_joint_reader_enable_linked(&a->reader) != KOSDEC_ADX_DONE ||
-       kosdec_adx_joint_reader_release_link(&a->reader) != KOSDEC_ADX_MORE) {
+    if(!open_record(a)) {
         (void)kosdec_sfd_audio_close(a);
         return NULL;
     }
     return a;
+}
+
+int sfd_audio_next_record(struct kosdec_sfd_audio *a) {
+    if(!a->reader_open || !a->sealed || a->terminal != KOSDEC_ADX_DONE ||
+       a->free_chunk.bytes)
+        return EBUSY;
+    struct kosdec_adx_info previous;
+    if(kosdec_adx_get_info(&a->reader.decoder, &previous) != KOSDEC_ADX_DONE ||
+       kosdec_adx_joint_reader_close(&a->reader) != KOSDEC_ADX_JOINT_OK)
+        return EIO;
+    a->reader_open = false;
+    if(kosdec_adx_joint_reset(&a->joint) != KOSDEC_ADX_JOINT_OK || !open_record(a))
+        return EIO;
+    a->sealed = a->began = a->has_first_pts = false;
+    a->first_pts = 0;
+    a->terminal = KOSDEC_ADX_NEED_INPUT;
+    a->linked_channels = previous.channels;
+    return 0;
+}
+
+bool sfd_audio_first_pts(const struct kosdec_sfd_audio *a, uint64_t *pts) {
+    if(!a->has_first_pts)
+        return false;
+    *pts = a->first_pts;
+    return true;
 }
 
 static enum kosdec_adx_joint_status return_free(struct kosdec_sfd_audio *a) {
@@ -148,7 +176,11 @@ enum kosdec_adx_status kosdec_sfd_audio_get_info(const struct kosdec_sfd_audio *
 
 static unsigned output_channels(const struct kosdec_sfd_audio *a) {
     struct kosdec_adx_info info;
-    if(!a || !a->reader_open || kosdec_adx_get_info(&a->reader.decoder, &info) != KOSDEC_ADX_DONE)
+    if(!a || !a->reader_open)
+        return 0;
+    if(a->linked_channels)
+        return a->linked_channels;
+    if(kosdec_adx_get_info(&a->reader.decoder, &info) != KOSDEC_ADX_DONE)
         return 0;
     return info.channels;
 }

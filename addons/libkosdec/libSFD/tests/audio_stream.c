@@ -781,11 +781,11 @@ static void composed_title(const uint8_t *movie, size_t len, size_t frames) {
     free(area.decoder_memory);
     free(area.memory);
 }
-static void checked_volume(const uint8_t *movie, size_t length) {
+static void checked_volume(const uint8_t *movie, size_t length, unsigned ring) {
     const struct sfd_stream_mock defaults = mock;
     const struct kosdec_sfd_playback_config config = {
         .title = {.video_coded_bytes = 32768, .picture_slots = PICTURES, .expose_audio = true},
-        .audio_coded_bytes = 83, .pcm_frames = PCM_FRAMES, .ring_frames = RING,
+        .audio_coded_bytes = 83, .pcm_frames = ring, .ring_frames = ring,
         .cadence = KOSDEC_SFD_VSYNC_VGA
     };
     struct kosdec_sfd_workspace_requirements work;
@@ -793,6 +793,7 @@ static void checked_volume(const uint8_t *movie, size_t length) {
     struct kosdec_sfd_title_storage area = {.memory = storage(work.bytes), .bytes = work.bytes};
     for(unsigned pass = 0; pass < 3; ++pass) {
         mock = defaults;
+        mock.expected_ring = ring;
         mock.gain_unsupported = pass == 1;
         mock.start_error = pass == 2;
         mock.hold_playback = true;
@@ -843,7 +844,7 @@ static void checked_volume(const uint8_t *movie, size_t length) {
         assert(kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == 0);
         mock.hold_playback = false;
         assert(!kosdec_sfd_playback_service(play, true, step++));
-        assert(sample(stream).clock_valid && sample(stream).source_frames == RING / 2);
+        assert(sample(stream).clock_valid && sample(stream).source_frames == ring / 2);
         assert(kosdec_sfd_playback_request_volume(play, -188));
         mock.gain_stale = true;
         assert(kosdec_sfd_playback_service(play, true, step++) == ESTALE);
@@ -852,7 +853,7 @@ static void checked_volume(const uint8_t *movie, size_t length) {
     }
     free(area.memory);
     mock = defaults;
-    puts("SFD MONO GAIN PASS initial and live receipts, PCM, preflight retry, attempted stop");
+    printf("SFD MONO GAIN PASS ring=%u initial and live receipts, preflight retry and checked stop\n", ring);
 }
 
 static void audio_switch(const uint8_t *movie, size_t length) {
@@ -1169,6 +1170,173 @@ void sfd_test_managed_playback(const uint8_t *source, size_t source_bytes,
     enum kosdec_sfd_picture_profile profile);
 #endif
 
+#ifdef MEDIA_SFD_PLAYBACK_TEST
+/* The generated PS uses direct five-byte PTS fields in timed PES headers. */
+static uint8_t *move_origin(uint8_t *data, size_t bytes) {
+    uint8_t *c0 = NULL;
+    for(size_t offset = 0; offset + 4 < bytes;) {
+        uint8_t *p = data + offset;
+        assert(!memcmp(p, "\0\0\1", 3));
+        if(p[3] == 0xba) {
+            offset += 12;
+            continue;
+        }
+        if(p[3] == 0xb9)
+            break;
+        assert(bytes - offset >= 6);
+        size_t len = ((unsigned)p[4] << 8) | p[5];
+        assert(len <= bytes - offset - 6);
+        uint8_t *stamp = p + 6;
+        if((p[3] == 0xe0 || p[3] == 0xc0) && len >= 5 && stamp[0] >> 4 == 2) {
+            uint64_t pts = ((uint64_t)(stamp[0] & 14) << 29) | ((uint64_t)stamp[1] << 22) |
+                ((uint64_t)(stamp[2] & 254) << 14) | ((uint64_t)stamp[3] << 7) | (stamp[4] >> 1);
+            pts = (pts + 700000) & ((UINT64_C(1) << 33) - 1);
+            stamp[0] = 0x21 | ((pts >> 29) & 14);
+            stamp[1] = pts >> 22;
+            stamp[2] = 1 | ((pts >> 14) & 254);
+            stamp[3] = pts >> 7;
+            stamp[4] = 1 | ((pts << 1) & 254);
+            if(p[3] == 0xc0 && !c0) {
+                assert(len >= 25);
+                c0 = stamp + 5;
+            }
+        }
+        offset += 6 + len;
+    }
+    return c0;
+}
+
+static void managed_linked(char **paths, size_t lookahead, unsigned records) {
+    enum { TAIL = 5003 };
+    const size_t total = FRAMES + (records - 1) * TAIL;
+    size_t first_bytes, second_bytes, coded_bytes;
+    uint8_t *first = read_file(paths[1], &first_bytes);
+    uint8_t *second = read_file(paths[3], &second_bytes);
+    uint8_t *c0 = move_origin(second, second_bytes);
+    assert(c0 && !memcmp(c0 + 8, "\0\0\xac\x44", 4));
+    const size_t joined_bytes = first_bytes + (records - 1) * second_bytes;
+    uint8_t *joined = storage(joined_bytes);
+    memcpy(joined, first, first_bytes);
+    free(first);
+
+    int16_t *expected = storage(total * sizeof(*expected));
+    uint8_t *coded = read_file(paths[2], &coded_bytes);
+    reference(coded, coded_bytes, expected, FRAMES, 1);
+    free(coded);
+    coded = read_file(paths[4], &coded_bytes);
+    for(unsigned i = 1; i < records; ++i)
+        reference(coded, coded_bytes, expected + FRAMES + (i - 1) * TAIL, TAIL, 1);
+    free(coded);
+
+    const struct kosdec_sfd_playback_config config = {
+        .title = {.video_coded_bytes = 32768, .input_queue_bytes = lookahead,
+            .picture_slots = PICTURES, .expose_audio = true},
+        .audio_coded_bytes = 83, .pcm_frames = PCM_FRAMES, .ring_frames = RING,
+        .cadence = KOSDEC_SFD_VSYNC_VGA
+    };
+    struct kosdec_sfd_workspace_requirements work;
+    assert(kosdec_sfd_playback_measure(&config, &work));
+    struct kosdec_sfd_title_storage area = {.memory = storage(work.bytes), .bytes = work.bytes};
+    for(unsigned mismatch = 0; mismatch < 2; ++mismatch) {
+        if(mismatch)
+            memcpy(c0 + 8, "\0\0\xbb\x80", 4); /* Second record at 48 kHz. */
+        for(unsigned i = 1; i < records; ++i)
+            memcpy(joined + first_bytes + (i - 1) * second_bytes, second, second_bytes);
+        struct kosdec_sfd_playback_parts p;
+        assert(kosdec_sfd_playback_workspace_init(&area, &config, NULL, &p));
+        mock = (struct sfd_stream_mock) {.channels = 1, .expected = expected, .samples = total};
+        struct kosdec_adx_joint joint;
+        assert(kosdec_adx_joint_memory_init(&joint, joined, joined_bytes) ==
+            KOSDEC_ADX_JOINT_OK);
+        assert(kosdec_adx_joint_finish(&joint) == KOSDEC_ADX_JOINT_OK);
+        assert(kosdec_sfd_player_start_linked_program_joint(p.title.player, &joint) == KOSDEC_SFD_PLAYER_OK);
+
+        size_t shown = 0;
+        bool held = false, joined_while_held = false, waited_for_anchor = false, volume_set = false;
+        bool early_audio = false;
+        uint32_t fields = 100;
+        int result = 0;
+        for(unsigned step = 0; !kosdec_sfd_playback_finished(p.playback); ++step) {
+            assert(step < 30000);
+            result = kosdec_sfd_playback_service(p.playback, true, fields);
+            if(result)
+                break;
+            struct kosdec_sfd_audio_stream_status status = sample(p.stream);
+            if(!step && lookahead) {
+                errno = 0;
+                assert(!kosdec_sfd_player_get_input_joint(p.title.player) && errno == EBUSY);
+            }
+            if(status.committed_frames + status.queued_frames > FRAMES &&
+               kosdec_sfd_player_decoded_pictures(p.title.player) < PICTURES)
+                early_audio = true;
+            if(status.source_frames < FRAMES)
+                assert(!status.source_output_end && !mock.stops);
+            if(mock.seals)
+                assert(status.committed_frames == total);
+            if(!held && status.source_frames >= 16384)
+                mock.hold_playback = held = true;
+            if(mock.hold_playback && status.committed_frames + status.queued_frames > FRAMES) {
+                assert(status.source_frames < FRAMES && mock.opens == 1 && !mock.seals);
+                mock.hold_playback = false;
+                joined_while_held = true;
+            }
+            if(status.clock_valid) {
+                if(!volume_set) {
+                    assert(kosdec_sfd_playback_request_volume(p.playback, -123));
+                    assert(kosdec_sfd_playback_request_pan(p.playback, 0, 7));
+                    volume_set = true;
+                }
+                expect_requests(p.playback, -123, 1, 7, 0);
+                expect_time(p.playback, status.source_frames, 44100);
+            }
+            struct kosdec_sfd_mpeg_frame picture;
+            enum kosdec_sfd_present_result ready = kosdec_sfd_present_pull(p.title.present, &picture);
+            waited_for_anchor |= ready == KOSDEC_SFD_PRESENT_NO_CLOCK && status.clock_valid &&
+                shown == PICTURES && kosdec_sfd_present_queued(p.title.present);
+            if(ready == KOSDEC_SFD_PRESENT_FRAME || ready == KOSDEC_SFD_PRESENT_UNTIMED) {
+                assert(picture.index == shown && shown < records * PICTURES);
+                size_t index = shown % PICTURES;
+                if(index != 4) {
+                    size_t record = shown / PICTURES;
+                    uint64_t base = record ?
+                        (FRAMES + (record - 1) * TAIL) * UINT64_C(90000) / 44100 : 0;
+                    assert(picture.timing.has_pts && picture.timing.pts == base + index * UINT64_C(3000));
+                } else
+                    assert(!picture.timing.has_pts);
+                assert(kosdec_sfd_present_release(p.title.present) == KOSDEC_SFD_PRESENT_OK);
+                ++shown;
+            } else
+                assert(ready == KOSDEC_SFD_PRESENT_EMPTY || ready == KOSDEC_SFD_PRESENT_NO_CLOCK ||
+                       ready == KOSDEC_SFD_PRESENT_EARLY);
+            if(status.source_output_end || mock.stops)
+                ++fields;
+        }
+        struct kosdec_sfd_audio_stream_status status = sample(p.stream);
+        if(mismatch) {
+            assert(result == ENOTSUP && status.committed_frames + status.queued_frames == FRAMES);
+            assert(mock.opens == 1 && !mock.seals && !mock.stops);
+        } else {
+            assert(!result && shown == records * PICTURES && joined_while_held);
+            if(lookahead >= 65536)
+                assert(early_audio);
+            if(!lookahead)
+                assert(waited_for_anchor && !early_audio);
+            assert(status.source_frames == total && mock.opens == 1 && mock.seals == 1 && mock.stops == 1);
+            if(lookahead)
+                assert(!mock.starvation);
+        }
+        assert(!kosdec_sfd_playback_destroy(&p, 10));
+        assert(kosdec_adx_joint_close(&joint) == KOSDEC_ADX_JOINT_OK);
+    }
+    free(area.memory);
+    free(expected);
+    free(joined);
+    free(second);
+    printf("SFD MANAGED LINK PASS records=%u spool=%zu early=%u, exact PCM and PTS, one checked lease\n",
+        records, lookahead, lookahead >= 65536);
+}
+#endif
+
 int main(int argc, char **argv) {
     size_t bytes;
 #ifdef MEDIA_SFD_AUDIO_STREAM_MOCK
@@ -1191,7 +1359,8 @@ int main(int argc, char **argv) {
     automatic_decode_clock(movie, bytes, adx, adx_bytes, ADAPTIVE_PTS);
     automatic_decode_clock(movie, bytes, adx, adx_bytes, ADAPTIVE_SPARSE_PTS);
     mock = (struct sfd_stream_mock) {.channels = 1, .expected = expected, .samples = FRAMES};
-    checked_volume(movie, bytes);
+    checked_volume(movie, bytes, 8192);
+    checked_volume(movie, bytes, 20480);
     audio_switch(movie, bytes);
     mock = (struct sfd_stream_mock) {.channels = 1, .expected = expected, .samples = FRAMES};
 #endif
@@ -1227,6 +1396,11 @@ int main(int argc, char **argv) {
 #endif
     free(movie);
 #ifdef MEDIA_SFD_AUDIO_STREAM_MOCK
+#ifdef MEDIA_SFD_PLAYBACK_TEST
+    managed_linked(argv, 0, 2);
+    managed_linked(argv, 8191, 2);
+    managed_linked(argv, 65536, 3);
+#endif
     for(unsigned i = 0; i < 4; ++i)
         short_title(i);
     puts("SFD STREAM PASS short stereo, failed prefill, stale lease, terminal retry and STOP retry");

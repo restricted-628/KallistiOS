@@ -76,7 +76,7 @@ $(BUILD)/host/present: tests/present.c src/present.c src/present_internal.h incl
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(STRICT) -Iinclude tests/present.c src/present.c -o $@
 av-test: adx-host-archive $(BUILD)/host/shz.o
-	$(HOST_CC) $(HOST_FLAGS) tests/av.c src/player.c src/title.c src/title_workspace.c src/present.c src/audio.c src/demux.c src/decoder.c src/idct.c \
+	$(HOST_CC) $(HOST_FLAGS) -DMEDIA_SFD_LINKED_PROGRAM_TEST tests/av.c src/player.c src/player_joint.c src/title.c src/title_workspace.c src/present.c src/audio.c src/demux.c src/decoder.c src/idct.c \
 	    $(ADX_TEST_ARCHIVE) $(BUILD)/host/shz.o -lm -pthread -o $(BUILD)/host/av
 	$(abspath $(BUILD))/host/av $(AV_FIXTURES)/av.sfd $(AV_FIXTURES)/av.adx
 audio-stream-test: adx-host-archive $(BUILD)/host/shz.o

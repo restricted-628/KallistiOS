@@ -19,6 +19,12 @@ enum kosdec_sfd_present_result sfd_present_stop(struct kosdec_sfd_present *prese
 bool sfd_present_start_audio(struct kosdec_sfd_present *present, uint64_t first_pts,
     uint32_t source_hz);
 
+enum kosdec_sfd_present_result sfd_present_stage_unanchored(
+    struct kosdec_sfd_present *present, const struct kosdec_sfd_mpeg_frame *frame);
+void sfd_present_shift_timing(struct kosdec_sfd_mpeg_timing *timing, uint64_t shift);
+void sfd_present_anchor_pictures(struct kosdec_sfd_present *present, uint64_t shift);
+bool sfd_present_waiting_for_anchor(const struct kosdec_sfd_present *present);
+
 bool sfd_present_decode_cutoff(const struct kosdec_sfd_present *present,
     uint32_t lead_ticks, uint64_t *pts);
 

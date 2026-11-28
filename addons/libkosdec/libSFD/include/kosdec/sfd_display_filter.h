@@ -20,9 +20,11 @@ enum kosdec_sfd_display_filter {
    The application owns any restoration before switching to other content.
    On failure these calls return -1 with errno and leave the registers alone.
 
-   Mode selection supports standard 640x480 NTSC and PAL interlace. Under
-   standard PAL interlace a square-pixel request succeeds without a change.
-   Other video geometries return ENOTSUP. */
+   Mode selection supports native 320x240 progressive, 640x480 VGA or
+   analog interlace, and 768x576 PAL interlace. Normal restores the PVR
+   initialization scale for that framebuffer. Square-pixel applies to
+   640x480 NTSC interlace and leaves the other supported modes as they
+   were. Other video geometries return ENOTSUP. */
 int kosdec_sfd_display_set_filter(enum kosdec_sfd_display_filter mode);
 
 /* Set the three-tap vertical filter weights in render register order. The

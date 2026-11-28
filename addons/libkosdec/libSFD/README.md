@@ -346,6 +346,16 @@ polygon lists. After initializing PVR with vertex DMA, use
 32-byte-aligned allocation is split between two RAM banks. Allow room in
 each bank for movie packets, application geometry and the list terminator.
 Keep each allocation alive until a checked replacement or PVR shutdown.
+
+The PVR adapter submits reciprocal depth (`1.0f / depth`). Its default
+movie depth of `65536` produces `0x1p-16f`, behind KOS's initial PVR
+clip plane at `0.0001f`. For a dedicated movie scene, call
+`pvr_set_zclip(0x1p-17f)` between scenes to admit the full movie depth
+range. In a shared scene, keep the application's clip plane and set the
+movie depth with `kosdec_sfd_present_set_display` so its reciprocal
+is greater than that plane and places it correctly among the other
+geometry. The application owns any clip restoration after playback.
+
 For a managed video title, call
 `kosdec_sfd_pvr_movie_measure` before allocating the aligned CPU workspace.
 After PVR initialization, call `kosdec_sfd_pvr_movie_create` to allocate one
@@ -722,7 +732,7 @@ uses qualified fields for nominal audio synchronization, and completes
 after the pictures drain. After checked stop the request carries to the
 next bind and can be changed before that bind.
 
-For mono 44.1 kHz audio with an 8192-frame device ring, use
+For mono 44.1 kHz audio with an 8192- or 20480-frame device ring, use
 `kosdec_sfd_audio_stream_enable_gain` before starting the stream. The
 checked Audio backend applies initial and live attenuation. Use
 `kosdec_sfd_playback_request_volume` to set the request and

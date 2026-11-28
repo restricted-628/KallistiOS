@@ -27,7 +27,8 @@ static int error(int code) {
 
 int snd_retained_pcm_open(snd_retained_pcm_t **out, unsigned channels,
     uint32_t rate, uint32_t ring, snd_retained_pcm_fill_t fill, void *context) {
-    assert(channels == mock.channels && rate == 44100 && ring == 8192);
+    unsigned expected_ring = mock.expected_ring ? mock.expected_ring : 8192;
+    assert(channels == mock.channels && rate == 44100 && ring == expected_ring);
     ++mock.opens;
     device = (struct snd_retained_pcm) {
         .fill = fill, .context = context, .channels = channels, .half = ring / 2

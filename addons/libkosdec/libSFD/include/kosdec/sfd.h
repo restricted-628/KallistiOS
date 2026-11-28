@@ -16,7 +16,9 @@ struct kosdec_sfd_info {
     uint64_t first_pts, last_pts;
 };
 /* NULL output performs validated sizing only. Otherwise capacity is checked
-   before every write. Input/output must not overlap. No retained pointers. */
+   before every write. Accepts the fixed outer Sofdec header or a program
+   with the private Sofdec metadata marker. Input/output must not overlap.
+   No retained pointers. */
 enum kosdec_sfd_result kosdec_sfd_video_extract(const uint8_t *input, size_t bytes,
                                   uint8_t *output, size_t capacity,
                                   struct kosdec_sfd_info *info);
@@ -47,7 +49,8 @@ struct kosdec_sfd_demux {
 
 void kosdec_sfd_demux_init(struct kosdec_sfd_demux *demux);
 
-/* Feed a sequential MPEG-1 program starting at its first pack. Only E0 and
+/* Feed a sequential MPEG-1 program starting at its first pack or its
+   fixed 8192-byte outer Sofdec header. Only E0 and
    C0 yield PACKET. The returned span borrows this call's input. offset and
    payload_bytes locate it in the packet, including an event for empty payload.
    Consume or retain the input until the event is handled. Pass only the

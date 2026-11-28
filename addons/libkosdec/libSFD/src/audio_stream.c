@@ -6,6 +6,7 @@
 #include "snd_retained_start_tl.h"
 #include "adx_gain_internal.h"
 #include "audio_workspace_internal.h"
+#include "audio_link_internal.h"
 #include "present_internal.h"
 #include <errno.h>
 #include <stdalign.h>
@@ -13,6 +14,8 @@
 
 #define SOURCE_GENERATION UINT64_C(1)
 #define ADX_GROUP_FRAMES 32u
+#define PTS_WRAP (UINT64_C(1) << 33)
+#define PTS_RATE UINT64_C(90000)
 
 struct kosdec_sfd_audio_stream {
     struct kosdec_sfd_audio *audio;
@@ -20,13 +23,14 @@ struct kosdec_sfd_audio_stream {
     snd_retained_pcm_t *device;
     int16_t *pcm;
     size_t capacity, head, copied;
-    uint32_t ring, session;
-    uint64_t epoch, gain_request;
+    uint32_t ring, session, sample_rate;
+    uint64_t epoch, gain_request, first_pts;
     int gain_requested, gain_applied;
     uint8_t gain_tl;
     unsigned channels;
     int fault;
     bool sealed, started, stopping, gain_enabled, gain_valid, close_pending;
+    bool linked, read_ahead, final_record, record_format_checked, has_first_pts;
     struct kosdec_sfd_audio_stream_status status;
 };
 
@@ -79,6 +83,48 @@ static size_t advance(const struct kosdec_sfd_audio_stream *s, size_t frames) {
     return index < s->capacity ? index : index - s->capacity;
 }
 
+static bool final_audio(const struct kosdec_sfd_audio_stream *s) {
+    return s->status.codec_end && (!s->linked || s->final_record);
+}
+
+void sfd_audio_stream_link(struct kosdec_sfd_audio_stream *s, bool read_ahead) {
+    s->linked = true;
+    s->read_ahead = read_ahead;
+}
+
+void sfd_audio_stream_link_finish(struct kosdec_sfd_audio_stream *s) {
+    s->final_record = true;
+}
+
+bool sfd_audio_stream_origin(const struct kosdec_sfd_audio_stream *s,
+    uint64_t *pts, uint32_t *hz) {
+    if(!s->has_first_pts)
+        return false;
+    *pts = s->first_pts;
+    *hz = s->sample_rate;
+    return true;
+}
+
+int sfd_audio_stream_next_record(struct kosdec_sfd_audio_stream *s, uint64_t *anchor) {
+    if(!s->linked || s->final_record || !s->status.codec_end)
+        return EBUSY;
+    if(!s->has_first_pts)
+        return EBADMSG;
+    uint64_t frames = s->status.committed_frames + s->status.queued_frames;
+    uint64_t whole = frames / s->sample_rate;
+    if(whole > (PTS_WRAP / 2 - 1) / PTS_RATE)
+        return ERANGE;
+    uint64_t ticks = whole * PTS_RATE + (frames % s->sample_rate) * PTS_RATE / s->sample_rate;
+    if(ticks >= PTS_WRAP / 2)
+        return ERANGE;
+    int result = sfd_audio_next_record(s->audio);
+    if(result)
+        return result;
+    s->record_format_checked = s->status.codec_end = false;
+    *anchor = (s->first_pts + ticks) & (PTS_WRAP - 1);
+    return 0;
+}
+
 int kosdec_sfd_audio_stream_decode(struct kosdec_sfd_audio_stream *s) {
     if(!s)
         return EINVAL;
@@ -98,14 +144,25 @@ int kosdec_sfd_audio_stream_decode(struct kosdec_sfd_audio_stream *s) {
     if(r.status > KOSDEC_ADX_DONE)
         return fail(s, r.status == KOSDEC_ADX_UNSUPPORTED ? ENOTSUP :
                        r.status == KOSDEC_ADX_IO_ERROR ? EIO : EBADMSG);
-    if(!s->channels && (r.frames || r.status == KOSDEC_ADX_DONE)) {
+    if(!s->record_format_checked && (r.frames || r.status == KOSDEC_ADX_DONE)) {
         struct kosdec_sfd_audio_info info;
         if(kosdec_sfd_audio_get_info(s->audio, &info) != KOSDEC_ADX_DONE ||
-           info.adx.channels < 1 || info.adx.channels > 2)
+           info.adx.channels < 1 || info.adx.channels > 2 || !info.adx.sample_rate)
             return fail(s, EPROTO);
-        s->channels = info.adx.channels;
+        if(s->channels) {
+            if(s->channels != info.adx.channels || s->sample_rate != info.adx.sample_rate)
+                return fail(s, ENOTSUP);
+        } else {
+            s->channels = info.adx.channels;
+            s->sample_rate = info.adx.sample_rate;
+            s->has_first_pts = info.has_first_pts;
+            s->first_pts = info.first_pts;
+        }
+        s->record_format_checked = true;
     }
     if(r.frames) {
+        if(r.frames > UINT64_MAX - s->status.committed_frames - s->status.queued_frames)
+            return fail(s, EOVERFLOW);
         size_t tail = advance(s, s->status.queued_frames);
         size_t first = s->capacity - tail;
         if(first > r.frames)
@@ -148,7 +205,7 @@ static int fill(void *context, int16_t *pcm, uint32_t frames,
     }
     if(real < frames)
         spans[n++] = (snd_retained_pcm_span_t) {
-            .frames = frames - real, .kind = s->status.codec_end
+            .frames = frames - real, .kind = final_audio(s)
                 ? SND_RETAINED_PCM_TERMINAL_SILENCE : SND_RETAINED_PCM_STARVATION
         };
     return n;
@@ -159,7 +216,7 @@ static int commit_fill(struct kosdec_sfd_audio_stream *s) {
     s->status.queued_frames -= s->copied;
     s->status.committed_frames += s->copied;
     s->copied = 0;
-    if(!s->sealed && s->status.codec_end && !s->status.queued_frames) {
+    if(!s->sealed && final_audio(s) && !s->status.queued_frames) {
         if(snd_retained_pcm_seal(s->device, SOURCE_GENERATION, s->status.committed_frames) < 0)
             return fail(s, errno);
         s->sealed = true;
@@ -197,7 +254,8 @@ int kosdec_sfd_audio_stream_enable_gain(struct kosdec_sfd_audio_stream *s) {
         return EINVAL;
     if(s->device || s->stopping || s->fault)
         return EBUSY;
-    if(s->ring != 8192 || (s->channels && s->channels != 1))
+    if((s->ring != 8192 && s->ring != 20480) ||
+       (s->channels && s->channels != 1))
         return ENOTSUP;
     s->gain_enabled = true;
     return 0;
@@ -267,21 +325,19 @@ int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
         return s->fault;
     if(s->device)
         return EBUSY;
-    if(!s->status.codec_end && s->status.queued_frames < s->ring)
+    if(!final_audio(s) && s->status.queued_frames < s->ring)
         return EAGAIN;
 
-    struct kosdec_sfd_audio_info info;
-    if(kosdec_sfd_audio_get_info(s->audio, &info) != KOSDEC_ADX_DONE ||
-       (s->present && !info.has_first_pts))
+    if(!s->sample_rate || (s->present && !s->has_first_pts))
         return fail(s, EINVAL);
     int volume = 0;
     if(s->gain_enabled) {
-        if(s->channels != 1 || info.adx.sample_rate != 44100)
+        if(s->channels != 1 || s->sample_rate != 44100)
             return fail(s, ENOTSUP);
         if(!kosdec_sfd_audio_get_volume(s->audio, &volume))
             return fail(s, EPROTO);
     }
-    if(snd_retained_pcm_open(&s->device, s->channels, info.adx.sample_rate, s->ring,
+    if(snd_retained_pcm_open(&s->device, s->channels, s->sample_rate, s->ring,
         fill, s) < 0)
         return errno ? errno : EIO;
     uint8_t tl = s->gain_enabled ? legacy_gain_tl(volume) : 0;
@@ -300,7 +356,7 @@ int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
         return fail(s, errno);
     s->epoch = clock.epoch;
     s->session = clock.session;
-    if(s->present && !sfd_present_start_audio(s->present, info.first_pts, info.adx.sample_rate))
+    if(s->present && !sfd_present_start_audio(s->present, s->first_pts, s->sample_rate))
         return fail(s, EBUSY);
     s->started = true;
 
@@ -323,6 +379,19 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
     if(!s->started)
         return EINVAL;
 
+    snd_retained_pcm_snapshot_t clock;
+    if(s->read_ahead && !final_audio(s) && s->status.queued_frames < s->ring / 2) {
+        /* A retained poll can immediately write a half-ring. Leave that
+           write pending until the producer has a whole half or true EOF.
+           The query has no device I/O and detects an expired cursor proof. */
+        if(snd_retained_pcm_query(s->device, SOURCE_GENERATION, &clock) < 0)
+            return fail(s, errno);
+        int result = observe(s, &clock);
+        if(result == EAGAIN && clock.clock_error == ETIMEDOUT)
+            return fail(s, EOVERFLOW);
+        return result ? result : EAGAIN;
+    }
+
     int error = begin_gain(s);
     if(error)
         return fail(s, error);
@@ -336,7 +405,6 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
         if(error)
             return error;
     }
-    snd_retained_pcm_snapshot_t clock;
     if(snd_retained_pcm_query(s->device, s->sealed || s->status.committed_frames ?
         SOURCE_GENERATION : 0, &clock) < 0)
         return fail(s, errno);

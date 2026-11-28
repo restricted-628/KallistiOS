@@ -7,7 +7,7 @@
 struct sfd_stream_mock {
     const int16_t *expected;
     size_t samples;
-    unsigned channels;
+    unsigned channels, expected_ring;
     unsigned polls, fills, starvation, terminal, stops;
     int next_poll_error;
     bool fill_before_error, wrong_identity, stop_timeout, start_error, clock_unqualified;

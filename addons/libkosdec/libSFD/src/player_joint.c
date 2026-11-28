@@ -153,7 +153,7 @@ struct kosdec_adx_joint *kosdec_sfd_player_get_input_joint(struct kosdec_sfd_pla
 }
 
 static enum kosdec_sfd_player_result start_joint(struct kosdec_sfd_player *player,
-    struct kosdec_adx_joint *joint, bool linked_mpv) {
+    struct kosdec_adx_joint *joint, enum sfd_joint_input input) {
     struct kosdec_adx_joint_info info;
     if(!player || !joint || kosdec_adx_joint_query(joint, &info) != KOSDEC_ADX_JOINT_OK)
         return KOSDEC_SFD_PLAYER_INVALID;
@@ -166,15 +166,20 @@ static enum kosdec_sfd_player_result start_joint(struct kosdec_sfd_player *playe
         return KOSDEC_SFD_PLAYER_BUSY;
 
     return kosdec_sfd_private_start_joint(player, joint,
-        info.kind == KOSDEC_ADX_JOINT_QUEUE ? &queue_ops : &ops, linked_mpv);
+        info.kind == KOSDEC_ADX_JOINT_QUEUE ? &queue_ops : &ops, input);
 }
 
 enum kosdec_sfd_player_result kosdec_sfd_player_start_joint(
     struct kosdec_sfd_player *player, struct kosdec_adx_joint *joint) {
-    return start_joint(player, joint, false);
+    return start_joint(player, joint, SFD_JOINT_SINGLE_PROGRAM);
 }
 
 enum kosdec_sfd_player_result kosdec_sfd_player_start_linked_mpv_joint(
     struct kosdec_sfd_player *player, struct kosdec_adx_joint *joint) {
-    return start_joint(player, joint, true);
+    return start_joint(player, joint, SFD_JOINT_LINKED_MPV);
+}
+
+enum kosdec_sfd_player_result kosdec_sfd_player_start_linked_program_joint(
+    struct kosdec_sfd_player *player, struct kosdec_adx_joint *joint) {
+    return start_joint(player, joint, SFD_JOINT_LINKED_PROGRAM);
 }
