@@ -709,6 +709,77 @@ int gdrom_direct_load_aica(uint32_t *sound_offset, uint32_t fad, size_t sectors,
                            gdrom_direct_sector_type_t sector_type,
                            uint32_t timeout, gdrom_direct_result_t *result);
 
+/** \brief Opaque identity of an unpublished GD-to-AICA allocation.
+
+    Zero is invalid. Copying the token does not create another reservation.
+    Coordinate shared use and allow synchronous calls to finish before
+    destroying their thread or unloading their code.
+*/
+typedef uint64_t gdrom_direct_aica_reservation_t;
+
+/** \brief Reserve an unpublished retail wave-RAM span for direct loading.
+
+    Call from an IRQ-enabled thread with the normal sound allocator initialized.
+    Choose an exact nonzero multiple of 32 bytes that can be filled by the
+    intended whole-sector transfers. On success, *reservation receives a
+    nonzero token. On failure, it remains unchanged.
+
+    A live reservation blocks checked pool, sound and SPU reconfiguration.
+    Adopt or discard every token before orderly shutdown or exec. On the
+    normal exit path, cleanup in an atexit callback is too late.
+
+    \retval 0  Reservation created.
+    \retval -1 Failure, with errno set.
+*/
+int gdrom_direct_aica_reserve(size_t bytes,
+                             gdrom_direct_aica_reservation_t *reservation);
+
+/** \brief Fill the next contiguous part of a reservation using direct G1 DMA.
+
+    Write whole sectors from fad at exactly the current loaded prefix.
+    The entire extent must fit the reservation. Only one fill can own the
+    writer at a time. Keep the disc and source mapping stable across fills
+    and retries. Use the synchronous IRQ-enabled loading phase, deadline
+    (1..500 ms per fill), and cooperative access restrictions described
+    for gdrom_direct_load_aica(). Raw sector counts must be even.
+
+    Only exact retired success advances the prefix. A retired failure may
+    have written part of the requested span. Retry from the old prefix or
+    discard the reservation. A faulted drive may require recovery before
+    another transfer. Optional result diagnostics may report bytes that
+    were written but did not advance the prefix. Unretired hardware takes
+    the existing nonreturning fault path.
+
+    \retval 0  The entire fill retired and advanced the prefix.
+    \retval -1 Failure, with errno set.
+*/
+int gdrom_direct_aica_fill(gdrom_direct_aica_reservation_t reservation,
+                          size_t byte_offset, uint32_t fad, size_t sectors,
+                          gdrom_direct_sector_type_t sector_type,
+                          uint32_t timeout, gdrom_direct_result_t *result);
+
+/** \brief Publish a fully filled reservation as an ordinary sound allocation.
+
+    Call from an IRQ-enabled thread. On success, invalidates the token and
+    writes the allocator offset to *sound_offset. Establish ordinary sound
+    lifecycle ownership before adopting, and free with snd_mem_free() after
+    all users retire. On failure, *sound_offset remains unchanged.
+
+    \retval 0  The complete allocation was transferred to the caller.
+    \retval -1 Failure, with errno set.
+*/
+int gdrom_direct_aica_adopt(gdrom_direct_aica_reservation_t reservation,
+                           uint32_t *sound_offset);
+
+/** \brief Release an unpublished reservation and invalidate its token.
+
+    Call from an IRQ-enabled thread. A currently running fill causes EBUSY.
+
+    \retval 0  The reservation was released.
+    \retval -1 Failure, with errno set.
+*/
+int gdrom_direct_aica_discard(gdrom_direct_aica_reservation_t reservation);
+
 /** \brief Queue a cooked or raw read through the direct GD-DMA transport.
 
     This is the asynchronous form of the experimental direct DMA operation.

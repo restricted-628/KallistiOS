@@ -35,6 +35,7 @@
 #include "gaps_internal.h"
 #include "dma_memory.h"
 #include "../sound/arm/aica_cmd_iface.h"
+#include "../sound/snd_mem_reservation.h"
 
 /* Register ordering in this file is a load-bearing part of the transport.
 
@@ -2542,6 +2543,7 @@ int gdrom_direct_read_sectors_dma_aica(
 }
 
 #include "gdrom_aica_load.inc"
+#include "gdrom_aica_reservation.inc"
 
 int gdrom_direct_read_sectors_dma_gaps(
         gaps_sram_lease_t lease, size_t offset, uint32_t fad, size_t sectors,
