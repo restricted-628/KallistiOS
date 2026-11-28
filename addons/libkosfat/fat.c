@@ -34,11 +34,23 @@ static void make_mru(fat_fs_t *fs, fat_cache_t **cache, int block) {
 }
 
 
+/* Cache keys are absolute sectors in the first FAT. Keep them independent
+   of the selected on-disk copy. */
+static bool fat_block_in_range(const fat_fs_t *fs, uint32_t bn) {
+    return bn >= fs->sb.reserved_sectors
+        && bn - fs->sb.reserved_sectors < fs->sb.fat_size;
+}
+
+static uint64_t fat_copy_sector(const fat_fs_t *fs, uint32_t bn, uint8_t copy) {
+    return bn + (uint64_t)copy * fs->sb.fat_size;
+}
+
 static int fat_fatblock_read_nc(fat_fs_t *fs, uint32_t bn, uint8_t *rv) {
-    if(fs->sb.fat_size <= bn)
+    if(!fat_block_in_range(fs, bn))
         return -EINVAL;
 
-    if(fs->dev->read_blocks(fs->dev, bn, 1, rv))
+    uint64_t sector = fat_copy_sector(fs, bn, fs->sb.active_fat);
+    if(fs->dev->read_blocks(fs->dev, sector, 1, rv))
         return -EIO;
 
     return 0;
@@ -46,11 +58,16 @@ static int fat_fatblock_read_nc(fat_fs_t *fs, uint32_t bn, uint8_t *rv) {
 
 static int fat_fatblock_write_nc(fat_fs_t *fs, uint32_t bn,
                                  const uint8_t *blk) {
-    if(fs->sb.fat_size <= bn)
+    if(!fat_block_in_range(fs, bn))
         return -EINVAL;
 
-    if(fs->dev->write_blocks(fs->dev, bn, 1, blk))
-        return -EIO;
+    uint8_t first = fs->sb.active_fat;
+    uint8_t end = fs->sb.mirror_fats ? fs->sb.num_fats : first + 1;
+    for(uint8_t copy = first; copy < end; ++copy) {
+        uint64_t sector = fat_copy_sector(fs, bn, copy);
+        if(fs->dev->write_blocks(fs->dev, sector, 1, blk))
+            return -EIO;
+    }
 
     return 0;
 }

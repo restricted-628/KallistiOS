@@ -11,6 +11,7 @@
 __BEGIN_DECLS
 
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef struct fat_bpb {
     uint8_t jmp[3];         /* 0xEB 0x?? 0x90 or 0xE9 0x?? 0x?? */
@@ -100,6 +101,8 @@ typedef struct fat_superblock {
     uint16_t reserved_sectors;
     uint8_t sectors_per_cluster;
     uint8_t num_fats;
+    uint8_t active_fat;
+    bool mirror_fats;
 } fat_superblock_t;
 
 #define FAT_MAX_FAT12_CLUSTERS  4084

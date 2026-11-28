@@ -98,27 +98,32 @@ int fat_write_fsinfo(fat_fs_t *fs) {
 }
 
 static int fat_parse_boot(fat_bootblock_t *bb, fat_superblock_t *sb) {
-    uint32_t rds, fsz, ts, ds, bps, rs, nc, fds;
+    uint32_t rds, fsz, ts, ds, bps, rs, nc;
 
     /* Do work needed to determine what type of filesystem we have... */
     rds = bb->bpb.root_dir_entries[0] | (bb->bpb.root_dir_entries[1] << 8);
     bps = bb->bpb.bytes_per_sector[0] | (bb->bpb.bytes_per_sector[1] << 8);
+    if(!bps || !bb->bpb.sectors_per_cluster)
+        return -EINVAL;
     rds = ((rds << 5) + (bps - 1)) / bps;
 
     fsz = bb->bpb.fat_size[0] | (bb->bpb.fat_size[1] << 8);
     if(!fsz)
         fsz = bb->ebpb.fat32.fat_size[0] | (bb->ebpb.fat32.fat_size[1] << 8) |
             (bb->ebpb.fat32.fat_size[2] << 16) |
-            (bb->ebpb.fat32.fat_size[3] << 24);
+            ((uint32_t)bb->ebpb.fat32.fat_size[3] << 24);
 
     ts = bb->bpb.num_sectors16[0] | (bb->bpb.num_sectors16[1] << 8);
     if(!ts)
         ts = bb->bpb.num_sectors32[0] | (bb->bpb.num_sectors32[1] << 8) |
-            (bb->bpb.num_sectors32[2] << 16) | (bb->bpb.num_sectors32[3] << 24);
+            (bb->bpb.num_sectors32[2] << 16) |
+            ((uint32_t)bb->bpb.num_sectors32[3] << 24);
 
     rs = bb->bpb.reserved_sectors[0] | (bb->bpb.reserved_sectors[1] << 8);
-    fds = rs + (bb->bpb.num_fats * fsz) + rds;
-    ds = ts - fds;
+    uint64_t first_data = rs + (uint64_t)bb->bpb.num_fats * fsz + rds;
+    if(!rs || !fsz || first_data >= ts)
+        return -EINVAL;
+    ds = ts - (uint32_t)first_data;
 
     nc = ds / bb->bpb.sectors_per_cluster;
 
@@ -130,7 +135,8 @@ static int fat_parse_boot(fat_bootblock_t *bb, fat_superblock_t *sb) {
     sb->num_clusters = nc;
     sb->num_fats = bb->bpb.num_fats;
     sb->sectors_per_cluster = bb->bpb.sectors_per_cluster;
-    sb->first_data_block = fds;
+    sb->first_data_block = (uint32_t)first_data;
+    sb->mirror_fats = true;
 
     if(nc <= FAT_MAX_FAT12_CLUSTERS)
         sb->fs_type = FAT_FS_FAT12;
@@ -149,6 +155,16 @@ static int fat_parse_boot(fat_bootblock_t *bb, fat_superblock_t *sb) {
             (bb->ebpb.fat32.rootdir_cluster[3] << 24);
 
     if(sb->fs_type == FAT_FS_FAT32) {
+        /* BPB_ExtFlags uses bit 7 to disable mirroring. In that case,
+           bits 0–3 identify the only FAT to read and write. */
+        uint8_t flags = bb->ebpb.fat32.flags[0];
+        if(flags & 0x80) {
+            sb->active_fat = flags & 0x0f;
+            if(sb->active_fat >= sb->num_fats)
+                return -EINVAL;
+            sb->mirror_fats = false;
+        }
+
         /* Make sure that the filesystem is sane... */
         if(bb->ebpb.fat32.fs_version[0] || bb->ebpb.fat32.fs_version[1])
             return -EINVAL;
