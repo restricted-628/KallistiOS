@@ -7,6 +7,9 @@
 #include "vqcompress.h"
 #include "elbg.h"
 #include "mycommon.h"
+#ifdef PVRTEX_LIBVQ
+#include "vq.h"
+#endif
 
 void vqcInit(VQCompressor *c, vqcFormat input_format, unsigned channels, unsigned pix_per_cb, unsigned cb_size) {
 	assert(c);
@@ -125,17 +128,36 @@ vqcResults vqcCompress(VQCompressor *c, int quality) {
 	assert(int_codebook);
 	assert(result.indices);
 
-	//Run ELBG to generate codebook
-	struct ELBGContext *elbgcxt = 0;
-	struct AVLFG randcxt;
-	av_lfg_init(&randcxt, 1);
-	int errval = avpriv_elbg_do(&elbgcxt, c->data, c->dimensions, c->point_cnt, int_codebook, c->cb_size, quality, result.indices, &randcxt, 0);
-	assert(errval == 0);
-	avpriv_elbg_free(&elbgcxt);
+	// Train texture vectors; palette generation keeps its usual trainer.
+#ifdef PVRTEX_LIBVQ
+	if(c->pix_per_cb > 1) {
+		size_t elements = (size_t)c->point_cnt * c->dimensions;
+		uint8_t *compact = malloc(elements), *labels = malloc(c->point_cnt);
+		uint8_t *centers = malloc(cb_elem_cnt);
+		if(!compact || !labels || !centers || !int_codebook || !result.indices)
+			ErrorExit("Out of memory for libVQ");
+		for(size_t i = 0; i < elements; ++i)
+			compact[i] = (uint8_t)c->data[i];
+		if(vq_train_u8(compact, c->point_cnt, c->dimensions, c->cb_size, centers, labels))
+			ErrorExit("libVQ could not train this texture");
+		for(size_t i = 0; i < cb_elem_cnt; ++i) int_codebook[i] = centers[i];
+		for(size_t i = 0; i < c->point_cnt; ++i) result.indices[i] = labels[i];
+		free(compact); free(labels); free(centers);
+	} else
+#endif
+	{
+		struct ELBGContext *elbgcxt = 0;
+		struct AVLFG randcxt;
+		av_lfg_init(&randcxt, 1);
+		int errval = avpriv_elbg_do(&elbgcxt, c->data, c->dimensions, c->point_cnt, int_codebook, c->cb_size, quality, result.indices, &randcxt, 0);
+		if(errval != 0)
+			ErrorExit("ELBG could not train this codebook");
+		avpriv_elbg_free(&elbgcxt);
+	}
 
 	//Convert int_codebook to input_format
 	assert(c->format == VQC_UINT8);
-	char *dst = result.codebook = malloc(c->cb_size * c->dimensions);
+	uint8_t *dst = result.codebook = malloc(c->cb_size * c->dimensions);
 	assert(dst);
 	unsigned curchannel = 0;
 

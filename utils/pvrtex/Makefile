@@ -33,10 +33,21 @@ all: $(TARGET) README
 $(TARGET): $(OBJS)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
+# Opt-in: change texture training only, keeping the normal palette quantizer.
+VQ_DIR = ../../addons/libvq
+pvrtex-libvq: $(filter-out vqcompress.o,$(OBJS)) vqcompress_alt.o libvq_train.o
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+vqcompress_alt.o: vqcompress.c vqcompress.h $(VQ_DIR)/vq.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(VQ_DIR) -DPVRTEX_LIBVQ -c $< -o $@
+
+libvq_train.o: $(VQ_DIR)/vq.c $(VQ_DIR)/vq.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
 main.o: main.c info/options.h info/examples.h
 
 clean:
-	rm -f $(TARGET) $(OBJS) README
+	rm -f $(TARGET) $(OBJS) README pvrtex-libvq vqcompress_alt.o libvq_train.o
 
 README: readme_unformatted.txt
 	fmt -s readme_unformatted.txt > README

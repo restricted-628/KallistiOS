@@ -48,7 +48,8 @@ compare: received
 			done; \
 		fi; \
 	done
-	@echo "\nAll tests passed!"; \
+	@python3 pal-vq-mips.py $(PVRTEX)
+	@echo "\nAll tests passed!"
 
 # Approve results
 approve:

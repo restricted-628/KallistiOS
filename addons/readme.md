@@ -11,6 +11,8 @@ by building KOS.
 
 A few addons are supplied with KallistiOS. These include:
 
+- [libVQ](libvq/README.md): optional host texture training and grouped-codebook tools.
+
 - [libvmdemand](libvmdemand/README.md): opt-in read faults on admitted immutable disc-file ranges.
 - [KOSdec](libkosdec/README.md): independently buildable codec, player and archive components.
 - [libsh4der](libsh4der/README.md): effects and math adapters for the existing renderer.

@@ -505,7 +505,9 @@ void pteCompress(PvrTexEncoder *pte) {
 
 		//Expand the last 4x2 area into 4x4 by duplicating the 4x2 area
 		pxlABGR8888 last[4*4];
-		pxlABGR8888 *src = pte->pvr_tex32 + MipMapOffset(pte->pixel_format, 0, pteTopMipLvl(pte)) + pte->w*pte->h - 8;
+		/* pvr_tex32 contains unpacked texels. The partial vector follows
+		   the perfect prefix and all the complete training vectors. */
+		const pxlABGR8888 *src = pte->pvr_tex32 + perfect_mip_pixels + npxlcnt;
 		memcpy(last, src, 8 * sizeof(pxlABGR8888));
 		memcpy(last+8, src, 8 * sizeof(pxlABGR8888));
 		vqcAddPoints(&vqc, last, 16);
