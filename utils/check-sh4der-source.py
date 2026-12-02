@@ -5,7 +5,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBMODULE = "addons/libsh4der/upstream"
-PIN = "63e686b339ded85732d850e8efcc1a898d4933a5"
+PIN = "0a2f81752eab253aab19f64eabb2da5884e7866e"
 URL = "https://github.com/JiltedValkyrie/SH4DER-PVR.git"
 
 
@@ -30,8 +30,8 @@ def verify():
         link = ROOT / "addons/include" / name
         if not link.is_symlink() or link.resolve(strict=True) != vendor / target:
             raise ValueError(f"unexpected public header link: {name}")
-    for license_path in ("LICENSE", "sh4dow-dc/LICENSE"):
-        if not (vendor / license_path).is_file():
+    for license_path in (vendor / "LICENSE", ROOT / "addons/libsh4der/LICENSE.SH4DOW-DC"):
+        if not license_path.is_file():
             raise ValueError(f"missing dependency license: {license_path}")
 
 

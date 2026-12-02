@@ -86,6 +86,13 @@ static int snd_mem_reconfigure_end(void) {
     return 0;
 }
 
+/* Stand-in for newlib's non-threaded state; teardown must still be gated. */
+static unsigned nonthread_reent;
+static void _reclaim_reent(unsigned *state) {
+    CHECK(state == &nonthread_reent && !net_shutdown_runtime_live);
+    ++destructive;
+}
+
 static void destructive_step(void) {
     if(check_wave_steps)
         CHECK(current && wave_owner == current);

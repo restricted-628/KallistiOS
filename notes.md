@@ -12,6 +12,14 @@ external titles out of public prose. Retain contributor credits and required not
 Keep function-by-function implementation inventories in private handoffs,
 not in public component guides.
 
+**Upstream integration (2026-12-02):** The fork links one SH4ZAM provider
+(`4fb8aa07`) for its SH4DER adapter (`0a2f8175`); upstream's nested demo
+dependencies are not KOS link inputs. KOS `6415eaeb` is reconciled with the
+fork's calculated per-bank OPB end and checked sound-queue admission. The
+upstream command-layout cache is not adopted: its posting path does not
+perform the fork's validation and capacity check. Caller-provided thread
+stacks of unspecified size still fail with `EINVAL` before allocation.
+
 **Movie playback (2026-11-28):** Keep libSFD independently buildable. Video-only
 clients need not link libADX; applications that use synchronized audio opt in.
 Count a requested device setting as applied only after the backend confirms

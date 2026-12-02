@@ -1,6 +1,6 @@
 # First-class SH4ZAM integration
 
-This example verifies that the bundled SH4ZAM 0.10.0 library is available through
+This example verifies that the bundled SH4ZAM 0.11.0 library is available through
 the normal KOS include and link environment. Its Makefile deliberately does not
 add `-lsh4zam`; the standard grouped KOS libraries supply the implementation and
 discard unused sections normally.
@@ -191,7 +191,7 @@ SH4ZAM out-of-line matrix backend: PASS
 Successful completion prints:
 
 ```text
-RESULT: PASS (SH4ZAM 0.10.0 camera, frustum, geometry, and fibers)
+RESULT: PASS (SH4ZAM 0.11.0 camera, frustum, geometry, and fibers)
 ```
 
 The same result is shown on a green framebuffer for emulator or hardware

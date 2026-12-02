@@ -14,6 +14,8 @@
 #include <string.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <reent.h>
+
 #include <kos/banner.h>
 #include <kos/dbgio.h>
 #include <kos/dbglog.h>
@@ -41,6 +43,9 @@
 #include "shutdown_internal.h"
 #include "../hardware/spu_internal.h"
 #include "../sound/snd_mem_reservation.h"
+
+/* A reent struct for newlib to point to before/after threading */
+static struct _reent nonthread_reent;
 
 /* ctor/dtor stuff from libgcc. */
 extern void _init(void);
@@ -459,6 +464,10 @@ void arch_main(void) {
     /* Enable caches */
     cache_write_ccr((uint32_t)~0, CCR_DEFAULT);
 
+    /* Init then set newlib's reent, for errno usage */
+    _REENT_INIT_PTR(&nonthread_reent);
+    _impure_ptr = &nonthread_reent;
+
     dma_init();
 
     /* Ensure the WDT is not enabled from a previous session */
@@ -525,6 +534,9 @@ void arch_shutdown(void) {
     /* The weak hook runs with reservation admission closed. */
     arch_auto_shutdown();
     net_shutdown_runtime_live = false;
+
+    /* Clean up newlib reent */
+    _reclaim_reent(&nonthread_reent);
 
     if(__kos_init_flags & INIT_MALLOCSTATS) {
         malloc_stats();

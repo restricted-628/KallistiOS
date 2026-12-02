@@ -1,7 +1,8 @@
 # SH4DER-PVR for KOS Experimental
 
 Pinned dependency: [JiltedValkyrie/SH4DER-PVR](https://github.com/JiltedValkyrie/SH4DER-PVR)
-at `63e686b339ded85732d850e8efcc1a898d4933a5`. The upstream checkout is
+at `0a2f81752eab253aab19f64eabb2da5884e7866e`. The KOS adapter builds against
+KOS's SH4ZAM pin, not the demo suite's nested SH4ZAM or DCE sender. The upstream checkout is
 unmodified. Initialize it with `git submodule update --init --recursive`.
 When upgrading a built checkout from `32912914`, clean this addon before
 rebuilding: old dependency files name sources under `sh4dow-dc/src/` that
@@ -89,7 +90,7 @@ use pre-effect capture for exact source data. See COVERAGE.md for contracts.
 ## Licensing and attribution
 
 Read [SH4DER-PVR's license](upstream/LICENSE) and the bundled
-[SH4DOW-DC license](upstream/sh4dow-dc/LICENSE). These are custom licenses,
+[original SH4DOW-DC notice](LICENSE.SH4DOW-DC). These are custom licenses,
 **not MIT**. Both require attribution/notice preservation and restrict sale
 of the original or substantially similar derivatives as standalone libraries,
 plugins or software packages. Their stated permission for incorporation in

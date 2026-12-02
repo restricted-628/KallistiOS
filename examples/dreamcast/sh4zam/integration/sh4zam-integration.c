@@ -688,7 +688,7 @@ int main(int argc, char **argv) {
     }
 
     shz_version_fields(shz_version_linked(), &major, &minor, &patch);
-    if(major != 0 || minor != 10 || patch != 0) {
+    if(major != 0 || minor != 11 || patch != 0) {
         FAIL("unexpected SH4ZAM version");
     }
 
@@ -713,6 +713,6 @@ int main(int argc, char **argv) {
     if(!verify_release_rotations() || !verify_release_permutations())
         FAIL("SH4ZAM combined rotations/permutations regression");
     puts("SH4ZAM combined rotations and bitwise permutations: PASS");
-    show_result(true, "SH4ZAM 0.10.0 camera, frustum, geometry, and fibers");
+    show_result(true, "SH4ZAM 0.11.0 camera, frustum, geometry, and fibers");
     return 0;
 }

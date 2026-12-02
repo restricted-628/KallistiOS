@@ -6,6 +6,15 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-02 — Upstream kernel and graphics dependencies
+
+- Reconcile upstream KOS `6415eaeb` (from common ancestor `9926b70a`),
+  including DHCP/TCP fixes, scheduler and newlib changes, and PVR overflow
+  statistics. Keep the fork's multipass OPB limit and checked sound queue.
+- Update SH4ZAM from `9c2d0d77` to `4fb8aa07`, including the three-light
+  dot-product fix, and SH4DER from `63e686b3` to `0a2f8175`. Rebuild
+  consumers of inline math; upstream demos do not change render ownership.
+
 ## 2026-11-28 — Dreamcast floating-point environment
 
 - Provide a Dreamcast `<fenv.h>` backend for rounding, sticky flags, and

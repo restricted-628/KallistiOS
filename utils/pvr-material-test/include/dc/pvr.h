@@ -20,7 +20,7 @@ typedef enum pvr_list_type {
     PVR_LIST_TR_POLY,
     PVR_LIST_TR_MOD,
     PVR_LIST_PT_POLY,
-    PVR_LIST_NONE = -1
+    PVR_LIST_NONE
 } pvr_list_t;
 
 typedef enum pvr_color_fmts {
