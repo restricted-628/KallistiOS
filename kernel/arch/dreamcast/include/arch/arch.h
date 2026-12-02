@@ -212,10 +212,11 @@ int hardware_sys_init(void);
     This will be done automatically for you on start by the default arch_main(),
     so you shouldn't have to deal with this yourself. A runtime caller must
     be in ordinary thread context with IRQs enabled and own the peripherals
-    being reinitialized.
+    being reinitialized. If G2 DMA setup fails, no later peripheral is
+    initialized by this call. Earlier SPU setup is not rolled back.
 
     \retval 0               On success.
-    \retval -1              On SPU reconfiguration refusal, with errno set.
+    \retval -1              On reconfiguration or G2 DMA failure, with errno set.
 */
 int hardware_periph_init(void);
 

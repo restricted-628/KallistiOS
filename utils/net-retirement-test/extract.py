@@ -17,6 +17,7 @@ units = {
         'arch_shutdown_owns_wave_gate', 'arch_shutdown_prepare',
         'arch_net_shutdown_preflight', 'arch_auto_shutdown', 'arch_shutdown', 'arch_exit_handler']),
     'scif': ('kernel/arch/dreamcast/hardware/scif.c', ['byte_access_available', 'scif_try_write']),
+    'boot': ('kernel/arch/dreamcast/kernel/init.c', ['arch_main']),
     'hardware': ('kernel/arch/dreamcast/hardware/hardware.c', [
         'eth_shutdown', 'hardware_periph_init_rest', 'hardware_periph_init_boot',
         'hardware_periph_init', 'hardware_shutdown_common', 'hardware_shutdown',

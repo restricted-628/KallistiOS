@@ -298,9 +298,15 @@ void arch_shutdown_mmu(void) {
 KOS_INIT_FLAG_WEAK(arch_init_mmu, true);
 KOS_INIT_FLAG_WEAK(arch_shutdown_mmu, true);
 
+/* Debugger-visible after an early halt. Only the stock peripheral path sets
+   arch_boot_periph_errno; a custom initializer need not support errno. */
+static volatile int arch_boot_periph_errno;
+static volatile int arch_boot_init_result;
+
 /* Auto-init stuff: override with a non-weak symbol if you don't want all of
    this to be linked into your code (and do the same with the
-   arch_auto_shutdown function too). */
+   arch_auto_shutdown function too). A negative return stops boot;
+   nonnegative results continue to application startup. */
 int  __weak_symbol arch_auto_init(void) {
     /* Initialize memory management */
     mm_init();
@@ -361,7 +367,10 @@ int  __weak_symbol arch_auto_init(void) {
     KOS_INIT_FLAG_CALL(fs_romdisk_init);  /* Romdisk */
     KOS_INIT_FLAG_CALL(fs_rnd_init);      /* /dev/urandom etc. */
 
-    hardware_periph_init_boot(); /* DC peripheral init before IRQ enable */
+    if(hardware_periph_init_boot() < 0) {
+        arch_boot_periph_errno = errno;
+        return -1;
+    }
 
     if(!KOS_INIT_FLAG_CALL(fs_romdisk_mount_builtin))
         KOS_INIT_FLAG_CALL(fs_romdisk_mount_builtin_legacy);
@@ -484,7 +493,15 @@ void arch_main(void) {
     memset(_bss_start, 0, (uintptr_t)end - (uintptr_t)_bss_start);
 
     /* Do auto-init stuff */
-    arch_auto_init();
+    rv = arch_auto_init();
+    if(rv < 0) {
+        /* A partial boot cannot use normal teardown, reset devices or assume
+           that a custom initializer brought up a console or scheduler. */
+        irq_disable();
+        arch_boot_init_result = rv;
+        for(;;)
+            arch_sleep();
+    }
 
     __verify_newlib_patch();
 

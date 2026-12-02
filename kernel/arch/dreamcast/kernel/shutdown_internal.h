@@ -11,7 +11,7 @@ int arch_shutdown_require_main_thread(void);
 void arch_wave_shutdown_wait(int error) __attribute__((noreturn));
 
 /* Early stock boot already excludes runtime admission. */
-void hardware_periph_init_boot(void);
+int hardware_periph_init_boot(void);
 /* Requires platform ownership and retired SPU request and callback workers. */
 void hardware_shutdown_after_spu_retired(void);
 int g2_dma_shutdown_checked(void);

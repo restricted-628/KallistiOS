@@ -21,7 +21,10 @@ newlib=(root/'kernel/libc/newlib/newlib_exit.c').read_text()
 body=newlib[newlib.index('void exit('):]
 assert body.index('arch_shutdown_prepare();') < body.index('__call_exitprocs(code, NULL);')
 assert body.index('__call_exitprocs(code, NULL);') < body.index('__stdio_exit_handler();') < body.index('_exit(code);')
-assert init.index('hardware_periph_init_boot();') < init.index('irq_enable();')
+auto = init[init.index(' __weak_symbol arch_auto_init('):init.index(' __weak_symbol arch_auto_shutdown(')]
+assert (auto.index('if(hardware_periph_init_boot() < 0)')
+        < auto.index('arch_boot_periph_errno = errno;')
+        < auto.index('return -1;') < auto.index('irq_enable();'))
 ex=(root/'kernel/arch/dreamcast/kernel/exec.c').read_text()
 body=ex[ex.index('void arch_exec_at('):ex.index('void arch_exec(')]
 assert body.count('arch_shutdown();')==1

@@ -13,7 +13,11 @@ cases cover queue join proof, initialization exclusion, retry, early self/contex
 refusal and consumer preservation. Platform cases execute the actual caller
 barriers and terminal handler with a bounded sleep seam, including the actual
 SCIF byte-access predicate and nonblocking writer with controlled registers.
-`callers.py` additionally checks the architecture-only exec ordering.
+Platform startup cases inject a G2 failure before peripheral publication and
+check that runtime cleanup preserves its errno. The boot fixture runs the
+actual `arch_main` with controlled auto-init returns and traps its first halt
+or exit; it distinguishes a negative result from a nonnegative override.
+`callers.py` additionally checks the stock auto-init and exec ordering.
 
 The archive fixture checks optional and manually initialized networking, plus
 paired and unpaired legacy overrides. On macOS, the archive cases are explicitly skipped because Mach-O optional

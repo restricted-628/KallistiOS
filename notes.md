@@ -864,6 +864,16 @@ sharing are opt-in, not changes to existing scenes. See
 [`doc/pvr-multipass-design.md`](doc/pvr-multipass-design.md) for attribution,
 configuration and the separate hardware-validation limits.
 
+## D24 — Failure of mandatory G2 setup during boot
+
+If G2 initialization fails, skip the remaining peripheral setup. An explicit
+reinitialization reports the first failure without undoing earlier device
+setup. At boot, a negative `arch_auto_init()` result halts before constructors
+or `main`; nonnegative results from application overrides continue as before.
+Do not run normal shutdown against partially initialized hardware or rely on
+console output from an early failure. See `hardware.c` and `kernel/init.c`
+under `kernel/arch/dreamcast`. This does not change optional-device policy.
+
 ## Updating this register
 
 Use a stable decision ID. Record the decision, reason/tradeoff, user authority,

@@ -6,6 +6,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-02 — G2 DMA startup failures
+
+- Stop peripheral initialization if G2 DMA cannot acquire its resources.
+  Default boot now halts before constructors or `main` instead of starting
+  an application with unavailable DMA. An explicit peripheral reinitialization
+  returns the failure to its caller and releases its sound-memory gate.
+
 ## 2026-12-02 — Upstream kernel and graphics dependencies
 
 - Reconcile upstream KOS `6415eaeb` (from common ancestor `9926b70a`),

@@ -65,7 +65,7 @@ static void (*fs_shutdown_weak)(void);
 static unsigned idle_reservations, active_writers;
 static bool check_wave_steps;
 static unsigned wave_step, drain_step, g2_step, sound_step, clear_step, boot_calls;
-static int spu_error, g2_error;
+static int spu_error, g2_error, g2_init_error;
 
 static int snd_mem_reconfigure_begin(void) {
     if(mask || in_irq || !current) { errno = EPERM; return -1; }
@@ -83,6 +83,7 @@ static int snd_mem_reconfigure_end(void) {
     if(snd_mem_reconfigure_require_owner() < 0)
         return -1;
     wave_owner = NULL;
+    errno = ENOENT; /* Successful cleanup may change errno. */
     return 0;
 }
 
@@ -137,8 +138,11 @@ static int spu_init_in_transition(void) {
     return snd_mem_reconfigure_require_owner();
 }
 
-static void g2_dma_init(void) {}
-static void vid_init(int mode, int pixel) { CHECK(!mode && !pixel); }
+static int g2_dma_init(void) {
+    if(g2_init_error) { errno = g2_init_error; return -1; }
+    return 0;
+}
+static void vid_init(int mode, int pixel) { CHECK(!mode && !pixel); ++destructive; }
 #define DESTROY(fn) static void fn(void) { destructive_step(); }
 DESTROY(_fini) DESTROY(wdt_disable) DESTROY(ubc_shutdown) DESTROY(malloc_stats)
 DESTROY(irq_shutdown) DESTROY(fs_fdtbl_destroy) DESTROY(dcload_syscall_net_shutdown)
@@ -192,7 +196,7 @@ static void reset(void) {
     platform_shutdown_started=auto_shutdown_started=hardware_shutdown_active=false;
     idle_reservations=active_writers=0;check_wave_steps=false;
     wave_step=drain_step=g2_step=sound_step=clear_step=boot_calls=0;
-    spu_error=g2_error=0;initted=2;exit_steps=0;kos_shutdown_weak=legacy;
+    spu_error=g2_error=g2_init_error=0;initted=2;exit_steps=0;kos_shutdown_weak=legacy;
     actual_serial=false;serial_initialized=serial_enabled=true;spi_active=false;
     dcload_type=0;SCFDR2=0;SCFSR2=0x60;SCFTDR2=0;
 }
@@ -232,8 +236,18 @@ static void check_wave_platform(void) {
     reset(); mask = 0xf0;
     if(!setjmp(terminal)) arch_shutdown();
     CHECK(arch_wave_shutdown_error == EPERM && !destructive && cpu_sleeps == 1 && mask == 0xf0);
-    hardware_periph_init_boot();
+    CHECK(hardware_periph_init_boot() == 0);
     CHECK(boot_calls == 1 && mask == 0xf0 && !wave_owner);
+
+    reset(); initted = 1; mask = 0xf0; g2_init_error = EBUSY;
+    CHECK(hardware_periph_init_boot() < 0 && errno == EBUSY);
+    CHECK(boot_calls == 1 && initted == 1 && !destructive && !wave_owner);
+
+    reset(); initted = 1; g2_init_error = ENOMEM;
+    CHECK(hardware_periph_init() < 0 && errno == ENOMEM);
+    CHECK(initted == 1 && !destructive && !wave_owner);
+    g2_init_error = 0;
+    CHECK(hardware_periph_init() == 0 && initted == 2 && !wave_owner);
 
     reset(); check_wave_steps = true;
     hardware_shutdown();

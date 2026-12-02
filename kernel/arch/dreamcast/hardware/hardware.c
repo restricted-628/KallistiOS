@@ -74,8 +74,9 @@ KOS_INIT_FLAG_WEAK(maple_init, true);
 KOS_INIT_FLAG_WEAK(cdrom_init, true);
 KOS_INIT_FLAG_WEAK(cdrom_shutdown, true);
 
-static void hardware_periph_init_rest(void) {
-    g2_dma_init();
+static int hardware_periph_init_rest(void) {
+    if(g2_dma_init() < 0)
+        return -1;
 
     if(!KOS_PLATFORM_IS_NAOMI) {
         /* Init CD-ROM.. NOTE: NO GD-ROM SUPPORT. ONLY CDs/CDRs. */
@@ -92,24 +93,23 @@ static void hardware_periph_init_rest(void) {
         KOS_INIT_FLAG_CALL(eth_init);
 
     initted = 2;
-
+    return 0;
 }
 
-void hardware_periph_init_boot(void) {
+int hardware_periph_init_boot(void) {
     spu_init_boot();
-    hardware_periph_init_rest();
+    return hardware_periph_init_rest();
 }
 
 int hardware_periph_init(void) {
     if(snd_mem_reconfigure_begin() < 0)
         return -1;
-    if(spu_init_in_transition() < 0) {
+    if(spu_init_in_transition() < 0 || hardware_periph_init_rest() < 0) {
         int error = errno;
         (void)snd_mem_reconfigure_end();
         errno = error;
         return -1;
     }
-    hardware_periph_init_rest();
     return snd_mem_reconfigure_end();
 }
 

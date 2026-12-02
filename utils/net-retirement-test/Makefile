@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS ?= -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 include ../Makefile.host-test
-TARGETS = driver-test network-test platform-test
+TARGETS = driver-test network-test platform-test boot-test
 .PHONY: test clean
 .NOTPARALLEL:
 .SECONDARY:
@@ -12,6 +12,7 @@ test: $(TARGETS)
 	./driver-test
 	./network-test
 	./platform-test
+	./boot-test
 	python3 callers.py
 	python3 linkage.py
 
