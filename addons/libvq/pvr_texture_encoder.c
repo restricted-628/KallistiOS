@@ -3,18 +3,34 @@
 #include <assert.h>
 #include <string.h>
 #include <math.h>
-#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 
 #include "vqcompress.h"
 #include "pixel.h"
-#include "stb_image.h"
 #include "stb_image_resize.h"
 #include "pvr_texture.h"
 #include "pvr_texture_encoder.h"
 #include "mycommon.h"
 #include "tddither.h"
-#include "file_pvr.h"
+#include "vq.h"
+#include "vq_metric.h"
+#include "mip_filter.h"
+
+/* File input, previews, and process-level diagnostics are CLI concerns. */
+static void log_encode(const PvrTexEncoder *pte, unsigned level,
+                       const char *file, unsigned line, const char *format, ...) {
+	if (pte->logger) {
+		va_list args;
+		va_start(args, format);
+		pte->logger(level, file, line, format, args);
+		va_end(args);
+	}
+}
+
+#undef pteLog
+#define pteLog(level, ...) log_encode(pte, level, __FILE__, __LINE__, __VA_ARGS__)
 
 /*
 	Returns the pixel format for a given mipmap level
@@ -35,6 +51,37 @@ unsigned pteGetConvertFormat(PvrTexEncoder *pte, int miplevel) {
 			return PT_YUV_TWID;
 	}
 	return format;
+}
+
+/* Compare packed hardware colors with the input to compression. Only
+ * texel 3 of the first vector contributes to a mipmapped texture's error. */
+int pteMeasureVqRms(PvrTexEncoder *pte, double *rms) {
+	if (!pte || !rms || !pte->pvr_tex || !pte->pvr_tex32 || !pte->pvr_codebook ||
+	    !pteIsCompressed(pte) || (unsigned)pte->hw_pixel_format > PT_YUV)
+		return -EINVAL;
+	bool mips = pteHasMips(pte);
+	unsigned channels = pte->hw_pixel_format == PT_ARGB1555 ||
+		pte->hw_pixel_format == PT_ARGB4444 ? 4u : 3u;
+	size_t n = CalcTextureSize(pte->w, pte->h, pte->hw_pixel_format, mips, 1, 0);
+	uint64_t sse = 0, samples = 0;
+	for (size_t i = 0; i < n; ++i) {
+		unsigned code = ((const uint8_t *)pte->pvr_tex)[i];
+		const void *words = (const uint8_t *)pte->pvr_codebook + 8u * code;
+		const uint8_t *src = (const uint8_t *)(pte->pvr_tex32 + 4 * i);
+		pxlABGR8888 result[4];
+		bool tail = mips && i == 0;
+		ConvertFromFormatToBGRA8888(words, pteGetConvertFormat(pte, !tail),
+		                            NULL, 2, 2, result);
+		const uint8_t *dst = (const uint8_t *)result;
+		for (unsigned t = tail ? 3u : 0u; t < 4; ++t)
+			for (unsigned c = 0; c < channels; ++c) {
+				int d = src[4 * t + c] - dst[4 * t + c];
+				sse += d * d;
+				++samples;
+			}
+	}
+	*rms = sqrt((double)sse / samples);
+	return 0;
 }
 
 
@@ -68,92 +115,6 @@ void pteFree(PvrTexEncoder *pte) {
 	}
 }
 
-void pteLoadFromFiles(PvrTexEncoder *pte, const char **fnames, unsigned filecnt) {
-	assert(filecnt < PVR_MAX_MIPMAPS);
-
-	unsigned maxw = 0, maxh = 0;
-
-	//Check if .PVR, .DT, or DCTEX
-	if (filecnt == 1) {
-		const char *extension = strrchr(fnames[0], '.');
-		if (extension) {
-			PvrTexDecoder load;
-			ptdInit(&load);
-
-			if (strcasecmp(extension, ".pvr") == 0) {
-				int fail = fPvrLoad(fnames[0], &load);
-				ErrorExitOn(fail, "Error reading .PVR as input\n");
-			} else if (strcasecmp(extension, ".dt") == 0) {
-				extern int fDtLoad(const char *fname, PvrTexDecoder *dst);
-
-				int fail = fDtLoad(fnames[0], &load);
-				ErrorExitOn(fail, "Error reading .DT as input\n");
-			} else if (strcasecmp(extension, ".tex") == 0 || strcasecmp(extension, ".vq") == 0) {
-				ErrorExit("'%s' not supported as an input yet\n", extension);
-			} else {
-				ptdFree(&load);
-				goto not_tex;
-			}
-
-			assert(load.w > 0);
-			assert(load.w <= 1024);
-			assert(load.h > 0);
-			assert(load.h <= 1024);
-			assert(load.mip_cnt > 0);
-			assert(load.mip_cnt <= PVR_MAX_MIPMAPS);
-
-			//If we are loading a stride texture, and we aren't resizing it,
-			//we're going to need to output a stride texture to do anything,
-			//so force stride on.
-			if (load.stride && pte->resize == PTE_FIX_NONE)
-				pte->stride = true;
-
-			//Transfer over image data to PTE src_imgs
-			FOR_EACH_DEC_MIP(&load, m) {
-				assert(load.result_mips[m]);
-				pteImage *img = pte->src_imgs + m;
-				img->w = mw;
-				img->h = mh;
-				img->channels = 4;
-				SMART_ALLOC(&img->pixels, mw * mh * sizeof(pxlARGB8888));
-				memcpy(img->pixels, load.result_mips[m], mw * mh * sizeof(pxlARGB8888));
-			}
-			pte->w = load.w;
-			pte->h = load.h;
-			pte->src_img_cnt = load.mip_cnt;
-
-			ptdFree(&load);
-			return;
-		}
-	}
-
-not_tex:
-	for(unsigned i = 0; i < filecnt ; i++) {
-		pteImage *img = pte->src_imgs + i;
-		img->w = img->h = 0;
-		img->channels = 4;
-		img->pixels = (void*)stbi_load(fnames[i], &img->w, &img->h, &img->channels, 4);
-		ErrorExitOn(img->pixels == NULL,
-			"Could not load image \"%s\", exiting\n", fnames[i]);
-
-		if (filecnt > 1) {
-			ErrorExitOn(!IsPow2(img->w) || !IsPow2(img->h),
-				"When using custom mipmaps, the size of all levels must be a power of two"
-				" (resize is not supported). %s has a size of %ux%u\n", fnames[i],
-				img->w, img->h);
-			ErrorExitOn(img->w != img->h,
-				"When using custom mipmaps, all levels must be square"
-				" (resize is not supported). %s has a size of %ux%u\n", fnames[i],
-				img->w, img->h);
-		}
-
-		maxw = MAX(maxw, img->w);
-		maxh = MAX(maxh, img->h);
-	}
-	pte->src_img_cnt = filecnt;
-	pte->w = maxw;
-	pte->h = maxh;
-}
 
 void pteMakeSquare(PvrTexEncoder *pte) {
 	assert(pte);
@@ -195,14 +156,14 @@ int pteSetSize(PvrTexEncoder *pte) {
 	case PTE_FIX_NONE:
 		//Fail if width or height aren't valid
 		if (pte->w > 1024 || pte->w < 8 || pte->h > 1024 || pte->h < 8)
-			ErrorExit("Width and height must be between 8 and 1024, and no resize is set. Dimensions are %ix%i\n", pte->w, pte->h);
+			return -EINVAL;
 
 		if (!pteIsStrided(pte)) {
 			if (!IsPow2(pte->w) || !IsPow2(pte->h))
-				ErrorExit("Width and height must be a power of two for non-stride textures. Dimensions are %ix%i\n", pte->w, pte->h);
+				return -EINVAL;
 		} else {
 			if (!IsValidStrideWidth(pte->w))
-				ErrorExit("Width must be either 8, 16, or a multiple of 32 for stride textures. Width is %i\n", pte->w);
+				return -EINVAL;
 			//~ if (!pteIsPartial(pte))
 				//~ assert(IsPow2(pte->h));
 		}
@@ -271,7 +232,7 @@ void pteSetCompressed(PvrTexEncoder *pte, int codebook_size) {
 	pte->codebook_size = codebook_size;
 }
 
-void pteConvertRawToTwiddled(PvrTexEncoder *pte) {
+static int pteConvertRawToTwiddled(PvrTexEncoder *pte) {
 	assert(pte);
 	assert(pte->stride == false);
 	assert(pte->mip_cnt > 0);
@@ -282,13 +243,15 @@ void pteConvertRawToTwiddled(PvrTexEncoder *pte) {
 
 	FOR_EACH_MIP(pte, i) {
 		assert(pte->raw_mips[i]);
-		MakeTwiddled32(pte->raw_mips[i], mw, mh);
+		if (MakeTwiddled32(pte->raw_mips[i], mw, mh))
+			return -ENOMEM;
 	}
 
 	pte->raw_is_twiddled = true;
+	return 0;
 }
 
-void pteCombineABGRData(PvrTexEncoder *pte) {
+static int pteCombineABGRData(PvrTexEncoder *pte) {
 	assert(pte);
 	assert(pte->mip_cnt > 0);
 	assert(pte->mip_cnt <= PVR_MAX_MIPMAPS);
@@ -296,6 +259,8 @@ void pteCombineABGRData(PvrTexEncoder *pte) {
 	SMART_ALLOC(&pte->pvr_tex32, CalcTextureSize(pte->w, pte->h, PT_RGB565, pteHasMips(pte), 0, 0) * 2);
 	if (!pteIsCompressed(pte))
 		SMART_ALLOC(&pte->pvr_tex, CalcTextureSize(pte->w, pte->h, PT_RGB565, pteHasMips(pte), 0, 0));
+	if (!pte->pvr_tex32 || (!pteIsCompressed(pte) && !pte->pvr_tex))
+		return -ENOMEM;
 
 	if (pteHasMips(pte)) {
 		assert(pte->w == pte->h);
@@ -316,6 +281,7 @@ void pteCombineABGRData(PvrTexEncoder *pte) {
 		assert(pte->raw_mips[0] != NULL);
 		memcpy(pte->pvr_tex32, pte->raw_mips[0], pte->w * pte->h * sizeof(pxlABGR8888));
 	}
+	return 0;
 }
 
 void pteGenerateUncompressed(PvrTexEncoder *pte) {
@@ -336,7 +302,7 @@ void pteGenerateUncompressed(PvrTexEncoder *pte) {
 
 }
 
-void pteDitherRaws(PvrTexEncoder *pte, float dither_amt) {
+static int pteDitherRaws(PvrTexEncoder *pte, float dither_amt) {
 	assert(pte);
 	assert(pte->mip_cnt > 0);
 	assert(pte->mip_cnt <= PVR_MAX_MIPMAPS);
@@ -345,7 +311,7 @@ void pteDitherRaws(PvrTexEncoder *pte, float dither_amt) {
 	FOR_EACH_MIP(pte, i) {
 		assert(pte->raw_mips[i] != NULL);
 
-		pteDither((void*)pte->raw_mips[i],
+		if (pteDither((void*)pte->raw_mips[i],
 			mw,
 			mh,
 			4,
@@ -354,12 +320,14 @@ void pteDitherRaws(PvrTexEncoder *pte, float dither_amt) {
 			pte->palette,
 			pte->palette_size,
 			pte->raw_mips[i],
-			PTE_ABGR8888);
+			PTE_ABGR8888))
+			return -ENOMEM;
 	}
+	return 0;
 }
 
 
-void pteGeneratePalette(PvrTexEncoder *pte) {
+static int pteGeneratePalette(PvrTexEncoder *pte) {
 	assert(pte);
 	assert(pte->mip_cnt > 0);
 	assert(pte->mip_cnt <= PVR_MAX_MIPMAPS);
@@ -374,14 +342,20 @@ void pteGeneratePalette(PvrTexEncoder *pte) {
 	//Add mipmaps to compressor input
 	FOR_EACH_MIP(pte, i) {
 		uint32_t pixelcnt = mw * mh;
-		vqcAddPoints(&vqc, pte->raw_mips[i], pixelcnt);
+		int error = vqcAddPoints(&vqc, pte->raw_mips[i], pixelcnt);
+		if (error) {
+			free(vqc.data);
+			return error;
+		}
 	}
 
 	//Do compression and save resulting palette
 	vqcResults result = vqcCompress(&vqc, 8);
-	assert(result.codebook);
+	if (!result.codebook)
+		return -ENOMEM;
 	pte->palette = result.codebook;
 	free(result.indices);
+	return 0;
 }
 
 
@@ -406,19 +380,112 @@ static unsigned AddFindVector(PvrTexEncoder *pte, CBVector *cb, pxlABGR8888 *vec
 		if ((compvec & compare_mask) == (cb[match] & compare_mask))
 			break;
 	}
-	assert(match < PVR_FULL_CODEBOOK);	//Don't overflow perfect CB
-	if (match == cb_used) {
+	if (match == cb_used && match < PVR_FULL_CODEBOOK) {
 		cb[match] = vecconv;
 	}
 	return match;
 }
 
-void pteCompress(PvrTexEncoder *pte) {
+static int pteCompressGrouped(PvrTexEncoder *pte) {
+	const unsigned texels = CalcTextureSize(pte->w, pte->h, PT_PIXEL_OFFSET,
+		pteHasMips(pte), 0, 0);
+	const unsigned reserved = pteHasMips(pte) && pte->pixel_format == PT_YUV;
+	unsigned first = 4u * reserved, k = pte->codebook_size - reserved;
+	uint8_t *rgb = malloc((texels - first) * 3u);
+	if (!rgb)
+		return -ENOMEM;
+	for (unsigned i = first; i < texels; ++i) {
+		pxlABGR8888 p = pte->pvr_tex32[i];
+		unsigned j = (i - first) * 3u;
+		rgb[j] = p.r; rgb[j + 1] = p.g; rgb[j + 2] = p.b;
+	}
+	SMART_ALLOC(&pte->pvr_codebook, PVR_CODEBOOK_SIZE_BYTES);
+	SMART_ALLOC(&pte->pvr_tex, texels / 4u);
+	if (!pte->pvr_codebook || !pte->pvr_tex) {
+		free(rgb);
+		return -ENOMEM;
+	}
+	uint8_t centers[PVR_FULL_CODEBOOK * 12];
+	uint8_t *indices = pte->pvr_tex;
+	int status = vq_train_grouped_metric(rgb, pte->group_texels + first,
+		(texels - first) / 4u, k, pte->pvr_idx_offset, pte->group_mixed,
+		pte->metric, centers, indices + reserved, pte->group_counts);
+	free(rgb);
+	if (status)
+		return -ENOMEM;
+	pxlABGR8888 colors[PVR_FULL_CODEBOOK * 4];
+	for (unsigned i = 0; i < k * 4u; ++i)
+		colors[i] = (pxlABGR8888){.r = centers[i * 3u],
+			.g = centers[i * 3u + 1], .b = centers[i * 3u + 2], .a = 255};
+	uint8_t *book = (uint8_t *)pte->pvr_codebook + pte->pvr_idx_offset * 8u;
+	ptConvertToTargetFormat(colors, k, 4, NULL, 0, book, pteGetConvertFormat(pte, 1));
+	if (reserved) {
+		indices[0] = pte->pvr_idx_offset + k;
+		ptConvertToTargetFormat(pte->pvr_tex32, 2, 2, NULL, 0, book + k * 8u, PT_RGB565);
+	}
+	return 0;
+}
+
+/* The default path does not run this step. For the opt-in metrics, seed
+ * from the selected trainer, then assign against decoded hardware words,
+ * not the higher precision centroids the hardware cannot sample. */
+static void pteRefineMetric(PvrTexEncoder *pte, vqcResults *result,
+                            unsigned count, const pxlABGR8888 *points,
+                            unsigned n, unsigned double_prefix) {
+	pxlABGR8888 decoded[PVR_FULL_CODEBOOK][4];
+	uint16_t words[PVR_FULL_CODEBOOK][4];
+	uint64_t sums[PVR_FULL_CODEBOOK][16];
+	unsigned hits[PVR_FULL_CODEBOOK];
+	unsigned format = pteGetConvertFormat(pte, 1);
+	unsigned channels = format == PT_ARGB1555 || format == PT_ARGB4444 ? 4 : 3;
+	uint8_t *centers = result->codebook;
+
+	for (unsigned pass = 0; pass < 5; ++pass) {
+		for (unsigned c = 0; c < count; ++c) {
+			ptConvertToTargetFormat((pxlABGR8888 *)centers + c * 4, 2, 2,
+				NULL, 0, words[c], format);
+			ConvertFromFormatToBGRA8888(words[c], format, NULL, 2, 2, decoded[c]);
+		}
+		memset(sums, 0, sizeof(sums));
+		memset(hits, 0, sizeof(hits));
+		for (unsigned i = 0; i < n; ++i) {
+			const uint8_t *v = (const uint8_t *)(points + i * 4);
+			unsigned best = UINT_MAX, win = 0;
+			for (unsigned c = 0; c < count; ++c) {
+				unsigned e = vq_metric_error(v, (const uint8_t *)decoded[c],
+					4, channels, pte->metric);
+				if (e < best) { best = e; win = c; }
+				if (!best) break;
+			}
+			result->indices[i] = win;
+			unsigned weight = 1 + (i < double_prefix);
+			hits[win] += weight;
+			for (unsigned j = 0; j < 16; ++j)
+				sums[win][j] += weight * v[j];
+		}
+		if (pass == 4)
+			break;
+		bool changed = false;
+		for (unsigned c = 0; c < count; ++c) if (hits[c]) {
+			for (unsigned j = 0; j < 16; ++j) {
+				uint8_t v = (sums[c][j] + hits[c] / 2) / hits[c];
+				changed |= centers[c * 16 + j] != v;
+				centers[c * 16 + j] = v;
+			}
+		}
+		if (!changed)
+			break;
+	}
+}
+
+static int pteCompress(PvrTexEncoder *pte) {
 	assert(pte);
 	assert(pte->mip_cnt > 0);
 	assert(pte->mip_cnt <= PVR_MAX_MIPMAPS);
 	assert(pte->codebook_size > 0);
 	assert(pte->pvr_tex32 != NULL);
+	if (pte->group_texels)
+		return pteCompressGrouped(pte);
 	if (!pteIsStrided(pte)) {
 		assert(IsPow2(pte->w));
 		assert(IsPow2(pte->h));
@@ -454,6 +521,9 @@ void pteCompress(PvrTexEncoder *pte) {
 	const unsigned perf_mip_size_pix = TotalMipSize(PT_PIXEL_OFFSET, 0, pte->perfect_mips);
 	//Number of vectors we need to create. Round up for 4bpp mips
 	const unsigned perfect_mip_idx = (perf_mip_size_pix + vectorarea - 1) / vectorarea;
+	const unsigned texels = CalcTextureSize(pte->w, pte->h, PT_PIXEL_OFFSET, pteHasMips(pte), 0, 0);
+	if (perfect_mip_idx * vectorarea >= texels)
+		return -EINVAL;
 
 	//Go through every perfect mip level and add each vector to a perfect codebook
 	//We do not want to add duplicate vectors
@@ -473,6 +543,8 @@ void pteCompress(PvrTexEncoder *pte) {
 		unsigned match = AddFindVector(pte, perfect_cb, src, vectorarea, gen_perfect_mip_vectors, offset, pteGetConvertFormat(pte, i));
 		if (match >= gen_perfect_mip_vectors) {
 			gen_perfect_mip_vectors++;
+			if (gen_perfect_mip_vectors >= pte->codebook_size)
+				return -ENOSPC;
 		}
 	}
 
@@ -485,11 +557,13 @@ void pteCompress(PvrTexEncoder *pte) {
 	assert(cbsize > 0);
 	VQCompressor vqc;
 	vqcInit(&vqc, VQC_UINT8, 4, vectorarea, cbsize);
+	vqc.alternate_trainer = pte->alternate_trainer;
 	vqcSetRGBAGamma(&vqc, pte->rgb_gamma, pte->alpha_gamma);
+	int error;
 
 	//Add uncompressed data
 	const unsigned perfect_mip_pixels = perfect_mip_idx * vectorarea;
-	const unsigned pxlcnt = CalcTextureSize(pte->w, pte->h, PT_PIXEL_OFFSET, pteHasMips(pte), 0, 0) - perfect_mip_pixels;
+	const unsigned pxlcnt = texels - perfect_mip_pixels;
 	const unsigned inperfveccnt = (pxlcnt+vectorarea-1) / vectorarea;
 
 	if (pxlcnt % vectorarea) {
@@ -500,7 +574,8 @@ void pteCompress(PvrTexEncoder *pte) {
 		assert(pteHasMips(pte) && pte->pixel_format == PT_PALETTE_4B);
 
 		unsigned npxlcnt = pxlcnt - pxlcnt % vectorarea;	//Round down to whole vector
-		vqcAddPoints(&vqc, pte->pvr_tex32 + perfect_mip_pixels, npxlcnt);
+		if ((error = vqcAddPoints(&vqc, pte->pvr_tex32 + perfect_mip_pixels, npxlcnt)))
+			goto failed_training_input;
 		//~ inperfveccnt = npxlcnt+vectorarea-1) / vectorarea;
 
 		//Expand the last 4x2 area into 4x4 by duplicating the 4x2 area
@@ -510,12 +585,14 @@ void pteCompress(PvrTexEncoder *pte) {
 		const pxlABGR8888 *src = pte->pvr_tex32 + perfect_mip_pixels + npxlcnt;
 		memcpy(last, src, 8 * sizeof(pxlABGR8888));
 		memcpy(last+8, src, 8 * sizeof(pxlABGR8888));
-		vqcAddPoints(&vqc, last, 16);
+		if ((error = vqcAddPoints(&vqc, last, 16)))
+			goto failed_training_input;
 	} else {
 		//We can go ahead and add everything
 		//~ printf("No incomplete vectors\n");
 		assert(!(pteHasMips(pte) && pte->pixel_format == PT_PALETTE_4B));
-		vqcAddPoints(&vqc, pte->pvr_tex32 + perfect_mip_pixels, pxlcnt);
+		if ((error = vqcAddPoints(&vqc, pte->pvr_tex32 + perfect_mip_pixels, pxlcnt)))
+			goto failed_training_input;
 	}
 
 	//Re-add some points to increase their weight
@@ -525,14 +602,17 @@ void pteCompress(PvrTexEncoder *pte) {
 		pte->high_weight_mips = 0;
 	}
 	const unsigned highlvl = pte->mip_cnt - pte->high_weight_mips;
+	unsigned double_prefix = 0;
 	if (highlvl > 0 && highlvl < pte->mip_cnt) {
 		unsigned high_start = perfect_mip_pixels;
 		unsigned high_end = MipMapOffset(PT_PIXEL_OFFSET, 0, highlvl);
 		pteLog(LOG_DEBUG, "High weight up and including to %u\n", 1u<<(highlvl-1));
 		pteLog(LOG_DEBUG, "Re-adding bytes from %u to %u\n", high_start, high_end);
-		if (high_end > high_start && high_end < pxlcnt)
-			vqcAddPoints(&vqc, pte->pvr_tex32 + high_start, high_end - high_start);
-		else
+		if (high_end > high_start && high_end < pxlcnt) {
+			if ((error = vqcAddPoints(&vqc, pte->pvr_tex32 + high_start, high_end - high_start)))
+				goto failed_training_input;
+			double_prefix = (high_end - high_start) / vectorarea;
+		} else
 			pteLog(LOG_DEBUG, "Can't add high weight mips (start %u, end %u, pxlcnt %u)\n", high_start, high_end, pxlcnt);
 	}
 
@@ -540,11 +620,20 @@ void pteCompress(PvrTexEncoder *pte) {
 	pteLog(LOG_DEBUG, "Doing compression %u...\n", vqc.point_cnt); fflush(stdout);
 	vqcResults result = vqcCompress(&vqc, 200);
 	pteLog(LOG_DEBUG, "Done!\n"); fflush(stdout);
-	assert(result.indices);
-	assert(result.codebook);
+	if (!result.codebook)
+		return -ENOMEM;
+	if (pte->metric)
+		pteRefineMetric(pte, &result, cbsize, pte->pvr_tex32 + perfect_mip_pixels,
+			inperfveccnt, double_prefix);
 
 	//Create PVR codebook
 	SMART_ALLOC(&pte->pvr_codebook, PVR_CODEBOOK_SIZE_BYTES);
+	SMART_ALLOC(&pte->pvr_tex, CalcTextureSize(pte->w, pte->h, pte->pixel_format, pteHasMips(pte), 1, PVR_CODEBOOK_SIZE_BYTES));
+	if (!pte->pvr_codebook || !pte->pvr_tex) {
+		free(result.codebook);
+		free(result.indices);
+		return -ENOMEM;
+	}
 	ptConvertToTargetFormat(result.codebook, cbsize, vectorarea, pte->palette, pte->palette_size,
 		pte->pvr_codebook + pte->pvr_idx_offset*8, pteGetConvertFormat(pte, 1));
 
@@ -554,7 +643,6 @@ void pteCompress(PvrTexEncoder *pte) {
 	memcpy(cbend, perfect_cb, gen_perfect_mip_vectors * 8);
 
 	//Build up indices for texture
-	SMART_ALLOC(&pte->pvr_tex, CalcTextureSize(pte->w, pte->h, pte->pixel_format, pteHasMips(pte), 1, PVR_CODEBOOK_SIZE_BYTES));
 	uint8_t *texdst = pte->pvr_tex;
 
 	//Add any perfect mips
@@ -582,6 +670,91 @@ void pteCompress(PvrTexEncoder *pte) {
 
 	free(result.codebook);
 	free(result.indices);
+	return 0;
+
+failed_training_input:
+	free(vqc.data);
+	return error;
+}
+
+static unsigned block_address(unsigned x, unsigned y, unsigned w, unsigned h) {
+	unsigned address = 0, bit = 0;
+	while (w > 1 || h > 1) {
+		if (h > 1) {
+			address |= (y & 1u) << bit++;
+			y >>= 1;
+			h >>= 1;
+		}
+		if (w > 1) {
+			address |= (x & 1u) << bit++;
+			x >>= 1;
+			w >>= 1;
+		}
+	}
+	return address;
+}
+
+/* Lossless optional code placement for other readers that benefit from
+ * adjacent representatives. No Dreamcast performance assumption. */
+static int pteOrderCodebook(PvrTexEncoder *pte) {
+	unsigned k = pte->codebook_size, base = pte->pvr_idx_offset;
+	uint32_t (*pairs)[256] = calloc(k, sizeof(*pairs));
+	if (!pairs)
+		return -ENOMEM;
+	unsigned degree[256] = {0};
+	uint8_t *indices = pte->pvr_tex;
+	bool mips = pteHasMips(pte);
+	for (unsigned l = mips ? 1u : 0u; l < pte->mip_cnt; ++l) {
+		unsigned w = (mips ? 1u << l : pte->w) / 2;
+		unsigned h = (mips ? 1u << l : pte->h) / 2;
+		const uint8_t *map = indices + (mips ? MipMapOffset(PT_RGB565, 1, l) : 0);
+		for (unsigned y = 0; y < h; ++y)
+			for (unsigned x = 0; x < w; ++x) {
+				unsigned a = map[block_address(x,y,w,h)] - base;
+				const unsigned neighbor[2] = {
+					x + 1 < w ? map[block_address(x+1,y,w,h)] - base : a,
+					y + 1 < h ? map[block_address(x,y+1,w,h)] - base : a};
+				for (unsigned j = 0; j < 2; ++j) {
+					unsigned b = neighbor[j];
+					if (a == b)
+						continue;
+					++pairs[a][b]; ++pairs[b][a];
+					++degree[a]; ++degree[b];
+				}
+			}
+	}
+	unsigned pinned = mips && pte->pixel_format == PT_YUV ? indices[0] - base : k;
+	uint8_t packed[256 * 8], remap[256] = {0};
+	bool used[256] = {0};
+	uint8_t *book = (uint8_t *)pte->pvr_codebook + 8u * base;
+	if (pinned < k) {
+		used[pinned] = true;
+		remap[pinned] = pinned;
+		memcpy(packed + pinned * 8, book + pinned * 8, 8);
+	}
+	unsigned prev = k;
+	for (unsigned i = 0; i < k; ++i) {
+		if (i == pinned)
+			continue;
+		unsigned next = k, score = 0;
+		for (unsigned j = 0; j < k; ++j) if (!used[j]) {
+			unsigned s = prev == k ? 0 : pairs[prev][j];
+			if (next == k || s > score || (s == score && degree[j] > degree[next])) {
+				next = j;
+				score = s;
+			}
+		}
+		memcpy(packed + i * 8, book + next * 8, 8);
+		used[next] = true;
+		remap[next] = i;
+		prev = next;
+	}
+	memcpy(book, packed, k * 8);
+	size_t n = CalcTextureSize(pte->w, pte->h, pte->pixel_format, mips, 1, 0);
+	for (size_t i = 0; i < n; ++i)
+		indices[i] = base + remap[indices[i] - base];
+	free(pairs);
+	return 0;
 }
 
 static pteImage * pteHighestSrcMip(PvrTexEncoder *pte) {
@@ -636,7 +809,7 @@ static pteImage pteGetShrinkLevel(PvrTexEncoder *pte, int w) {
 	return best;
 }
 
-void pteGenerateMips(PvrTexEncoder *pte) {
+static int pteGenerateMips(PvrTexEncoder *pte) {
 	assert(pte);
 	assert(!pte->raw_is_twiddled);		//can't generate if already twiddled, twiddle afterwards
 	assert(pte->mip_cnt == 0);	//have no mips
@@ -644,9 +817,8 @@ void pteGenerateMips(PvrTexEncoder *pte) {
 	//Fix size if resizing is enabled
 	pteMakeSquare(pte);
 
-	ErrorExitOn(pteIsStrided(pte), "Mipmapped textures must be twiddled, but have stride parameter\n");
-	ErrorExitOn(pte->w != pte->h, "Image must be square, but dimensions are (%ux%u)\n", pte->w, pte->h);
-	ErrorExitOn(!IsPow2(pte->w) || !IsPow2(pte->h), "Height and width must be a power of two, but dimensions are (%ux%u)\n", pte->w, pte->h);
+	if (pteIsStrided(pte) || pte->w != pte->h || !IsPow2(pte->w))
+		return -EINVAL;
 
 	assert(pte->w == pte->h);	//have square
 	assert(IsPow2(pte->w));
@@ -663,8 +835,18 @@ void pteGenerateMips(PvrTexEncoder *pte) {
 		unsigned pixelcnt = mw * mh;
 		assert(pte->raw_mips[i] == NULL);	//Should have no raws yet
 		SMART_ALLOC(&pte->raw_mips[i], pixelcnt * sizeof(pxlABGR8888));
+		if (!pte->raw_mips[i])
+			return -ENOMEM;
 
 		pteImage src = pteGetShrinkLevel(pte, mw);
+		if (i != pteTopMipLvl(pte) && pte->want_mips >= PTE_MIP_BOX2 &&
+		    (src.w != (unsigned)mw || src.h != (unsigned)mh)) {
+			int status = vq_mip_reduce(pte->want_mips, pte->edge_method,
+				pte->raw_mips[i + 1], mw, pte->raw_mips[i]);
+			if (status)
+				return status;
+			continue;
+		}
 		pteLog(LOG_INFO, "Making %ux%u mip from %ux%u image\n", mw, mh, src.w, src.h);
 		if (src.w == mw && src.h == mh) {
 			memcpy(pte->raw_mips[i], src.pixels, mw * mh * sizeof(pxlABGR8888));
@@ -673,7 +855,7 @@ void pteGenerateMips(PvrTexEncoder *pte) {
 			if (pte->mip_shift_correction)
 				shift = -0.5 + (float)mw / pte->w / 2;
 
-			stbir_resize_subpixel(src.pixels, src.w, src.h, 0,
+			if (!stbir_resize_subpixel(src.pixels, src.w, src.h, 0,
 				pte->raw_mips[i], mw, mh, 0,
 				STBIR_TYPE_UINT8,	//format
 				4,	//channels
@@ -688,9 +870,11 @@ void pteGenerateMips(PvrTexEncoder *pte) {
 				NULL,	//alloc
 				(float)mw / src.w, (float)mw / src.h,	//xscale, yscale,
 				shift, shift	//xoffset, yoffset
-				);
+				))
+				return -ENOMEM;
 		}
 	}
+	return 0;
 }
 
 
@@ -705,6 +889,8 @@ int pteGenerateRawFromSource(PvrTexEncoder *pte) {
 
 	size_t tex_raw_size = pte->w * pte->h * sizeof(pxlABGR8888);
 	SMART_ALLOC(&pte->raw_mips[0], tex_raw_size);
+	if (!pte->raw_mips[0])
+		return -ENOMEM;
 
 	//If no input mips, set raw_mips to one level, with one image from source data
 	pteImage *h = pteHighestSrcMip(pte);
@@ -717,7 +903,7 @@ int pteGenerateRawFromSource(PvrTexEncoder *pte) {
 		//If src size is different to texture size, resize source to fit texture
 		pteLog(LOG_INFO, "Source is getting resized from %ux%u to %ux%u\n", h->w, h->h, pte->w, pte->h);
 		pte->mip_cnt = 1;
-		stbir_resize(h->pixels, h->w, h->h, 0,
+		if (!stbir_resize(h->pixels, h->w, h->h, 0,
 			pte->raw_mips[0], pte->w, pte->h, 0,
 			STBIR_TYPE_UINT8,	//format
 			4,	//channels
@@ -728,81 +914,27 @@ int pteGenerateRawFromSource(PvrTexEncoder *pte) {
 			STBIR_COLORSPACE_SRGB,
 			//~ STBIR_COLORSPACE_LINEAR,
 			NULL	//alloc
-			);
+			))
+			return -ENOMEM;
 	}
 	return 0;
 }
 
-void pteGeneratePreviews(PvrTexEncoder *pte) {
-	assert(pte);
-	assert(pte->pvr_tex);
 
-	PvrTexDecoder ptd;
-	ptdInit(&ptd);
-	ptdSetSize(&ptd, pte->w, pte->h, pteHasMips(pte));
-	ptdSetPixelFormat(&ptd, pte->hw_pixel_format);
-	if (pteIsPalettized(pte))
-		ptdSetPalette(&ptd, pte->palette_size, pte->palette);
-	ptdSetStride(&ptd, pteIsStrided(pte));
-	if (pteIsCompressed(pte)) {
-		ptdSetCompressedSource(&ptd, pte->pvr_tex,
-			pte->pvr_codebook + pte->pvr_idx_offset * PVR_CODEBOOK_ENTRY_SIZE_BYTES,
-			pte->codebook_size, pte->pvr_idx_offset);
-	} else {
-		ptdSetUncompressedSource(&ptd, pte->pvr_tex);
-	}
-	ptdDecode(&ptd);
-
-	if (pteHasMips(pte)) {
-		//Create preview image with combined mips
-		assert(pte->final_preview == NULL);
-		unsigned mp_w = pte->w * 1.5;
-
-		pte->final_preview_w = mp_w;
-		SMART_ALLOC(&pte->final_preview, pte->h * mp_w * sizeof(pxlABGR8888));
-		pxlABGR8888 *mp = pte->final_preview;
-		unsigned mipy = pte->h - 1;
-
-		//Create preview with all mips
-		FOR_EACH_MIP(pte, i) {
-			assert(ptd.result_mips[i]);
-
-			//The highest mip level goes to the top left, the rest are on the right
-			//For the non-top levels, we start at the bottom then go up
-			unsigned mipx = pte->w;
-			mipy -= mh;
-			if (i == pteTopMipLvl(pte)) {
-				mipy = 0;
-				mipx = 0;
-			}
-
-			//Copy rows from preview_mips to final_preview
-			for(unsigned y = 0; y < mh; y++) {
-				memcpy(mp + (y + mipy)*mp_w + mipx,
-					ptd.result_mips[i] + y*mw,
-					mw * sizeof(pxlABGR8888));
-			}
-		}
-	} else {
-		//Create preview image without mips
-		pte->final_preview_w = pte->w;
-		SMART_ALLOC(&pte->final_preview, pte->h * pte->w * sizeof(pxlABGR8888));
-
-		assert(ptd.result_mips[0]);
-		memcpy(pte->final_preview, ptd.result_mips[0], pte->w * pte->h * sizeof(pxlABGR8888));
-	}
-
-	ptdFree(&ptd);
-}
-
-void pteConvertRawHeightToNormals(PvrTexEncoder *pte) {
+static int pteConvertRawHeightToNormals(PvrTexEncoder *pte) {
 	assert(pte);
 	assert(!pte->raw_is_twiddled);
 
+	if (pte->edge_method != STBIR_EDGE_WRAP &&
+	    pte->edge_method != STBIR_EDGE_CLAMP &&
+	    pte->edge_method != STBIR_EDGE_REFLECT)
+		return -EINVAL;
 	FOR_EACH_MIP(pte, i) {
 		assert(pte->raw_mips[i]);
 
-		v3f *norms = malloc(mw * mw * sizeof(*norms));
+		v3f *norms = malloc(mw * mh * sizeof(*norms));
+		if (!norms)
+			return -ENOMEM;
 
 		const pxlABGR8888 *src = pte->raw_mips[i];
 
@@ -824,13 +956,11 @@ void pteConvertRawHeightToNormals(PvrTexEncoder *pte) {
 					r = x == (mw-1) ? x : x+1;
 					u = y == 0 ? y : y-1;
 					d = y == (mh-1) ? y : y+1;
-				} else if (pte->edge_method == STBIR_EDGE_REFLECT) {
-					l = x == 0 ? x+1 : x-1;
-					r = x == (mw-1) ? x-1 : x+1;
-					u = y == 0 ? y+1 : y-1;
-					d = y == (mh-1) ? y-1 : y+1;
 				} else {
-					ErrorExit("Zero edge method not supported for height maps");
+					l = mw == 1 ? 0 : x == 0 ? x+1 : x-1;
+					r = mw == 1 ? 0 : x == (mw-1) ? x-1 : x+1;
+					u = mh == 1 ? 0 : y == 0 ? y+1 : y-1;
+					d = mh == 1 ? 0 : y == (mh-1) ? y-1 : y+1;
 				}
 
 				unsigned ofs = y*mw+x;
@@ -855,6 +985,7 @@ void pteConvertRawHeightToNormals(PvrTexEncoder *pte) {
 
 		free(norms);
 	}
+	return 0;
 }
 
 void pteAutoSelectPixelFormat(PvrTexEncoder *pte) {
@@ -885,7 +1016,8 @@ void pteAutoSelectPixelFormat(PvrTexEncoder *pte) {
 	pteLog(LOG_INFO, "Selected pixel format %s\n", ptGetPixelFormatString(pte->pixel_format));
 }
 
-void pteEncodeTexture(PvrTexEncoder *pte) {
+int pteEncodeTexture(PvrTexEncoder *pte) {
+	int error;
 	//Generate resized ABGR data from source image
 
 	if (pte->w != pte->h && pte->mipresize == PTE_FIX_MIP_OPTIONAL)
@@ -893,19 +1025,22 @@ void pteEncodeTexture(PvrTexEncoder *pte) {
 
 	if (pte->want_mips) {
 		pteLog(LOG_PROGRESS, "Generating mipmaps...\n");
-		pteGenerateMips(pte);
-	} else if (pte->src_img_cnt == 1) {
-		pteGenerateRawFromSource(pte);
+		error = pteGenerateMips(pte);
 	} else {
 		assert(pte->src_img_cnt > 0);
-		pteLog(LOG_WARNING, "Multiple source images have been specified, but mipmaps have not been requested in the result, only using highest level\n");
+		if (pte->src_img_cnt != 1)
+			pteLog(LOG_WARNING, "Multiple source images have been specified, but mipmaps have not been requested in the result, only using highest level\n");
 		//~ pte->src_img_cnt = 1;
-		pteGenerateRawFromSource(pte);
+		error = pteGenerateRawFromSource(pte);
 	}
+	if (error) return error;
+	if (pteHasMips(pte) && pte->perfect_mips >= pte->mip_cnt)
+		return -EINVAL;
 
 	//If the source image is a height map, convert it to a normal map
 	if (pte->pixel_format == PTE_BUMP) {
-		pteConvertRawHeightToNormals(pte);
+		if ((error = pteConvertRawHeightToNormals(pte)))
+			return error;
 		pte->pixel_format = PT_NORMAL;
 	}
 
@@ -918,6 +1053,8 @@ void pteEncodeTexture(PvrTexEncoder *pte) {
 		FOR_EACH_MIP(pte, mip) {
 			size_t w_bytes = mw * sizeof(pxlABGR8888);
 			pxlABGR8888 *flipped = malloc(w_bytes * mh);
+			if (!flipped)
+				return -ENOMEM;
 			pxlABGR8888 *src = pte->raw_mips[mip];
 
 			for(unsigned i = 0, ii = mh-1; i < mh; i++, ii--) {
@@ -935,18 +1072,19 @@ void pteEncodeTexture(PvrTexEncoder *pte) {
 			if (pte->palette_size == 0) {
 				pte->palette_size = PVR_8B_PALETTE_SIZE;
 			} else if (pte->palette_size > PVR_8B_PALETTE_SIZE) {
-				ErrorExit("palette size must be 256 or less for 8bpp textures\n");
+				return -EINVAL;
 			}
 		} else if (pte->pixel_format == PT_PALETTE_4B) {
 			if (pte->palette_size == 0) {
 				pte->palette_size = PVR_4B_PALETTE_SIZE;
 			} else if (pte->palette_size > PVR_4B_PALETTE_SIZE) {
-				ErrorExit("palette size must be 16 or less for 4bpp textures\n");
+				return -EINVAL;
 			}
 		}
 		if (pte->palette == NULL) {
 			pteLog(LOG_PROGRESS, "Generating palette...\n");
-			pteGeneratePalette(pte);
+			if ((error = pteGeneratePalette(pte)))
+				return error;
 		} else {
 			pteLog(LOG_PROGRESS, "Using specified palette...\n");
 		}
@@ -955,26 +1093,39 @@ void pteEncodeTexture(PvrTexEncoder *pte) {
 	//Do dithering
 	if (pte->dither && pte->pixel_format != PT_YUV) {
 		pteLog(LOG_PROGRESS, "Dithering...\n");
-		pteDitherRaws(pte, pte->dither);
+		if ((error = pteDitherRaws(pte, pte->dither)))
+			return error;
 	}
 
 	//Twiddle if texture is not strided
 	if (!pte->stride) {
 		pteLog(LOG_PROGRESS, "Twiddling...\n");
-		pteConvertRawToTwiddled(pte);
+		if ((error = pteConvertRawToTwiddled(pte)))
+			return error;
 	} else {
 		//Stride textures cannot be these formats
 		//Normal maps kill PVR if bilinear is used, and strided palettes can't be set
 		if (pte->pixel_format == PT_NORMAL || pte->pixel_format == PT_NORMAL_TEXCONV || pte->pixel_format == PT_PALETTE_4B || pte->pixel_format == PT_PALETTE_8B)
-			ErrorExit("Stride textures cannot be normal maps or palettized textures\n");
+			return -EINVAL;
 	}
 
 	//Convert from internal ABGR8888 to final output format
-	pteCombineABGRData(pte);
+	if ((error = pteCombineABGRData(pte)))
+		return error;
 	unsigned result_size = CalcTextureSize(pte->w, pte->h, PT_RGB565, pteHasMips(pte), 0, 0);
+	if (pte->metric && ((unsigned)pte->metric > VQ_METRIC_WEIGHTED_FREQUENCY ||
+	    !pteIsCompressed(pte) || (unsigned)pte->pixel_format > PT_YUV ||
+	    pte->rgb_gamma != 1 || pte->alpha_gamma != 1))
+		return -EINVAL;
+	if (pte->locality_order && (!pteIsCompressed(pte) || (unsigned)pte->pixel_format > PT_YUV ||
+	    pte->group_texels || pte->stride))
+		return -EINVAL;
 	if (pteIsCompressed(pte)) {
 		pteLog(LOG_PROGRESS, "Compressing...\n");
-		pteCompress(pte);
+		if ((error = pteCompress(pte)))
+			return error;
+		if (pte->locality_order && (error = pteOrderCodebook(pte)))
+			return error;
 		pteLog(LOG_PROGRESS, "Compressed...\n");
 
 		float uncompsize = result_size;
@@ -1009,6 +1160,7 @@ void pteEncodeTexture(PvrTexEncoder *pte) {
 		pte->hw_pixel_format = pte->pixel_format;
 		break;
 	default:
-		ErrorExit("Unknown pixel format in pteEncodeTexture\n");
+		return -EINVAL;
 	}
+	return 0;
 }

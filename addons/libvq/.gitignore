@@ -1,1 +1,4 @@
 test-vq
+test-encode
+*.d
+*.dSYM/

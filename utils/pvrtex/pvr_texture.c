@@ -173,8 +173,10 @@ size_t MipMapOffset(ptPixelFormat format, int vq, int level) {
 	return 0;
 }
 
-void MakeTwiddled8(void *pix, int w, int h) {
+int MakeTwiddled8(void *pix, int w, int h) {
 	char *cpy = malloc(w*h), *dst = pix;
+	if (!cpy)
+		return -1;
 	char *src = cpy;
 	memcpy(cpy, pix, w*h);
 
@@ -190,6 +192,7 @@ void MakeTwiddled8(void *pix, int w, int h) {
 		ymorton = M2DIncY(m2d, ymorton);
 	}
 	free(cpy);
+	return 0;
 }
 
 void MakeTwiddled16(void *pix, int w, int h) {
@@ -211,8 +214,10 @@ void MakeTwiddled16(void *pix, int w, int h) {
 	free(cpy);
 }
 
-void MakeTwiddled32(void *pix, int w, int h) {
+int MakeTwiddled32(void *pix, int w, int h) {
 	uint32_t *cpy = malloc(w*h*4), *dst = pix;
+	if (!cpy)
+		return -1;
 	uint32_t *src = cpy;
 	memcpy(cpy, pix, w*h*4);
 
@@ -228,6 +233,7 @@ void MakeTwiddled32(void *pix, int w, int h) {
 		ymorton = M2DIncY(m2d, ymorton);
 	}
 	free(cpy);
+	return 0;
 }
 
 void MakeDetwiddled32(void *pix, int w, int h) {

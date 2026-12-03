@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdarg.h>
 
 #include "pixel.h"
 #include "pvr_texture.h"
@@ -11,6 +12,9 @@ typedef enum {
 	PTE_MIP_NONE,
 	PTE_MIP_QUALITY,
 	PTE_MIP_FAST,
+	PTE_MIP_BOX2,
+	PTE_MIP_FILTER4,
+	PTE_MIP_FOURIER,
 } pteMipGen;
 
 typedef enum {
@@ -46,7 +50,16 @@ static inline size_t pteImgSize(const pteImage *img) {
 	return img->w * img->h * sizeof(pxlABGR8888);
 }
 
+#include "vq_encode.h"
+
 typedef struct PvrTexEncoder {
+	void (*logger)(unsigned, const char *, unsigned, const char *, va_list);
+	bool alternate_trainer;
+	bool locality_order;
+	vq_metric_t metric;
+	const uint8_t *group_texels;
+	bool group_mixed;
+	uint16_t group_counts[256];
 //
 //	The following should be set by the user before using the encoder
 //
@@ -190,7 +203,8 @@ static inline bool pteIsPalettized(const PvrTexEncoder *pte) {
 void pteInit(PvrTexEncoder *pte);
 void pteFree(PvrTexEncoder *pte);
 void pteLoadFromFiles(PvrTexEncoder *pte, const char **fnames, unsigned filecnt);
-void pteEncodeTexture(PvrTexEncoder *pte);
+int pteEncodeTexture(PvrTexEncoder *pte);
+int pteMeasureVqRms(PvrTexEncoder *pte, double *rms);
 void pteMakeSquare(PvrTexEncoder *pte);
 int pteSetSize(PvrTexEncoder *pte);
 void pteSetCompressed(PvrTexEncoder *pte, int codebook_size);

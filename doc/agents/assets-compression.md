@@ -17,7 +17,7 @@ and rendering integration contracts.
 - `kernel/arch/dreamcast/hardware/pvr/pvr_chunk_texture_asset.c`
 - `kernel/arch/dreamcast/hardware/pvr/pvr_texture_residency.c`
 - `addons/liblz4`
-- `addons/libvq` and the opt-in `utils/pvrtex` trainer target
+- `addons/libvq` host texture encoder and the `utils/pvrtex` frontends
 - `utils/pvr-model-convert`
 - `utils/pvr-model-inspect`
 - `utils/pvr-cell-convert`

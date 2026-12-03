@@ -2,13 +2,13 @@
 #DEBUGBUILD = true
 
 TARGET = pvrtex
-OBJS = elbg.o mem.o log.o bprint.o avstring.o lfg.o crc.o md5.o stb_image_impl.o \
-	stb_image_write_impl.o stb_image_resize_impl.o optparse_impl.o pvr_texture.o \
-	dither.o tddither.o vqcompress.o mycommon.o palette.o file_common.o \
-	file_pvr.o file_tex.o file_dctex.o pvr_texture_encoder.o pvr_texture_decoder.o main.o
+VQ_DIR = ../../addons/libvq
+VQ_LIB = $(VQ_DIR)/libvq.a
+OBJS = stb_image_impl.o stb_image_write_impl.o optparse_impl.o dither.o palette.o \
+	file_common.o file_pvr.o file_tex.o file_dctex.o pvr_texture_cli.o pvr_texture_decoder.o
 
 
-CPPFLAGS = -Ilibavutil -I. -DCONFIG_MEMORY_POISONING=0 -DHAVE_FAST_UNALIGNED=0
+CPPFLAGS = -Ilibavutil -I. -I$(VQ_DIR) -DCONFIG_MEMORY_POISONING=0 -DHAVE_FAST_UNALIGNED=0
 CXXFLAGS = -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 
 ifeq ($(DEBUGBUILD), true)
@@ -26,28 +26,28 @@ define textSegment2Header
 	rm $2/$3.txt
 endef
 
-.PHONY: all clean
+.PHONY: all clean FORCE_VQ
 
 all: $(TARGET) README
 
-$(TARGET): $(OBJS)
+$(TARGET): main.o $(OBJS) $(VQ_LIB)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
-# Opt-in: change texture training only, keeping the normal palette quantizer.
-VQ_DIR = ../../addons/libvq
-pvrtex-libvq: $(filter-out vqcompress.o,$(OBJS)) vqcompress_alt.o libvq_train.o
+# Opt-in alternate trainer through the same encoder library.
+pvrtex-libvq: main_alt.o $(OBJS) $(VQ_LIB)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
-vqcompress_alt.o: vqcompress.c vqcompress.h $(VQ_DIR)/vq.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(VQ_DIR) -DPVRTEX_LIBVQ -c $< -o $@
+$(VQ_LIB): FORCE_VQ
+	$(MAKE) -C $(VQ_DIR) CFLAGS="$(CFLAGS)"
 
-libvq_train.o: $(VQ_DIR)/vq.c $(VQ_DIR)/vq.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+main_alt.o: main.c info/options.h info/examples.h $(VQ_DIR)/pvr_texture_encoder.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DPVRTEX_LIBVQ -c $< -o $@
 
-main.o: main.c info/options.h info/examples.h
+main.o: main.c info/options.h info/examples.h $(VQ_DIR)/pvr_texture_encoder.h
+$(OBJS): $(VQ_DIR)/pvr_texture_encoder.h
 
 clean:
-	rm -f $(TARGET) $(OBJS) README pvrtex-libvq vqcompress_alt.o libvq_train.o
+	rm -f $(TARGET) $(OBJS) main.o main_alt.o README pvrtex-libvq
 
 README: readme_unformatted.txt
 	fmt -s readme_unformatted.txt > README

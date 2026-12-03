@@ -4,12 +4,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <math.h>
+#include <errno.h>
+#include <limits.h>
 #include "vqcompress.h"
 #include "elbg.h"
 #include "mycommon.h"
-#ifdef PVRTEX_LIBVQ
 #include "vq.h"
-#endif
 
 void vqcInit(VQCompressor *c, vqcFormat input_format, unsigned channels, unsigned pix_per_cb, unsigned cb_size) {
 	assert(c);
@@ -31,22 +31,29 @@ void vqcInit(VQCompressor *c, vqcFormat input_format, unsigned channels, unsigne
 */
 #define INT_SCALE	(255.0f)
 
-void vqcAddPoints(VQCompressor *c, const void *src, size_t pixel_cnt) {
+int vqcAddPoints(VQCompressor *c, const void *src, size_t pixel_cnt) {
 	assert(c);
 	assert(src);
 	assert(c->format == VQC_UINT8);
 	assert((pixel_cnt % c->pix_per_cb) == 0);	//Make sure pixel_cnt is multiple of codebook entry size
 
 	size_t point_cnt = pixel_cnt / c->pix_per_cb;
+	if (!point_cnt)
+		return 0;
+	if (point_cnt > INT_MAX - c->point_cnt ||
+	    c->point_cnt + point_cnt > SIZE_MAX / sizeof(int) / c->dimensions)
+		return -EOVERFLOW;
 
 	//Ensure room for new pixels
 	size_t space_needed = (c->point_cnt + point_cnt) * sizeof(int) * c->dimensions;
-	if (c->data_space <= space_needed) {
+	if (c->data_space < space_needed) {
 		//At least 64KB, or the exact amount needed if we need more than that.
 		size_t more = space_needed < 64*1024 ? 64*1024 : space_needed;
-		void *newdata = realloc(c->data, c->data_space + more);
-		assert(newdata);
+		void *newdata = realloc(c->data, more);
+		if (!newdata)
+			return -ENOMEM;
 		c->data = newdata;
+		c->data_space = more;
 	}
 
 	//Convert source data to ints for ELBG
@@ -83,6 +90,7 @@ void vqcAddPoints(VQCompressor *c, const void *src, size_t pixel_cnt) {
 	}
 
 	c->point_cnt += point_cnt;
+	return 0;
 }
 
 void vqcSetChannelGamma(VQCompressor *c, unsigned channel, float val) {
@@ -121,44 +129,47 @@ vqcResults vqcCompress(VQCompressor *c, int quality) {
 	assert(c->data);
 
 	//Allocate indicies and int codebook result buffer
-	vqcResults result;
+	vqcResults result = {0};
 	const size_t cb_elem_cnt = c->cb_size * c->dimensions;
 	int *int_codebook = malloc(cb_elem_cnt * sizeof(int));
 	result.indices = malloc(c->point_cnt * sizeof(int));
-	assert(int_codebook);
-	assert(result.indices);
+	if (!int_codebook || !result.indices)
+		goto failed;
 
 	// Train texture vectors; palette generation keeps its usual trainer.
-#ifdef PVRTEX_LIBVQ
-	if(c->pix_per_cb > 1) {
+	if(c->alternate_trainer && c->pix_per_cb > 1) {
 		size_t elements = (size_t)c->point_cnt * c->dimensions;
 		uint8_t *compact = malloc(elements), *labels = malloc(c->point_cnt);
 		uint8_t *centers = malloc(cb_elem_cnt);
-		if(!compact || !labels || !centers || !int_codebook || !result.indices)
-			ErrorExit("Out of memory for libVQ");
+		if(!compact || !labels || !centers) {
+			free(compact); free(labels); free(centers);
+			goto failed;
+		}
 		for(size_t i = 0; i < elements; ++i)
 			compact[i] = (uint8_t)c->data[i];
-		if(vq_train_u8(compact, c->point_cnt, c->dimensions, c->cb_size, centers, labels))
-			ErrorExit("libVQ could not train this texture");
+		if(vq_train_u8(compact, c->point_cnt, c->dimensions, c->cb_size, centers, labels)) {
+			free(compact); free(labels); free(centers);
+			goto failed;
+		}
 		for(size_t i = 0; i < cb_elem_cnt; ++i) int_codebook[i] = centers[i];
 		for(size_t i = 0; i < c->point_cnt; ++i) result.indices[i] = labels[i];
 		free(compact); free(labels); free(centers);
 	} else
-#endif
 	{
 		struct ELBGContext *elbgcxt = 0;
 		struct AVLFG randcxt;
 		av_lfg_init(&randcxt, 1);
 		int errval = avpriv_elbg_do(&elbgcxt, c->data, c->dimensions, c->point_cnt, int_codebook, c->cb_size, quality, result.indices, &randcxt, 0);
-		if(errval != 0)
-			ErrorExit("ELBG could not train this codebook");
 		avpriv_elbg_free(&elbgcxt);
+		if(errval != 0)
+			goto failed;
 	}
 
 	//Convert int_codebook to input_format
 	assert(c->format == VQC_UINT8);
 	uint8_t *dst = result.codebook = malloc(c->cb_size * c->dimensions);
-	assert(dst);
+	if (!dst)
+		goto failed;
 	unsigned curchannel = 0;
 
 	//Invert gamma values
@@ -186,6 +197,13 @@ vqcResults vqcCompress(VQCompressor *c, int quality) {
 	c->data_space = 0;
 
 	return result;
+
+failed:
+	free(int_codebook);
+	free(result.indices);
+	SAFE_FREE(&c->data);
+	c->data_space = 0;
+	return (vqcResults){0};
 }
 
 

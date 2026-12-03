@@ -1,8 +1,38 @@
 # libVQ
 
-An optional C11 vector quantizer for offline asset tools. Build the archive with
-`make -C addons/libvq` and run its unit tests with `make -C addons/libvq test`.
-Include `vq.h` and link with `libvq.a` and the math library.
+A host library for cooking Dreamcast texture payloads. Build with
+`gmake -C addons/libvq` and test with `gmake -C addons/libvq test`.
+Include `vq_encode.h` and link with `libvq.a` and the math library.
+
+- `vq_encode_texture` takes RGBA8 images and returns a packed PVR payload
+  and, for indexed formats, a separate palette. It supports uncompressed,
+  full VQ and high-index compact VQ output, and original and alternate
+  trainers. Call `vq_texture_free` to release the result.
+- Input can also be BGRA8, RGB8 or BGR8, with optional inversion of a
+  supplied alpha channel. For compressed direct-color textures,
+  `measure_rms` compares decoded hardware colors against the input to
+  compression (after resize, mip generation and dithering).
+- The default distance preserves the existing tool behavior. Opt-in
+  weighted and frequency-aware metrics favor green and low-frequency
+  detail, respectively. These are independent metrics, not a DLL clone.
+  Gamma transforms are not combined with the opt-in metrics. The optional
+  direct-color locality order permutes records and indices without changing
+  any samples; it is separate from grouped order and has no measured speedup.
+- `vq_vqf_size` queries a legacy .VQF file size without training and rounds
+  the book count for the encoder. `vq_vqf_write` writes its 12-byte header
+  followed by the high-index payload. Skip the header for hardware upload.
+- Supply every mip level largest-first for exact authored inputs, or choose
+  a generator: legacy fast/quality, alpha-weighted 2x2 or 4x4, or a Fourier
+  low-pass with wrap or reflected edges. The latter filters are independent
+  implementations, not byte-compatible SDK exports.
+- Grouped VQ accepts an RGB group map with the color image. For mipmapped
+  YUV, the final RGB565 word for the 1x1 level uses a dedicated last book slot,
+  outside the group counts.
+- `vq_encode_private_palette` takes an indexed image and a caller-packed
+  16-bit palette, producing the fork's private VQ palette representation
+  without allocating a global PVR palette.
+
+Use `vq.h` for lower-level training or book partitioning:
 
 - `vq_train_u8` takes packed byte vectors and returns a byte codebook and
   zero-based indices. It splits clusters along an estimated principal axis,
@@ -15,16 +45,19 @@ Include `vq.h` and link with `libvq.a` and the math library.
 
 Group IDs are metadata, **not** texture palette indices. In PAL4/PAL8 VQ
 each physical codebook entry holds packed palette indices and rendering uses
-a separate color palette. The fork's private-palette layout is a separate
-facility; the addon does not change that representation or its upload path.
-Encoding PAL4/PAL8 VQ files does not imply the checked runtime surface
-constructors accept them. Grouped training counts all supplied book slots;
-it does not reserve or emit a special YUV mip-tail entry.
+a separate color palette. Encoding PAL4/PAL8 VQ files does not imply that
+the checked runtime surface constructors accept them. The standalone grouped
+trainer counts all supplied slots; the texture encoder owns the YUV mip tail.
 
-To try the trainer in the existing texture tool, build
-`gmake -C utils/pvrtex pvrtex-libvq` in a configured KOS environment. Use
-`pvrtex-libvq` in place of `pvrtex` with the same texture arguments. This
-changes texture codebook training, not palette generation or file packing.
+Trilinear is not a mip generator or a different payload layout. The same
+cooked mip chain is sampled by the PVR. The renderer owns both trilinear pass
+modes and their blend and depth state. This library does not submit either pass.
+
+Both `pvrtex` and `pvrtex-libvq` link the library in a configured KOS
+environment. The CLIs own file ingest and containers; `pvrtex-libvq` selects
+the alternate trainer without changing palette generation or file packing.
+An output filename ending in `.vqf` selects legacy export; `--vq-rms`
+reports error from the packed direct-color VQ result.
 The alternate trainer uses a fixed refinement budget; the normal tool's
 quality parameter does not tune it. Grouped RGB is a library API, not a CLI
 mode. To check compact files against source pixels, run
