@@ -53,6 +53,16 @@ Trilinear is not a mip generator or a different payload layout. The same
 cooked mip chain is sampled by the PVR. The renderer owns both trilinear pass
 modes and their blend and depth state. This library does not submit either pass.
 
+`vq_shared.h` contains an experimental, lossless RGB565 packer. It merges
+only referenced, identical eight-byte vectors; it reuses one book across
+independent nonmipmapped index streams and emits already-biased view
+descriptors. Keep one immutable owning allocation, upload the combined
+payload, and use views only for sampling. A view's nominal book can include
+another view's index data: do not upload through a view. `min_vram_offset`
+is an address placement requirement, not included in the allocated byte
+count. The host tests establish byte equivalence; physical rendering and
+cache behavior are unverified.
+
 Both `pvrtex` and `pvrtex-libvq` link the library in a configured KOS
 environment. The CLIs own file ingest and containers; `pvrtex-libvq` selects
 the alternate trainer without changing palette generation or file packing.

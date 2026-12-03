@@ -1,4 +1,5 @@
 test-vq
 test-encode
+test-shared
 *.d
 *.dSYM/
