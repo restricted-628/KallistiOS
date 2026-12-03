@@ -17,18 +17,28 @@ struct kosdec_sfd_title_config {
     enum kosdec_sfd_picture_profile profile;
     bool reserve_matte; /* Managed PVR workspace only. */
     bool reserve_held_mask; /* Managed PVR capture of the last uploaded opacity mask. */
+    uint8_t audio_stream_id; /* 0 selects C0; otherwise C0 through DF. */
+    bool external_composition; /* Managed PVR color and opacity upload staging. */
 };
 
 struct kosdec_sfd_workspace_requirements {
     size_t bytes, alignment;
     size_t decoder_bytes, decoder_alignment;
+    size_t composition_bytes, composition_alignment;
 };
 
+/* With external_composition on a managed PVR title, allocate the reported
+   DMA-readable composition span separately. Its address and backing must
+   be disjoint from the title, decoder and scene. The title exclusively
+   borrows it for color and opacity packing through checked destruction.
+   Leave both composition fields zero when using the built-in buffer. */
 struct kosdec_sfd_title_storage {
     void *memory;
     size_t bytes;
     void *decoder_memory;
     size_t decoder_bytes;
+    void *composition_memory;
+    size_t composition_bytes;
 };
 
 struct kosdec_sfd_title_parts {

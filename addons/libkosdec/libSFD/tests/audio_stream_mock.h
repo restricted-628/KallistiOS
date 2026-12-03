@@ -16,6 +16,9 @@ struct sfd_stream_mock {
     unsigned gain_begins, gain_delay, gain_closes;
     unsigned start_tl, live_tl;
     bool gain_unsupported, gain_defer, gain_stale, gain_close_retry;
+    bool gain_left_only, gain_wrong_right_tl;
+    unsigned pan_begins, pan_delay, start_pan[2], live_pan[2];
+    bool pan_defer, pan_wrong_right, pan_partial, pan_stage_unsupported;
 };
 
 extern struct sfd_stream_mock mock;

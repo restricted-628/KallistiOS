@@ -67,6 +67,17 @@ bool kosdec_sfd_present_get_display_mode(const struct kosdec_sfd_present *presen
 bool kosdec_sfd_present_observe_display_field(struct kosdec_sfd_present *present,
     bool qualified, uint32_t field_counter);
 
+/* Sample one expected picture opportunity after the producer's service
+   turn. Supported for NTSC interlace with one picture per field pair.
+   Returns true when a new qualified opportunity has no queued picture.
+   Call only while expecting more video. Managed playback calls this
+   itself. Repeated observations and renderer backpressure do not count. */
+bool kosdec_sfd_present_note_display_opportunity(struct kosdec_sfd_present *present);
+
+/* Read this title epoch's decoder-starvation count. Returns false
+   for other scanout modes or invalid arguments, leaving out untouched. */
+bool kosdec_sfd_present_get_starvation_count(const struct kosdec_sfd_present *present, uint64_t *out);
+
 enum kosdec_sfd_sync_mode {
     KOSDEC_SFD_SYNC_IMMEDIATE,
     KOSDEC_SFD_SYNC_VSYNC,
@@ -159,7 +170,7 @@ bool kosdec_sfd_present_vsync_pass(struct kosdec_sfd_present *const *titles,
     size_t count, bool qualified, uint32_t field_counter,
     const struct kosdec_sfd_vsync_audio_sample *audio, bool *updated);
 
-/* Bind the first C0 PTS and nominal source Hz once per title. Do this only
+/* Bind the first selected audio PTS and nominal source Hz once per title. Do this only
    when the first audio PTS is known. Zero is a valid timestamp. */
 bool kosdec_sfd_present_bind_audio(struct kosdec_sfd_present *present,
     uint64_t first_pts, uint32_t source_hz);
@@ -202,6 +213,16 @@ bool kosdec_sfd_present_get_time(const struct kosdec_sfd_present *present,
 /* Held pixels are contiguous Y, then Cb, then Cr. */
 enum kosdec_sfd_present_result kosdec_sfd_present_pull(
     struct kosdec_sfd_present *present, struct kosdec_sfd_mpeg_frame *out);
+/* Borrow one staged, timed picture while the caller-presented video queue
+   is paused on a qualified VSync clock. Supply one picture's duration in
+   integral fields, such as two for 29.97 fps at 59.94 Hz. FRAME advances
+   the held clock by that duration and leaves the queue paused. Release the
+   loan after rendering, as with pull. Every other result leaves time and
+   out untouched. The caller owns decoder service and audio. Available
+   before binding a texture backend. */
+enum kosdec_sfd_present_result kosdec_sfd_present_step(struct kosdec_sfd_present *present,
+    uint32_t fields_per_picture, struct kosdec_sfd_mpeg_frame *out);
+
 enum kosdec_sfd_present_result kosdec_sfd_present_release(
     struct kosdec_sfd_present *present);
 
@@ -378,6 +399,17 @@ bool kosdec_sfd_present_bind_renderer(struct kosdec_sfd_present *present,
    The same texture may be submitted again after that receipt, including
    after a confirmed drop. Restart preserves this backend contract. */
 bool kosdec_sfd_present_enable_redraw(struct kosdec_sfd_present *present);
+
+/* Request one timed picture in the paused, renderer-bound video queue
+   on a qualified VSync clock. Supply its duration in integral fields.
+   OK reserves one step; normal upload, draw and retire service it.
+   Held time advances only after a successful display receipt. A dropped
+   draw completes without advancing time. A second request while busy
+   changes nothing. Clearing pause cancels an unsubmitted request;
+   after draw admission wait for retirement before clearing pause.
+   The caller owns decoder service and audio. */
+enum kosdec_sfd_present_result kosdec_sfd_present_request_step(
+    struct kosdec_sfd_present *present, uint32_t fields_per_picture);
 
 /* One upload from the CPU queue, regardless of the display deadline. */
 enum kosdec_sfd_present_result kosdec_sfd_present_upload(struct kosdec_sfd_present *present);

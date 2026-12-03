@@ -884,6 +884,139 @@ static void exercise_display_latency(void *storage, size_t bytes) {
     puts("SFD DISPLAY LATENCY PASS three and two textures ordered receipt retry restart");
 }
 
+static void exercise_held_step(void *storage, size_t bytes) {
+    struct kosdec_sfd_present *p = kosdec_sfd_present_init(storage, bytes, SLOTS);
+    struct probe probe = {.retain_contents = true};
+    const struct kosdec_sfd_render_backend backend = {
+        .context = &probe, .upload = upload, .submit = submit, .retire = retire
+    };
+    uint64_t time;
+    uint32_t hz;
+    assert(p && kosdec_sfd_present_bind_renderer(p, &backend));
+    assert(kosdec_sfd_present_enable_redraw(p));
+    assert(kosdec_sfd_present_bind_vsync(p, 0, KOSDEC_SFD_VSYNC_NTSC, 2));
+    assert(stage(p, 0, true, 0) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(stage(p, 1, true, 3003) == KOSDEC_SFD_PRESENT_OK);
+    assert(stage(p, 3, true, 6006) == KOSDEC_SFD_PRESENT_OK);
+    kosdec_sfd_present_pause(p, true);
+    assert(kosdec_sfd_present_request_step(p, 1) == KOSDEC_SFD_PRESENT_EARLY);
+    assert(kosdec_sfd_present_request_step(p, 2) == KOSDEC_SFD_PRESENT_OK);
+    kosdec_sfd_present_pause(p, false);
+    kosdec_sfd_present_pause(p, true);
+    assert(kosdec_sfd_present_request_step(p, 2) == KOSDEC_SFD_PRESENT_NO_CLOCK);
+    kosdec_sfd_present_pause(p, false);
+    assert(kosdec_sfd_present_observe_vsync(p, true, 100));
+    kosdec_sfd_present_pause(p, true);
+
+    assert(kosdec_sfd_present_request_step(p, 2) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_request_step(p, 2) == KOSDEC_SFD_PRESENT_BUSY);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_RETRY);
+    probe.upload_result = KOSDEC_SFD_RENDER_RETRY;
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_RETRY);
+    probe.upload_result = KOSDEC_SFD_RENDER_OK;
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_PAUSED);
+    probe.submit_result = KOSDEC_SFD_RENDER_RETRY;
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_RETRY);
+    probe.submit_result = KOSDEC_SFD_RENDER_OK;
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_OK && probe.submitted[1] == 1);
+    kosdec_sfd_present_pause(p, false);
+    assert(!kosdec_sfd_present_observe_vsync(p, true, 200));
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_PAUSED);
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_PAUSED);
+    probe.retire_result = KOSDEC_SFD_RENDER_RETRY;
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_RETRY);
+    assert(kosdec_sfd_present_get_time(p, &time, &hz) && time == 0 && hz == 60000);
+    check_counts(p, (struct kosdec_sfd_render_counts){1, 0, 1, 2, 1});
+    probe.retire_result = KOSDEC_SFD_RENDER_OK;
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_get_time(p, &time, &hz) && time == 2002 && hz == 60000);
+    check_counts(p, (struct kosdec_sfd_render_counts){1, 0, 1, 2, 2});
+
+    kosdec_sfd_present_pause(p, false);
+    assert(kosdec_sfd_present_observe_vsync(p, true, 200));
+    assert(kosdec_sfd_present_get_time(p, &time, &hz) && time == 2002);
+    assert(kosdec_sfd_present_observe_vsync(p, true, 202));
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_OK && probe.submitted[2] == 2);
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_get_time(p, &time, &hz) && time == 4004);
+
+    assert(stage(p, 4, true, 9009) == KOSDEC_SFD_PRESENT_OK);
+    kosdec_sfd_present_pause(p, true);
+    assert(kosdec_sfd_present_request_step(p, 2) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_OK);
+    probe.retire_result = KOSDEC_SFD_RENDER_DROPPED;
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_get_time(p, &time, &hz) && time == 4004);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_PAUSED);
+    check_counts(p, (struct kosdec_sfd_render_counts){0, 0, 0, 4, 3});
+
+    assert(stage(p, 5, true, 9009) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_request_step(p, 2) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_stop_render(p) == KOSDEC_SFD_PRESENT_BUSY);
+    probe.retire_result = KOSDEC_SFD_RENDER_OK;
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_get_time(p, &time, &hz) && time == 4004);
+    assert(kosdec_sfd_present_stop_render(p) == KOSDEC_SFD_PRESENT_OK);
+    puts("SFD RENDER STEP PASS retry, display receipt, drop, stop and resume");
+}
+
+static void record_step(void *context, uint32_t samples) {
+    *(uint32_t *)context += samples;
+}
+
+static void exercise_audio_step(void *storage, size_t bytes) {
+    struct kosdec_sfd_present *p = kosdec_sfd_present_init(storage, bytes, SLOTS);
+    struct probe probe = {0};
+    const struct kosdec_sfd_render_backend backend = {
+        .context = &probe, .upload = upload, .submit = submit, .retire = retire
+    };
+    uint32_t skipped = 0, hz;
+    uint64_t time;
+    assert(p && kosdec_sfd_present_bind_renderer(p, &backend));
+    assert(kosdec_sfd_present_bind_audio(p, 0, 44100));
+    assert(kosdec_sfd_present_observe(p, true, 0));
+    kosdec_sfd_present_pause(p, true);
+    assert(stage(p, 0, true, 3000) == KOSDEC_SFD_PRESENT_OK);
+    assert(stage(p, 1, true, 3000) == KOSDEC_SFD_PRESENT_OK);
+    assert(stage(p, 3, true, 6000) == KOSDEC_SFD_PRESENT_OK);
+    assert(sfd_present_audio_step(p, 1469, NULL, record_step, &skipped) == KOSDEC_SFD_PRESENT_EARLY);
+    assert(sfd_present_audio_step(p, 1470, NULL, record_step, &skipped) == KOSDEC_SFD_PRESENT_OK);
+    assert(sfd_present_audio_step_pending(p));
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_OK);
+    probe.retire_result = KOSDEC_SFD_RENDER_RETRY;
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_RETRY);
+    assert(!skipped && sfd_present_audio_step_pending(p));
+    probe.retire_result = KOSDEC_SFD_RENDER_DROPPED;
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(!skipped && !sfd_present_audio_step_pending(p));
+
+    assert(sfd_present_audio_step(p, 1470, NULL, record_step, &skipped) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_OK);
+    probe.retire_result = KOSDEC_SFD_RENDER_OK;
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(skipped == 1470 && !sfd_present_audio_step_pending(p));
+    assert(kosdec_sfd_present_get_time(p, &time, &hz) && time == 1470 && hz == 44100);
+
+    assert(sfd_present_audio_step(p, 1470, NULL, record_step, &skipped) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_upload(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_draw(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(sfd_present_stop(p, true) == KOSDEC_SFD_PRESENT_BUSY);
+    assert(kosdec_sfd_present_retire(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(skipped == 1470 && !sfd_present_audio_step_pending(p));
+    assert(sfd_present_stop(p, true) == KOSDEC_SFD_PRESENT_OK);
+    puts("SFD AUDIO STEP RECEIPT PASS drop, retry, commit and stop");
+}
+
 int main(void) {
     size_t size = kosdec_sfd_present_workspace_size(SLOTS);
     void *storage = malloc(size);
@@ -897,6 +1030,8 @@ int main(void) {
     exercise_redraw(storage, size);
     exercise_live_clock(storage, size);
     exercise_display_latency(storage, size);
+    exercise_held_step(storage, size);
+    exercise_audio_step(storage, size);
     free(storage);
     exercise_render_passes(size);
     puts("SFD RENDER PASS queue wrap pause checked retirement window auto surfaces restart ordered passes redraw");

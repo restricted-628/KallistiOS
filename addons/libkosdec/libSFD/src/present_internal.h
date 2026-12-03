@@ -37,6 +37,12 @@ bool sfd_present_set_frame_effect(struct kosdec_sfd_present *present,
     kosdec_sfd_frame_effect_fn effect, void *context, sfd_present_effect_latch_fn latch);
 bool sfd_present_in_effect(const struct kosdec_sfd_present *present);
 
+typedef void (*sfd_present_step_commit_fn)(void *context, uint32_t ticks);
+enum kosdec_sfd_present_result sfd_present_audio_step(struct kosdec_sfd_present *present,
+    uint32_t ticks, struct kosdec_sfd_mpeg_frame *out, sfd_present_step_commit_fn commit,
+    void *context);
+bool sfd_present_audio_step_pending(const struct kosdec_sfd_present *present);
+
 /* Serialized by the renderer's owner. Texture reads are independent of
    CPU frame loans and of the built-in draw's own render receipt. */
 const struct kosdec_sfd_render_backend *sfd_present_backend(

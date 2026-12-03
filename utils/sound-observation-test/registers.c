@@ -67,6 +67,25 @@ static void check_routing(aica_channel_config_t config) {
     CHECK(!memcmp(registers, expected, sizeof(expected)));
 }
 
+static void check_pan(aica_channel_config_t config) {
+    const unsigned channel = 18, base = channel * 0x80;
+    uint8_t *mmio = (uint8_t *)registers;
+    uint8_t expected[sizeof(registers)];
+
+    for(unsigned pan = 0; pan < 32; ++pan) {
+        /* The retained owner uses these representatives of calc_aica_pan(). */
+        config.pan = pan < 16 ? 128 + 8 * pan : 127 - 8 * (pan - 16);
+        aica_channel_start(channel, &config, 1);
+        CHECK(mmio[base + 0x24] == pan);
+
+        mmio[base + 0x24] = 0xff;
+        memcpy(expected, registers, sizeof(expected));
+        expected[base + 0x24] = pan;
+        aica_channel_update(channel, &config, AICA_CHANNEL_UPDATE_PAN);
+        CHECK(!memcmp(registers, expected, sizeof(expected)));
+    }
+}
+
 int main(void) {
     aica_channel_config_t config = {0};
     config.base = 0x30000; config.length = config.loopend = 32;
@@ -93,6 +112,7 @@ int main(void) {
         CHECK(lp_reads == before && pending[0]);
     }
     check_routing(config);
+    check_pan(config);
     uint8_t expected[sizeof(registers)];
     memcpy(expected, registers, sizeof(expected));
     aica_channel_set_tl(0, 128);

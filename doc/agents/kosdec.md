@@ -1,7 +1,7 @@
 # KOSdec media addon
 
 KOSdec owns `addons/libkosdec`: independent `libADX`, `libSFD`, `libAHX`,
-`libAFS` and `libACX` components plus host tools. libADX playback qualification
+`libAFS`, `libACX` and `libMP2` components plus host tools. libADX playback qualification
 applies to the documented Flycast profiles on KOS Experimental. Stock KOS is a
 separate target. libSFD has independent video and optional synchronized audio
 paths. Its standalone OIX/AMX example owns startup cache/MMU state; the archive
@@ -13,6 +13,11 @@ provides finite-source mono PCM16.
 Preserve default FIPR, optional ordered FMAC, FPSCR restoration and the distinct
 coded and declared sample counts. The synchronous stream service leaves input
 and PCM scheduling to the caller. Device playback stays downstream.
+
+The standalone [libMP2 decoder](../../addons/libkosdec/libMP2/README.md)
+accepts ordinary MPEG-1 Layer II elementary audio and produces interleaved
+PCM16. Preserve frame bounds, separate channel history, and SH-4 FPSCR
+restoration. File and device ownership stay with its caller.
 
 The [libACX addon](../../addons/libkosdec/libACX/README.md) reads and authors
 ordinal archives independently. Preserve big-endian offsets and exact payload

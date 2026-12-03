@@ -48,6 +48,9 @@ static snd_retained_pcm_t *open_case_with_channels(enum fill_mode next_mode, uns
     stop_submissions[0] = stop_submissions[1] = 0;
     gain_submissions[0] = gain_submissions[1] = 0;
     gain_tl[0] = gain_tl[1] = 0;
+    pan_submissions[0] = pan_submissions[1] = 0;
+    pan_retry_channel = pan_reject_channel = -1;
+    pan_reg[0] = pan_reg[1] = pan_at_sync[0] = pan_at_sync[1] = 0;
     tl_at_sync[0] = tl_at_sync[1] = 0;
     linear_anchors = key_off_tl_acks = 0;
     delayed_start_key_on = delayed_tl_key_on = -1;
@@ -292,16 +295,16 @@ static void test_stereo_gain_frontier_guards(enum retained_sample_phase phase) {
         assert(pcm->written == 1024 && dmas == 4);
         /* Drive the sampling guards independently of gain deadline admission.
            The replacement path starts from the qualified pair above. */
-        if(phase == RETAINED_SAMPLE_GAIN_NEW) {
+        if(phase == RETAINED_SAMPLE_CONTROL_NEW) {
             uint64_t id;
             assert(!snd_retained_pcm_gain_begin(pcm, 60, 128, &id));
-            pcm->gain_rotating = true;
+            pcm->control_rotating = true;
             for(unsigned ch = 0; ch < 2; ++ch) {
                 assert(!retained_consume(pcm, ch, now + 100));
-                assert(!snd_observation_submit_tl_until(ch, pcm->gain.requested_tl[ch],
+                assert(!snd_observation_submit_tl_until(ch, pcm->controls[RETAINED_TL].requested[ch],
                     &pcm->receipt[ch], now + 100));
             }
-            pcm->gain.admitted = pcm->gain.unknown = 3;
+            pcm->controls[RETAINED_TL].admitted = pcm->controls[RETAINED_TL].unknown = 3;
         }
         now += cases[i].gap;
         position[0] = cases[i].left;
@@ -318,8 +321,8 @@ static void test_stereo_gain_frontier_guards(enum retained_sample_phase phase) {
         else
             assert(!result && output == cases[i].left);
         assert(pcm->output == 440 && pcm->written == 1024 && dmas == 4);
-        if(phase == RETAINED_SAMPLE_GAIN_NEW && error == EPIPE)
-            assert(pcm->gain.applied == 3 && pcm->gain.acknowledged == 3 && !pcm->gain.unknown);
+        if(phase == RETAINED_SAMPLE_CONTROL_NEW && error == EPIPE)
+            assert(pcm->controls[RETAINED_TL].applied == 3 && pcm->controls[RETAINED_TL].acknowledged == 3 && !pcm->controls[RETAINED_TL].unknown);
         stop_case(pcm);
 
         /* The first row isolates ordinary polling's still-strict fresh bound. */
@@ -417,6 +420,95 @@ static void test_mono_gain(void) {
     puts("RETAINED MONO GAIN HOST PASS: active masks, retry, rejection, unknown and checked stop");
 }
 
+static void test_retained_pan(void) {
+    for(unsigned pan = 0; pan < 32; ++pan)
+        assert(model_pan_register(retained_pan_input(pan)) == pan);
+
+    snd_retained_pcm_t *pcm = open_case(TWO_SOURCES);
+    uint64_t pan_id = 0, tl_id = 0;
+    snd_retained_pan_status_t status;
+    assert(snd_retained_pcm_stage_pan(pcm, 32, 0) == -1 && errno == EINVAL);
+    assert(!snd_retained_pcm_stage_pan(pcm, 16, 31));
+    assert(!dmas && !syncs && !pan_submissions[0] && !pan_submissions[1]);
+    assert(!snd_retained_pcm_start_with_tl(pcm, 60, 100));
+    assert(pan_at_sync[0] == 16 && pan_at_sync[1] == 31);
+    assert(tl_at_sync[0] == 60 && tl_at_sync[1] == 100);
+    assert(snd_retained_pcm_stage_pan(pcm, 0, 0) == -1 && errno == EINVAL);
+    assert(snd_retained_pcm_pan_begin(pcm, 31, 15, &pan_id) == -1 && errno == ENOTSUP);
+    gain_features |= AICA_DRIVER_FEATURE_OBSERVATION;
+
+    /* Rejected admission cannot post a command or change the prior cursor. */
+    unsigned dma_before = dmas;
+    uint64_t before = now;
+    now += 50;
+    assert(snd_retained_pcm_pan_begin(pcm, 31, 15, &pan_id) == -1 && errno == EAGAIN);
+    assert(!pan_id && !pan_submissions[0] && !pan_submissions[1] && dmas == dma_before);
+    now = before;
+
+    poll_at(pcm, 2, 80, 80);
+    snd_retained_pcm_snapshot_t prior = query(pcm, 1);
+    assert(prior.valid && prior.source_frames == 80);
+    assert(!snd_retained_pcm_pan_begin(pcm, 31, 15, &pan_id) && pan_id == 1);
+    assert(!pan_submissions[0] && !pan_submissions[1]);
+    assert(snd_retained_pcm_gain_begin(pcm, 16, 17, &tl_id) == -1 && errno == EBUSY);
+    assert(!snd_retained_pcm_pan_status(pcm, pan_id, &status));
+    assert(status.state == SND_RETAINED_PAN_PENDING && !status.admitted &&
+           status.acknowledged == 3 && status.acknowledged_pan[0] == 16 &&
+           status.acknowledged_pan[1] == 31 && status.epoch == prior.epoch &&
+           status.session == prior.session);
+    assert(!query(pcm, 1).valid && query(pcm, 1).source_frames == prior.source_frames);
+    pan_retry_channel = 1;
+    poll_at(pcm, 1, 100, 100);
+    assert(!snd_retained_pcm_pan_status(pcm, pan_id, &status));
+    assert(status.state == SND_RETAINED_PAN_PENDING && status.applied == 1 &&
+           status.unknown == 2 && !query(pcm, 1).valid);
+    poll_at(pcm, 1, 145, 145);
+    assert(!snd_retained_pcm_pan_status(pcm, pan_id, &status));
+    assert(status.state == SND_RETAINED_PAN_APPLIED && status.admitted == 3 &&
+           status.applied == 3 && !status.rejected && !status.unknown &&
+           status.acknowledged_pan[0] == 31 && status.acknowledged_pan[1] == 15);
+    assert(pan_reg[0] == 31 && pan_reg[1] == 15);
+    assert(pan_submissions[0] == 1 && pan_submissions[1] == 1);
+    assert(gain_tl[0] == 60 && gain_tl[1] == 100);
+    assert(query(pcm, 1).valid && query(pcm, 1).source_frames == 100);
+
+    assert(!snd_retained_pcm_gain_begin(pcm, 16, 17, &tl_id) && tl_id == 1);
+    assert(snd_retained_pcm_pan_begin(pcm, 0, 0, &pan_id) == -1 && errno == EBUSY);
+    poll_at(pcm, 1, 185, 185);
+    assert(!snd_retained_pcm_pan_status(pcm, pan_id, &status));
+    assert(status.state == SND_RETAINED_PAN_APPLIED && pan_reg[0] == 31 && pan_reg[1] == 15);
+
+    assert(!snd_retained_pcm_pan_begin(pcm, 7, 8, &pan_id) && pan_id == 2);
+    pan_reject_channel = 1;
+    assert(snd_retained_pcm_poll(pcm) == -1 && errno == EPROTO);
+    assert(!snd_retained_pcm_pan_status(pcm, pan_id, &status));
+    assert(status.state == SND_RETAINED_PAN_FAILED && status.admitted == 3 &&
+           status.applied == 1 && status.rejected == 2 && !status.unknown &&
+           status.acknowledged_pan[0] == 7 && status.acknowledged_pan[1] == 15 &&
+           status.error == EPROTO && !query(pcm, 1).valid);
+    assert(pan_reg[0] == 7 && pan_reg[1] == 15);
+    stop_errno = ETIMEDOUT;
+    assert(snd_retained_pcm_stop(pcm, 100) == -1 && errno == ETIMEDOUT);
+    assert(!query(pcm, 0).software_stopped && streams[0].service_owner == pcm);
+    stop_errno = 0;
+    stop_case(pcm);
+    assert(stop_submissions[0] == 1 && stop_submissions[1] == 1);
+
+    pcm = open_case_with_channels(TWO_SOURCES, 1);
+    gain_features = AICA_DRIVER_FEATURE_OBSERVATION;
+    assert(!snd_retained_pcm_stage_pan(pcm, 8, 28));
+    assert(!snd_retained_pcm_start(pcm) && pan_at_sync[0] == 8);
+    assert(!snd_retained_pcm_pan_begin(pcm, 19, 27, &pan_id));
+    assert(!snd_retained_pcm_poll(pcm));
+    assert(!snd_retained_pcm_pan_status(pcm, pan_id, &status));
+    assert(status.state == SND_RETAINED_PAN_APPLIED && status.admitted == 1 &&
+           status.applied == 1 && status.acknowledged == 1 &&
+           status.acknowledged_pan[0] == 19 && !status.acknowledged_pan[1] &&
+           !status.requested_pan[1] && !pan_submissions[1]);
+    stop_case(pcm);
+    puts("RETAINED PAN HOST PASS: startup with TL, cursor bridge, partial failure and stop retry");
+}
+
 static void test_initial_tl(void) {
     snd_retained_pcm_t *pcm = open_case(TWO_SOURCES);
     gain_features = 0;
@@ -435,8 +527,8 @@ static void test_initial_tl(void) {
     assert(gain_submissions[0] == 2 && gain_submissions[1] == 2);
     assert(tl_at_sync[0] == 60 && tl_at_sync[1] == 0 &&
            gain_tl[0] == 60 && gain_tl[1] == 0);
-    assert(!pcm->gain.request && pcm->gain.acknowledged == 3 &&
-           pcm->gain.acknowledged_tl[0] == 60 && pcm->gain.acknowledged_tl[1] == 0);
+    assert(!pcm->controls[RETAINED_TL].request && pcm->controls[RETAINED_TL].acknowledged == 3 &&
+           pcm->controls[RETAINED_TL].last_applied[0] == 60 && pcm->controls[RETAINED_TL].last_applied[1] == 0);
     poll_at(pcm, 14, 521, 521);
     assert(calls == 3 && dmas == 6 && query(pcm, 2).valid && query(pcm, 2).source_frames == 261);
     assert(gain_tl[0] == 60 && gain_tl[1] == 0 && !linear_anchors);
@@ -650,6 +742,7 @@ static void test_retained_memory(void) {
 
 int main(void) {
     test_retained_memory();
+    test_retained_pan();
     snd_retained_pcm_t *pcm = open_case(TWO_SOURCES);
     assert(!snd_retained_pcm_start(pcm) && dmas == 4);
     assert(!snd_retained_pcm_seal(pcm, 1, 128));
@@ -830,7 +923,7 @@ int main(void) {
     test_stereo_gain_witness(8192, true, RETRIED_REPLACEMENT_WINDOW);
     test_stereo_gain_witness(1024, true, STALE_RETRY);
     test_stereo_gain_frontier_guards(RETAINED_SAMPLE_NORMAL);
-    test_stereo_gain_frontier_guards(RETAINED_SAMPLE_GAIN_OLD);
-    test_stereo_gain_frontier_guards(RETAINED_SAMPLE_GAIN_NEW);
+    test_stereo_gain_frontier_guards(RETAINED_SAMPLE_CONTROL_OLD);
+    test_stereo_gain_frontier_guards(RETAINED_SAMPLE_CONTROL_NEW);
     return 0;
 }

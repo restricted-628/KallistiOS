@@ -39,11 +39,19 @@ static struct {
     uint32_t palette[256];
 } pvr;
 
+static bool texture_geometry_valid(unsigned width, unsigned height, bool mask) {
+    if(mask)
+        return (width == 256 || width == 512 || width == 1024) && height == width;
+    return (width == 256 && height == 256) ||
+           (width == 512 && (height == 256 || height == 512)) ||
+           (width == 1024 && height == 512);
+}
+
 void pvr_poly_cxt_txr(pvr_poly_cxt_t *ctx, pvr_list_t list, int format,
     int width, int height, pvr_ptr_t texture, pvr_filter_mode_t filter) {
     bool mask = ((uint32_t)format >> 27) == (PVR_TXRFMT_PAL8BPP >> 27);
     assert(mask || format == (PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED));
-    assert((width == 512 && height == (mask ? 512 : 256)) || (width == 256 && height == 256));
+    assert(texture_geometry_valid(width, height, mask));
     *ctx = (pvr_poly_cxt_t){
         .list = list, .texture = texture, .filter = filter, .format = (uint32_t)format,
         .depth = {.write = PVR_DEPTHWRITE_ENABLE},
@@ -177,15 +185,15 @@ static struct {
     bool dma_busy, mask_busy;
     size_t mask_uploads;
     pvr_ptr_t uploaded, uploaded_mask;
-    uint16_t pixels[TEX_WORDS];
-    uint8_t mask[512 * 512];
+    const void *upload_source, *mask_source;
+    uint16_t pixels[1024 * 512];
+    uint8_t mask[1024 * 1024];
 } vram;
 
 int pvr_txr_surface_alloc(pvr_txr_surface_t *surface, uint32_t width, uint32_t height,
     pvr_txr_surface_format_t format, pvr_txr_surface_layout_t layout, bool mipmapped) {
     bool mask = format == PVR_TXR_SURFACE_PAL8BPP;
-    assert(!mipmapped && ((width == TEX_WIDTH && height == (mask ? 512 : TEX_HEIGHT)) ||
-        (width == 256 && height == 256)));
+    assert(!mipmapped && texture_geometry_valid(width, height, mask));
     assert(mask ? layout == PVR_TXR_SURFACE_TWIDDLED
         : format == PVR_TXR_SURFACE_RGB565 && layout == PVR_TXR_SURFACE_LINEAR);
     if(++vram.alloc_calls == vram.fail_alloc) {
@@ -224,10 +232,12 @@ int pvr_txr_surface_upload(const pvr_txr_surface_t *surface, const void *data,
     if(mask) {
         memcpy(vram.mask, data, bytes);
         vram.uploaded_mask = surface->vram;
+        vram.mask_source = data;
         ++vram.mask_uploads;
     } else {
         memcpy(vram.pixels, data, bytes);
         vram.uploaded = surface->vram;
+        vram.upload_source = data;
         ++vram.uploads;
     }
     return 0;
@@ -376,6 +386,55 @@ static void vertex_buffer_binding(void) {
     vertex_buffers = NULL;
     memset(&pvr, 0, sizeof(pvr));
     puts("SFD VERTEX BUFFER PASS OP and masked TR banks, busy refusal and checked replacement");
+}
+
+static void repeat_count(void) {
+    struct kosdec_sfd_pvr_scene scene = {0};
+    struct fixture titles[2] = {0};
+    memset(&pvr, 0, sizeof(pvr));
+    for(size_t i = 0; i < 2; ++i) {
+        init_title(&titles[i], &scene, i * 0x100000);
+        assert(kosdec_sfd_present_enable_redraw(titles[i].present));
+    }
+    struct kosdec_sfd_present *a = titles[0].present;
+    struct kosdec_sfd_present *b = titles[1].present;
+    stage(&titles[0], 7);
+    stage(&titles[1], 7);
+    assert(kosdec_sfd_present_draw(a) == KOSDEC_SFD_PRESENT_RETRY);
+    assert(!kosdec_sfd_pvr_scene_get_repeat_count(&scene));
+
+    assert(kosdec_sfd_pvr_scene_open(&scene));
+    assert(kosdec_sfd_present_draw(a) == KOSDEC_SFD_PRESENT_OK);
+    assert(!kosdec_sfd_pvr_scene_get_repeat_count(&scene));
+    assert(kosdec_sfd_present_draw(b) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_pvr_scene_get_repeat_count(&scene) == 1);
+    assert(!kosdec_sfd_pvr_scene_finish(&scene));
+    pvr.complete = pvr.displayed = pvr.next_ticket;
+    assert(kosdec_sfd_present_retire(a) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_retire(b) == KOSDEC_SFD_PRESENT_OK);
+
+    assert(kosdec_sfd_pvr_scene_open(&scene));
+    assert(kosdec_sfd_present_draw(a) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_pvr_scene_get_repeat_count(&scene) == 2);
+    assert(!kosdec_sfd_pvr_scene_finish(&scene));
+    pvr.complete = pvr.displayed = pvr.next_ticket;
+    assert(kosdec_sfd_present_retire(a) == KOSDEC_SFD_PRESENT_OK);
+
+    stage(&titles[0], 9);
+    stage(&titles[1], 0);
+    assert(kosdec_sfd_pvr_scene_open(&scene));
+    assert(kosdec_sfd_present_draw(a) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_pvr_scene_get_repeat_count(&scene) == 2);
+    assert(kosdec_sfd_present_draw(b) == KOSDEC_SFD_PRESENT_OK);
+    assert(!kosdec_sfd_pvr_scene_get_repeat_count(&scene));
+    assert(!kosdec_sfd_pvr_scene_finish(&scene));
+    pvr.complete = pvr.displayed = pvr.next_ticket;
+    assert(kosdec_sfd_present_retire(a) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_retire(b) == KOSDEC_SFD_PRESENT_OK);
+    free(a);
+    free(b);
+    memset(&pvr, 0, sizeof(pvr));
+    puts("SFD RENDER REPEAT PASS shared selection, redraw, scene rollover and reset");
 }
 
 static void shared_scene(void) {
@@ -1250,13 +1309,18 @@ static void full_alpha_pes_tail(void) {
         0, 0, 1, 0x00, 0x00, 0x08,
         0, 0, 1, 0xb7, 0
     };
-    for(unsigned scenario = 0; scenario < 4; ++scenario) {
+    for(unsigned scenario = 0; scenario < 6; ++scenario) {
         struct kosdec_sfd_mpeg_stream *stream = kosdec_sfd_mpeg_stream_init_profile(work,
             bytes, coded, sizeof(coded), profile);
         assert(stream);
         struct kosdec_sfd_packet packet = {
             .data = payload, .bytes = sizeof(payload), .payload_bytes = sizeof(payload) + 1
         };
+        uint8_t first[sizeof(payload)];
+        memcpy(first, payload, sizeof(first));
+        if(scenario >= 4)
+            first[sizeof(first) - 1] = 0xff;
+        packet.data = first;
         size_t used;
         assert(kosdec_sfd_private_mpeg_write_packet(stream, &packet, &used) ==
             KOSDEC_SFD_MPEG_STREAM_OK && used == sizeof(payload));
@@ -1264,13 +1328,13 @@ static void full_alpha_pes_tail(void) {
             assert(kosdec_sfd_mpeg_stream_finish(stream) == KOSDEC_SFD_MPEG_STREAM_TRUNCATED);
             continue;
         }
-        uint8_t suffix = scenario == 1 ? 1 : 0;
+        uint8_t suffix = scenario == 1 ? 1 : scenario == 4 ? 0xff : 0;
         packet.data = &suffix;
         packet.offset = scenario == 2 ? 0 : sizeof(payload);
         packet.bytes = 1;
         enum kosdec_sfd_mpeg_stream_result result =
             kosdec_sfd_private_mpeg_write_packet(stream, &packet, &used);
-        if(scenario == 0) {
+        if(scenario == 0 || scenario == 4) {
             assert(result == KOSDEC_SFD_MPEG_STREAM_OK && used == 1);
             assert(kosdec_sfd_mpeg_stream_finish(stream) == KOSDEC_SFD_MPEG_STREAM_OK);
         } else {
@@ -1287,10 +1351,16 @@ static void full_alpha_movie(void) {
     const enum kosdec_sfd_picture_profile profile = KOSDEC_SFD_PICTURE_FULL_ALPHA;
     struct kosdec_sfd_title_config config = {
         .video_coded_bytes = 65536, .picture_slots = 2,
-        .external_decoder = true, .profile = profile
+        .external_decoder = true, .profile = profile, .external_composition = true
     };
     struct kosdec_sfd_workspace_requirements work;
     assert(kosdec_sfd_pvr_movie_measure(&config, &work));
+    assert(work.composition_bytes == TEX_WORDS * sizeof(uint16_t) && work.composition_alignment == 32);
+    struct kosdec_sfd_title_config embedded = config;
+    embedded.external_composition = false;
+    struct kosdec_sfd_workspace_requirements built_in;
+    assert(kosdec_sfd_pvr_movie_measure(&embedded, &built_in));
+    assert(!built_in.composition_bytes && built_in.bytes - work.bytes == work.composition_bytes);
     size_t ordinary = kosdec_sfd_mpeg_stream_workspace_size();
     assert(work.decoder_bytes == kosdec_sfd_mpeg_stream_workspace_size_for_profile(profile));
     assert(work.decoder_bytes - ordinary == 3 * (256u * 512u * 3u / 2u - KOSDEC_SFD_MPEG_FRAME_BYTES));
@@ -1306,6 +1376,25 @@ static void full_alpha_movie(void) {
     assert(kosdec_sfd_pvr_movie_create(&storage, &config, &scene, &movie) < 0 &&
         errno == EINVAL && !movie && !vram.alloc_calls);
     assert(!kosdec_sfd_pvr_scene_enable_luma(&scene, 0));
+    assert(kosdec_sfd_pvr_movie_create(&storage, &config, &scene, &movie) < 0 &&
+        errno == EINVAL && !movie && !vram.alloc_calls);
+    void *composition;
+    assert(!posix_memalign(&composition, work.composition_alignment, work.composition_bytes));
+    storage.composition_bytes = work.composition_bytes;
+    storage.composition_memory = storage.memory;
+    assert(kosdec_sfd_pvr_movie_create(&storage, &config, &scene, &movie) < 0 &&
+        errno == EINVAL && !movie && !vram.alloc_calls);
+    storage.composition_memory = storage.decoder_memory;
+    assert(kosdec_sfd_pvr_movie_create(&storage, &config, &scene, &movie) < 0 &&
+        errno == EINVAL && !movie && !vram.alloc_calls);
+    storage.composition_memory = (uint8_t *)composition + 1;
+    assert(kosdec_sfd_pvr_movie_create(&storage, &config, &scene, &movie) < 0 &&
+        errno == EINVAL && !movie && !vram.alloc_calls);
+    storage.composition_memory = composition;
+    --storage.composition_bytes;
+    assert(kosdec_sfd_pvr_movie_create(&storage, &config, &scene, &movie) < 0 &&
+        errno == EINVAL && !movie && !vram.alloc_calls);
+    ++storage.composition_bytes;
     --storage.decoder_bytes;
     assert(kosdec_sfd_pvr_movie_create(&storage, &config, &scene, &movie) < 0 &&
         errno == EINVAL && !vram.alloc_calls);
@@ -1337,6 +1426,7 @@ static void full_alpha_movie(void) {
     assert(kosdec_sfd_present_stage(present, &frame) == KOSDEC_SFD_PRESENT_OK);
     memset(alpha, 0, sizeof(alpha));
     assert(kosdec_sfd_present_upload(present) == KOSDEC_SFD_PRESENT_OK);
+    assert(vram.upload_source == composition && vram.mask_source == composition);
     for(unsigned row = 0; row < 256; ++row)
         for(unsigned col = 0; col < 256; ++col) {
             assert(vram.mask[mask_index(col, row)] == (row ^ col));
@@ -1361,10 +1451,197 @@ static void full_alpha_movie(void) {
     assert(kosdec_sfd_pvr_movie_destroy(movie) == KOSDEC_SFD_PLAYER_OK && !vram.live);
     free(storage.memory);
     free(storage.decoder_memory);
-    puts("SFD FULL ALPHA PASS measured storage, split planes, square PVR draws and retirement");
+    free(composition);
+    puts("SFD FULL ALPHA PASS external composition, split planes, square PVR draws and retirement");
+}
+
+static void put_bits(uint8_t *data, size_t *position, uint32_t word, unsigned width) {
+    while(width--) {
+        data[*position / 8] |= (uint8_t)(((word >> width) & 1u) << (7 - *position % 8));
+        ++*position;
+    }
+}
+
+static void custom_matrices(void) {
+    uint8_t video[8192] = {
+        0, 0, 1, 0xb3, 0x0a, 0x00, 0x80, 0x11, 0x08, 0xca, 0x23, 0x80
+    };
+    size_t position = 12 * 8 - 2;
+    put_bits(video, &position, 1, 1);
+    for(unsigned i = 0; i < 64; ++i)
+        put_bits(video, &position, 128, 8);
+    put_bits(video, &position, 1, 1);
+    for(unsigned i = 0; i < 64; ++i)
+        put_bits(video, &position, 64, 8);
+    for(unsigned frame = 0; frame < 5; ++frame) {
+        bool inter = frame == 1;
+        put_bits(video, &position, 0x100, 32);
+        put_bits(video, &position, frame, 10);
+        put_bits(video, &position, inter ? 2 : 1, 3);
+        put_bits(video, &position, 0xffff, 16);
+        if(inter)
+            put_bits(video, &position, 1, 4);
+        put_bits(video, &position, 0, 1);
+        position = (position + 7) & ~(size_t)7;
+        for(unsigned row = 0; row < 8; ++row) {
+            put_bits(video, &position, 0x101 + row, 32);
+            put_bits(video, &position, 24, 6); /* Scale 12. */
+            for(unsigned col = 0; col < 10; ++col) {
+                put_bits(video, &position, 1, 1); /* Address increment. */
+                if(inter) {
+                    put_bits(video, &position, 1, 2); /* Pattern-only P macroblock. */
+                    put_bits(video, &position, 10, 4); /* First luma block. */
+                    put_bits(video, &position, 2, 2); /* Positive first coefficient. */
+                    put_bits(video, &position, 2, 2); /* End of block. */
+                } else {
+                    put_bits(video, &position, 1, 1); /* Intra macroblock. */
+                    for(unsigned block = 0; block < 6; ++block) {
+                        put_bits(video, &position, block < 4 ? 4 : 0, block < 4 ? 3 : 2);
+                        if(block == 0)
+                            put_bits(video, &position, 6, 3); /* Positive first AC. */
+                        put_bits(video, &position, 2, 2);
+                    }
+                }
+            }
+            position = (position + 7) & ~(size_t)7;
+        }
+    }
+    put_bits(video, &position, 0x1b7, 32);
+    const enum kosdec_sfd_picture_profile profile = KOSDEC_SFD_PICTURE_160X128;
+    size_t bytes = kosdec_sfd_mpeg_stream_workspace_size_for_profile(profile);
+    void *work = NULL;
+    assert(!posix_memalign(&work, kosdec_sfd_mpeg_stream_workspace_alignment(), bytes));
+    uint8_t coded[sizeof(video)];
+    struct kosdec_sfd_mpeg_stream *stream = kosdec_sfd_mpeg_stream_init_profile(
+        work, bytes, coded, sizeof(coded), profile);
+    assert(stream);
+    kosdec_sfd_private_mpv_timeline(stream, 0);
+    size_t offset = 0, shown = 0;
+    bool sealed = false;
+    const uint64_t pts[] = {0, 3753, 7507, 11261, 15015};
+    struct kosdec_sfd_mpeg_frame frame;
+    unsigned intra = 0;
+    for(;;) {
+        size_t used = 0;
+        if(!sealed) {
+            size_t offered = position / 8 - offset;
+            if(offered > 13)
+                offered = 13;
+            enum kosdec_sfd_mpeg_stream_result write = kosdec_sfd_mpeg_stream_write(
+                stream, video + offset, offered, &used);
+            assert(write == KOSDEC_SFD_MPEG_STREAM_OK || write == KOSDEC_SFD_MPEG_STREAM_FULL);
+            offset += used;
+            if(offset == position / 8) {
+                assert(kosdec_sfd_mpeg_stream_finish(stream) == KOSDEC_SFD_MPEG_STREAM_OK);
+                sealed = true;
+            }
+        }
+
+        enum kosdec_sfd_mpeg_stream_result pull = kosdec_sfd_mpeg_stream_pull(stream, &frame);
+        if(pull == KOSDEC_SFD_MPEG_STREAM_DONE)
+            break;
+        if(pull == KOSDEC_SFD_MPEG_STREAM_NEED_INPUT) {
+            assert(!sealed && used);
+            continue;
+        }
+        assert(pull == KOSDEC_SFD_MPEG_STREAM_FRAME && shown < sizeof(pts) / sizeof(pts[0]));
+        assert(frame.timing.has_pts && frame.timing.pts == pts[shown] && frame.index == shown);
+        if(!shown) {
+            intra = frame.y[0];
+            assert(intra > 150 && intra < 170);
+        } else if(shown == 1) {
+            assert(frame.y[0] >= intra + 16 && frame.y[0] <= intra + 19);
+        } else {
+            assert(frame.y[0] == intra);
+        }
+        assert(kosdec_sfd_mpeg_stream_release(stream) == KOSDEC_SFD_MPEG_STREAM_OK);
+        ++shown;
+    }
+    assert(shown == sizeof(pts) / sizeof(pts[0]));
+    assert(kosdec_sfd_private_mpv_next_pts(stream) == 18768);
+    free(work);
+    puts("SFD MATRICES PASS fragmented intra/inter tables, reconstructed pixels and fractional PTS");
+}
+
+static void color_profiles(void) {
+    const struct {
+        enum kosdec_sfd_picture_profile profile;
+        unsigned width, height, texture_width;
+    } cases[] = {
+        {KOSDEC_SFD_PICTURE_160X128, 160, 128, 256},
+        {KOSDEC_SFD_PICTURE_288X160, 288, 160, 512},
+        {KOSDEC_SFD_PICTURE_256X256, 256, 256, 256}
+    };
+    static uint8_t y[256 * 256], chroma[256 * 256 / 4];
+    static uint8_t matte[512 * 512];
+
+    uint64_t ticks = 0;
+    const uint32_t valid_gop = UINT32_C(1) << 19;
+    assert(sfd_mpeg_timecode_ticks(valid_gop, 1, 1, &ticks) && ticks == 3753);
+    assert(sfd_mpeg_timecode_ticks(valid_gop, 4, 1, &ticks) && ticks == 15015);
+    assert(sfd_mpeg_timecode_ticks(valid_gop | (1u << 13), 0, 1, &ticks) && ticks == 90090);
+    assert(!sfd_mpeg_timecode_ticks(valid_gop | (24u << 7), 0, 1, &ticks) && ticks == 90090);
+    assert(!sfd_mpeg_timecode_ticks(valid_gop | (UINT32_C(1) << 31), 0, 1, &ticks));
+
+    memset(y, 81, sizeof(y));
+    memset(chroma, 128, sizeof(chroma));
+    memset(matte, 107, sizeof(matte));
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        memset(&pvr, 0, sizeof(pvr));
+        memset(&vram, 0, sizeof(vram));
+        struct kosdec_sfd_pvr_scene scene = {0};
+        const struct kosdec_sfd_title_config config = {
+            .video_coded_bytes = 256, .picture_slots = 2, .reserve_matte = true,
+            .profile = cases[i].profile
+        };
+        struct kosdec_sfd_workspace_requirements work;
+        assert(kosdec_sfd_pvr_movie_measure(&config, &work));
+        struct kosdec_sfd_title_storage storage = {.bytes = work.bytes};
+        assert(!posix_memalign(&storage.memory, work.alignment, work.bytes));
+        assert(!kosdec_sfd_pvr_scene_enable_luma(&scene, 0));
+        struct kosdec_sfd_pvr_movie *movie;
+        assert(!kosdec_sfd_pvr_movie_create(&storage, &config, &scene, &movie));
+
+        const struct kosdec_sfd_title_parts *parts = kosdec_sfd_pvr_movie_parts(movie);
+        struct kosdec_sfd_image_size size;
+        assert(kosdec_sfd_player_get_image_size(parts->player, &size));
+        assert(size.width == cases[i].width && size.height == cases[i].height);
+        assert(kosdec_sfd_pvr_movie_set_matte(movie, matte,
+            kosdec_sfd_pvr_matte_bytes(size.width, size.height)));
+        assert(kosdec_sfd_pvr_movie_set_blend(movie, KOSDEC_SFD_BLEND_MATTE));
+        assert(kosdec_sfd_present_set_immediate(parts->present));
+        assert(kosdec_sfd_present_set_draw_mode(parts->present, KOSDEC_SFD_DRAW_WINDOW, 640, 480));
+        const struct kosdec_sfd_mpeg_frame frame = {
+            .y = y, .cb = chroma, .cr = chroma, .profile = cases[i].profile
+        };
+        assert(kosdec_sfd_present_stage(parts->present, &frame) == KOSDEC_SFD_PRESENT_OK);
+        assert(kosdec_sfd_present_upload(parts->present) == KOSDEC_SFD_PRESENT_OK);
+        unsigned stride = cases[i].texture_width;
+        assert(vram.pixels[(size.height - 1) * stride + size.width - 1] == gray565(81));
+        assert(vram.mask[0] == 107);
+        if(size.width < stride)
+            assert(!vram.pixels[(size.height - 1) * stride + size.width]);
+        if(size.height < 256)
+            assert(!vram.pixels[size.height * stride]);
+
+        assert(kosdec_sfd_pvr_scene_open(&scene));
+        assert(kosdec_sfd_present_draw(parts->present) == KOSDEC_SFD_PRESENT_OK);
+        assert(pvr.draws == 2);
+        const struct draw *color = &pvr.draw[1];
+        assert(color->vertices[3].u == (float)size.width / stride &&
+               color->vertices[3].v == (float)size.height / 256);
+        assert(color->header.clamped == (size.width == 256));
+        assert(!kosdec_sfd_pvr_scene_finish(&scene));
+        pvr.displayed = pvr.next_ticket;
+        assert(kosdec_sfd_present_retire(parts->present) == KOSDEC_SFD_PRESENT_OK);
+        assert(kosdec_sfd_pvr_movie_destroy(movie) == KOSDEC_SFD_PLAYER_OK && !vram.live);
+        free(storage.memory);
+    }
+    puts("SFD COLOR PROFILES PASS 23.976 timing, managed geometry, matte and checked draw");
 }
 
 static void scene_tests(void) {
+    repeat_count();
     vertex_buffer_binding();
     shared_scene();
     partial_quad();
@@ -1383,6 +1660,8 @@ static void scene_tests(void) {
     matte_movie(KOSDEC_SFD_PICTURE_FULL_ALPHA);
     full_alpha_movie();
     full_alpha_pes_tail();
+    color_profiles();
+    custom_matrices();
     puts("SFD PVR scene PASS");
 }
 
@@ -1413,7 +1692,7 @@ void sfd_test_managed_playback(const uint8_t *source, size_t source_bytes,
     const struct kosdec_sfd_playback_config config = {
         .title = {
             .video_coded_bytes = 65536, .picture_slots = 6, .expose_audio = true,
-            .profile = profile, .reserve_matte = !full_alpha
+            .profile = profile, .reserve_matte = !full_alpha, .external_composition = true
         },
         .audio_coded_bytes = 83, .pcm_frames = 9001, .ring_frames = 8192,
         .cadence = KOSDEC_SFD_VSYNC_VGA
@@ -1423,6 +1702,11 @@ void sfd_test_managed_playback(const uint8_t *source, size_t source_bytes,
     struct kosdec_sfd_title_storage storage = {.bytes = work.bytes};
     assert(!posix_memalign(&storage.memory, work.alignment, work.bytes));
     struct kosdec_sfd_pvr_playback *owner = NULL;
+    assert(kosdec_sfd_pvr_playback_create(&storage, &config, &scene, &owner) == -1 &&
+        errno == EINVAL && !owner && !vram.alloc_calls);
+    storage.composition_bytes = work.composition_bytes;
+    assert(!posix_memalign(&storage.composition_memory, work.composition_alignment,
+        work.composition_bytes));
     size_t slots = 2 * config.title.picture_slots;
     unsigned opens = mock.opens, stops = mock.stops;
     vram.fail_alloc = slots;
@@ -1507,6 +1791,10 @@ void sfd_test_managed_playback(const uint8_t *source, size_t source_bytes,
     assert(!kosdec_sfd_pvr_playback_parts(owner) && vram.releases == slots * 2 - 1);
     assert(!kosdec_sfd_pvr_renderer_get_info(&opacity, &opacity_info));
     assert(!kosdec_sfd_pvr_playback_destroy(owner, 2000) && mock.stops == stops + 2);
+    assert(vram.upload_source == storage.composition_memory);
+    if(full_alpha)
+        assert(vram.mask_source == storage.composition_memory);
+    free(storage.composition_memory);
     free(storage.memory);
     printf("SFD MANAGED AV PASS full_alpha=%u decoder output, partial allocation, audio STOP timeout and draw retirement\n",
         full_alpha);

@@ -10,5 +10,10 @@ void sfd_audio_stream_link_finish(struct kosdec_sfd_audio_stream *stream);
 int sfd_audio_stream_next_record(struct kosdec_sfd_audio_stream *stream, uint64_t *anchor);
 bool sfd_audio_stream_origin(const struct kosdec_sfd_audio_stream *stream,
     uint64_t *pts, uint32_t *hz);
+/* Service an active device cut on the playback owner. */
+int sfd_audio_stream_pause(struct kosdec_sfd_audio_stream *stream, bool paused,
+    uint32_t timeout, int *fault);
+bool sfd_audio_stream_can_step(const struct kosdec_sfd_audio_stream *stream, uint32_t frames);
+void sfd_audio_stream_commit_step(void *stream, uint32_t frames);
 
 #endif

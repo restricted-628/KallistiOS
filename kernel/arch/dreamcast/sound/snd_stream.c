@@ -44,6 +44,7 @@
 #endif
 #include "snd_retained_pcm.h"
 #include "snd_retained_gain.h"
+#include "snd_retained_pan.h"
 #include "snd_retained_memory.h"
 #include "snd_retained_start_tl.h"
 #include "snd_stream_split.h"
@@ -2685,7 +2686,7 @@ int snd_ordinary_pcm16_close(snd_ordinary_pcm16_t *pcm) {
    DMA. Its handle is private and permanently pinned once start is attempted. */
 #define RETAINED_SPANS (4 * SND_RETAINED_PCM_FILL_SPANS)
 #define RETAINED_OBSERVE_MS 100u
-#define RETAINED_GAIN_STEP_MS 20u
+#define RETAINED_CONTROL_STEP_MS 20u
 
 typedef struct retained_span {
     snd_retained_pcm_span_t tag;
@@ -2700,6 +2701,20 @@ typedef struct retained_source {
 typedef struct retained_cursor {
     uint64_t frames, before_ms, after_ms;
 } retained_cursor_t;
+
+enum retained_control_kind {
+    RETAINED_TL,
+    RETAINED_PAN,
+    RETAINED_CONTROL_COUNT
+};
+
+typedef struct retained_control {
+    uint64_t request;
+    enum snd_retained_gain_state state;
+    unsigned admitted, applied, rejected, unknown, acknowledged;
+    uint8_t requested[2], last_applied[2];
+    int error;
+} retained_control_t;
 
 struct snd_retained_pcm {
     snd_stream_hnd_t handle;
@@ -2716,8 +2731,10 @@ struct snd_retained_pcm {
     int first_error, stop_error;
     unsigned source_count, first, count;
     unsigned stop_submitted, stop_observed;
-    snd_retained_gain_status_t gain;
-    bool gain_rotating;
+    retained_control_t controls[RETAINED_CONTROL_COUNT];
+    enum retained_control_kind active_control;
+    uint8_t staged_pan[2];
+    bool pan_staged, control_rotating;
     retained_source_t sources[SND_RETAINED_PCM_GENERATIONS];
     retained_span_t spans[RETAINED_SPANS];
     retained_cursor_t cursor[2];
@@ -2900,13 +2917,14 @@ static uint64_t retained_movement(const snd_retained_pcm_t *pcm, uint64_t ms) {
 
 enum retained_sample_phase {
     RETAINED_SAMPLE_NORMAL,
-    RETAINED_SAMPLE_GAIN_OLD,
-    RETAINED_SAMPLE_GAIN_NEW,
+    RETAINED_SAMPLE_CONTROL_OLD,
+    RETAINED_SAMPLE_CONTROL_NEW,
 };
 
 static int retained_sample_until(snd_retained_pcm_t *pcm, retained_cursor_t *next,
     uint64_t *output, uint64_t deadline, enum retained_sample_phase phase) {
-    bool gain = phase == RETAINED_SAMPLE_GAIN_NEW;
+    bool updating = phase == RETAINED_SAMPLE_CONTROL_NEW;
+    retained_control_t *control = &pcm->controls[pcm->active_control];
     for(unsigned i = 0; i < pcm->channels; ++i) {
         snd_channel_observation_t obs;
         const retained_cursor_t *prev = &pcm->cursor[i];
@@ -2921,22 +2939,22 @@ static int retained_sample_until(snd_retained_pcm_t *pcm, retained_cursor_t *nex
             return -1;
         }
         if(obs.result != SND_OBSERVATION_APPLIED) {
-            if(gain) {
+            if(updating) {
                 unsigned bit = 1u << i;
-                pcm->gain.rejected |= bit;
-                pcm->gain.unknown &= ~bit;
+                control->rejected |= bit;
+                control->unknown &= ~bit;
             }
             errno = EPROTO;
             return -1;
         }
         /* The immutable result classifies the command independently of
            whether the live channel sample can still qualify the clock. */
-        if(gain) {
+        if(updating) {
             unsigned bit = 1u << i;
-            pcm->gain.applied |= bit;
-            pcm->gain.unknown &= ~bit;
-            pcm->gain.acknowledged |= bit;
-            pcm->gain.acknowledged_tl[i] = pcm->gain.requested_tl[i];
+            control->applied |= bit;
+            control->unknown &= ~bit;
+            control->acknowledged |= bit;
+            control->last_applied[i] = control->requested[i];
         }
         if(obs.attribution_kind != SND_OBSERVATION_ATTR_MANAGED ||
            obs.attribution_token != obs.token || obs.key_on != 1 ||
@@ -2972,7 +2990,7 @@ static int retained_sample_until(snd_retained_pcm_t *pcm, retained_cursor_t *nex
         bool before_frontier = next[i].frames < pcm->written;
         if(before_frontier && possible >= pcm->written - next[i].frames) {
             /* A qualified prior sample also bounds the same slot at latest.
-               Stereo gain rotates receipts using only TL updates, leaving
+               Stereo control rotates receipts using TL or PAN only, leaving
                the slot and pitch unchanged even across pending retries.
                The new samples alone still determine credit. */
             const retained_cursor_t *prev = &pcm->cursor[i];
@@ -3238,6 +3256,28 @@ static int retained_key_on(snd_retained_pcm_t *pcm, strchan_t *stream,
     return 0;
 }
 
+/* Inverse of calc_aica_pan() in the selected ARM image. The left-hand
+   mapping includes DIPAN 0x10, which has zero attenuation on both sides. */
+static uint8_t retained_pan_input(unsigned pan) {
+    return pan < 16u ? 128u + pan * 8u : 127u - (pan - 16u) * 8u;
+}
+
+int snd_retained_pcm_stage_pan(snd_retained_pcm_t *pcm, unsigned left,
+    unsigned right) {
+    if(!pcm || pcm->attempted || pcm->stopping || left > 31u || right > 31u) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(irq_inside_int()) {
+        errno = EPERM;
+        return -1;
+    }
+    pcm->staged_pan[0] = (uint8_t)left;
+    pcm->staged_pan[1] = pcm->channels == 2 ? (uint8_t)right : 0;
+    pcm->pan_staged = true;
+    return 0;
+}
+
 static int retained_start(snd_retained_pcm_t *pcm, const unsigned *initial_tl) {
     if(!pcm || pcm->attempted || pcm->stopping || (pcm->memory && !pcm->memory_data)) {
         errno = EINVAL;
@@ -3265,6 +3305,9 @@ static int retained_start(snd_retained_pcm_t *pcm, const unsigned *initial_tl) {
         stream->config.channel[0].pan = 0;
         stream->config.channel[1].pan = 255;
     }
+    if(pcm->pan_staged)
+        for(unsigned i = 0; i < pcm->channels; ++i)
+            stream->config.channel[i].pan = retained_pan_input(pcm->staged_pan[i]);
 
     int result = -1;
     retained_cursor_t next[2];
@@ -3274,10 +3317,17 @@ static int retained_start(snd_retained_pcm_t *pcm, const unsigned *initial_tl) {
        retained_write(pcm, false) == 0 && retained_key_on(pcm, stream, initial_tl) == 0 &&
        retained_sample(pcm, next, &output) == 0) {
         retained_credit(pcm, next, output);
-        for(unsigned i = 0; i < pcm->channels; ++i) {
-            pcm->gain.acknowledged |= 1u << i;
-            if(initial_tl)
-                pcm->gain.acknowledged_tl[i] = (uint8_t)initial_tl[i];
+        retained_control_t *gain = &pcm->controls[RETAINED_TL];
+        retained_control_t *pan = &pcm->controls[RETAINED_PAN];
+        gain->acknowledged = pan->acknowledged = (1u << pcm->channels) - 1u;
+        if(initial_tl)
+            for(unsigned i = 0; i < pcm->channels; ++i)
+                gain->last_applied[i] = (uint8_t)initial_tl[i];
+        if(pcm->pan_staged)
+            memcpy(pan->last_applied, pcm->staged_pan, sizeof(pan->last_applied));
+        else if(pcm->channels == 2) {
+            pan->last_applied[0] = 31;
+            pan->last_applied[1] = 15;
         }
         result = 0;
     }
@@ -3301,13 +3351,14 @@ int snd_retained_pcm_start_with_tl(snd_retained_pcm_t *pcm, unsigned left_tl,
     return retained_start(pcm, initial_tl);
 }
 
-static bool retained_gain_pending(const snd_retained_pcm_t *pcm) {
-    return pcm->gain.request && pcm->gain.state == SND_RETAINED_GAIN_PENDING;
+static bool retained_control_pending(const snd_retained_pcm_t *pcm) {
+    const retained_control_t *control = &pcm->controls[pcm->active_control];
+    return control->request && control->state == SND_RETAINED_GAIN_PENDING;
 }
 
 /* From a previously qualified sample, do not cross a possible wrap or the
    old committed ring frontier while the active observation anchors rotate. */
-static bool retained_gain_room(const snd_retained_pcm_t *pcm, uint64_t at) {
+static bool retained_control_room(const snd_retained_pcm_t *pcm, uint64_t at) {
     for(unsigned i = 0; i < pcm->channels; ++i) {
         const retained_cursor_t *prev = &pcm->cursor[i];
         if(at < prev->after_ms || prev->frames >= pcm->written)
@@ -3319,9 +3370,13 @@ static bool retained_gain_room(const snd_retained_pcm_t *pcm, uint64_t at) {
     return true;
 }
 
-int snd_retained_pcm_gain_begin(snd_retained_pcm_t *pcm, unsigned left,
-    unsigned right, uint64_t *request) {
-    if(!pcm || !request || left > UINT8_MAX || right > UINT8_MAX) {
+static int retained_control_begin(snd_retained_pcm_t *pcm,
+    enum retained_control_kind kind, unsigned left, unsigned right,
+    uint64_t *request) {
+    unsigned maximum = kind == RETAINED_TL ? UINT8_MAX : 31u;
+    uint32_t feature = kind == RETAINED_TL ? AICA_DRIVER_FEATURE_OBSERVATION_TL :
+        AICA_DRIVER_FEATURE_OBSERVATION;
+    if(!pcm || !request || left > maximum || right > maximum) {
         errno = EINVAL;
         return -1;
     }
@@ -3329,11 +3384,11 @@ int snd_retained_pcm_gain_begin(snd_retained_pcm_t *pcm, unsigned left,
         errno = EPERM;
         return -1;
     }
-    if(!(snd_iface_observation_features() & AICA_DRIVER_FEATURE_OBSERVATION_TL)) {
+    if(!(snd_iface_observation_features() & feature)) {
         errno = ENOTSUP;
         return -1;
     }
-    if(retained_gain_pending(pcm)) {
+    if(retained_control_pending(pcm)) {
         errno = EBUSY;
         return -1;
     }
@@ -3341,49 +3396,106 @@ int snd_retained_pcm_gain_begin(snd_retained_pcm_t *pcm, unsigned left,
         errno = EINVAL;
         return -1;
     }
-    if(pcm->gain.request == UINT64_MAX) {
+    retained_control_t *control = &pcm->controls[kind];
+    if(control->request == UINT64_MAX) {
         errno = EOVERFLOW;
         return -1;
     }
     uint64_t now = timer_ms_gettime64();
-    if(!retained_gain_room(pcm, now + 1)) {
+    if(!retained_control_room(pcm, now + 1)) {
         errno = EAGAIN;
         return -1;
     }
 
-    ++pcm->gain.request;
-    pcm->gain.epoch = pcm->epoch;
-    pcm->gain.session = pcm->session;
-    pcm->gain.state = SND_RETAINED_GAIN_PENDING;
-    pcm->gain.admitted = pcm->gain.applied = pcm->gain.rejected = pcm->gain.unknown = 0;
-    pcm->gain.requested_tl[0] = (uint8_t)left;
-    pcm->gain.requested_tl[1] = pcm->channels == 2 ? (uint8_t)right : 0;
-    pcm->gain.error = 0;
-    pcm->gain_rotating = false;
-    *request = pcm->gain.request;
+    pcm->active_control = kind;
+    pcm->control_rotating = false;
+    control->state = SND_RETAINED_GAIN_PENDING;
+    control->admitted = control->applied = control->rejected = control->unknown = 0;
+    control->requested[0] = (uint8_t)left;
+    control->requested[1] = pcm->channels == 2 ? (uint8_t)right : 0;
+    control->error = 0;
+    *request = ++control->request;
     return 0;
+}
+
+int snd_retained_pcm_gain_begin(snd_retained_pcm_t *pcm, unsigned left,
+    unsigned right, uint64_t *request) {
+    return retained_control_begin(pcm, RETAINED_TL, left, right, request);
+}
+
+int snd_retained_pcm_pan_begin(snd_retained_pcm_t *pcm, unsigned left,
+    unsigned right, uint64_t *request) {
+    return retained_control_begin(pcm, RETAINED_PAN, left, right, request);
+}
+
+static const retained_control_t *retained_control_status(const snd_retained_pcm_t *pcm,
+    enum retained_control_kind kind, uint64_t request, const void *out) {
+    if(!pcm || !request || !out) {
+        errno = EINVAL;
+        return NULL;
+    }
+    const retained_control_t *control = &pcm->controls[kind];
+    if(request != control->request) {
+        errno = ENOENT;
+        return NULL;
+    }
+    return control;
 }
 
 int snd_retained_pcm_gain_status(const snd_retained_pcm_t *pcm, uint64_t request,
     snd_retained_gain_status_t *out) {
-    if(!pcm || !request || !out) {
-        errno = EINVAL;
+    const retained_control_t *c = retained_control_status(pcm, RETAINED_TL, request, out);
+    if(!c)
         return -1;
-    }
-    if(request != pcm->gain.request) {
-        errno = ENOENT;
-        return -1;
-    }
-    *out = pcm->gain;
+    *out = (snd_retained_gain_status_t) {
+        .epoch = pcm->epoch, .request = request, .session = pcm->session, .state = c->state,
+        .admitted = c->admitted, .applied = c->applied, .rejected = c->rejected,
+        .unknown = c->unknown, .acknowledged = c->acknowledged,
+        .requested_tl = { c->requested[0], c->requested[1] },
+        .acknowledged_tl = { c->last_applied[0], c->last_applied[1] },
+        .error = c->error
+    };
     return 0;
 }
 
-/* The lease serializes gain and refill. Advance with the same tokens after a
+int snd_retained_pcm_pan_status(const snd_retained_pcm_t *pcm, uint64_t request,
+    snd_retained_pan_status_t *out) {
+    const retained_control_t *c = retained_control_status(pcm, RETAINED_PAN, request, out);
+    if(!c)
+        return -1;
+    _Static_assert((int)SND_RETAINED_PAN_PENDING == (int)SND_RETAINED_GAIN_PENDING &&
+                   (int)SND_RETAINED_PAN_APPLIED == (int)SND_RETAINED_GAIN_APPLIED &&
+                   (int)SND_RETAINED_PAN_FAILED == (int)SND_RETAINED_GAIN_FAILED,
+                   "retained control states");
+    *out = (snd_retained_pan_status_t) {
+        .epoch = pcm->epoch, .request = request, .session = pcm->session,
+        .state = (enum snd_retained_pan_state)c->state,
+        .admitted = c->admitted, .applied = c->applied, .rejected = c->rejected,
+        .unknown = c->unknown, .acknowledged = c->acknowledged,
+        .requested_pan = { c->requested[0], c->requested[1] },
+        .acknowledged_pan = { c->last_applied[0], c->last_applied[1] },
+        .error = c->error
+    };
+    return 0;
+}
+
+static int retained_control_submit(snd_retained_pcm_t *pcm, unsigned i,
+    unsigned channel, unsigned value, uint64_t deadline) {
+    if(pcm->active_control == RETAINED_TL)
+        return snd_observation_submit_tl_until(channel, value, &pcm->receipt[i], deadline);
+
+    snd_channel_config_t config = { .pan = retained_pan_input(value) };
+    return snd_observation_submit_until(channel, SND_OBSERVATION_UPDATE, &config,
+        SND_CHANNEL_UPDATE_PAN, 0, &pcm->receipt[i], deadline);
+}
+
+/* The lease serializes PAN, TL and refill. Advance with the same tokens after a
    timeout. The old cursor stays intact until all active anchors qualify. */
-static int retained_gain_step(snd_retained_pcm_t *pcm, strchan_t *stream) {
+static int retained_control_step(snd_retained_pcm_t *pcm, strchan_t *stream) {
+    retained_control_t *control = &pcm->controls[pcm->active_control];
     uint64_t now = timer_ms_gettime64();
-    uint64_t deadline = now + RETAINED_GAIN_STEP_MS;
-    while(deadline > now && !retained_gain_room(pcm, deadline))
+    uint64_t deadline = now + RETAINED_CONTROL_STEP_MS;
+    while(deadline > now && !retained_control_room(pcm, deadline))
         --deadline;
     if(deadline == now) {
         errno = ETIMEDOUT;
@@ -3392,39 +3504,39 @@ static int retained_gain_step(snd_retained_pcm_t *pcm, strchan_t *stream) {
 
     retained_cursor_t next[2];
     uint64_t output;
-    if(!pcm->gain_rotating) {
-        if(retained_sample_until(pcm, next, &output, deadline, RETAINED_SAMPLE_GAIN_OLD) < 0)
+    if(!pcm->control_rotating) {
+        if(retained_sample_until(pcm, next, &output, deadline, RETAINED_SAMPLE_CONTROL_OLD) < 0)
             goto failed;
         retained_credit(pcm, next, output);
-        pcm->gain_rotating = true;
+        pcm->control_rotating = true;
     }
 
     for(unsigned i = 0; i < pcm->channels; ++i) {
         unsigned bit = 1u << i;
-        if(pcm->gain.admitted & bit)
+        if(control->admitted & bit)
             continue;
         if(retained_consume(pcm, i, deadline) < 0 ||
-           snd_observation_submit_tl_until((unsigned)stream->ch[i],
-                    pcm->gain.requested_tl[i], &pcm->receipt[i], deadline) < 0)
+           retained_control_submit(pcm, i, (unsigned)stream->ch[i],
+                                   control->requested[i], deadline) < 0)
             goto failed;
-        pcm->gain.admitted |= bit;
-        pcm->gain.unknown |= bit;
+        control->admitted |= bit;
+        control->unknown |= bit;
     }
-    if(retained_sample_until(pcm, next, &output, deadline, RETAINED_SAMPLE_GAIN_NEW) < 0)
+    if(retained_sample_until(pcm, next, &output, deadline, RETAINED_SAMPLE_CONTROL_NEW) < 0)
         goto failed;
 
     retained_credit(pcm, next, output);
-    pcm->gain.state = SND_RETAINED_GAIN_APPLIED;
-    pcm->gain.error = 0;
+    control->state = SND_RETAINED_GAIN_APPLIED;
+    control->error = 0;
     return 1;
 
 failed:
-    pcm->gain.error = errno ? errno : EIO;
+    control->error = errno ? errno : EIO;
     if((errno == EAGAIN || errno == ETIMEDOUT || errno == EBUSY) &&
-       retained_gain_room(pcm, timer_ms_gettime64() + 1))
+       retained_control_room(pcm, timer_ms_gettime64() + 1))
         return 0;
 
-    pcm->gain.state = SND_RETAINED_GAIN_FAILED;
+    control->state = SND_RETAINED_GAIN_FAILED;
     return retained_error(pcm);
 }
 
@@ -3440,8 +3552,8 @@ int snd_retained_pcm_poll(snd_retained_pcm_t *pcm) {
     if(mutex_lock(&stream_state_mutex) < 0)
         return -1;
     int result;
-    if(retained_gain_pending(pcm)) {
-        result = retained_gain_step(pcm, &streams[pcm->handle]);
+    if(retained_control_pending(pcm)) {
+        result = retained_control_step(pcm, &streams[pcm->handle]);
         if(result <= 0)
             goto done;
     }
@@ -3510,7 +3622,7 @@ int snd_retained_pcm_query(const snd_retained_pcm_t *pcm, uint64_t generation,
     uint64_t before = pcm->cursor[0].before_ms;
     bool fresh = now >= before &&
         retained_movement(pcm, now - before) < pcm->ring;
-    bool rotating = retained_gain_pending(pcm);
+    bool rotating = retained_control_pending(pcm);
     bool valid = pcm->valid && fresh && !rotating;
     *out = (snd_retained_pcm_snapshot_t){
         .epoch = pcm->epoch, .session = pcm->session,
@@ -3616,9 +3728,10 @@ int snd_retained_pcm_stop(snd_retained_pcm_t *pcm, uint32_t timeout) {
     if(pcm->stopped)
         return 0;
 
-    if(retained_gain_pending(pcm)) {
-        pcm->gain.state = SND_RETAINED_GAIN_FAILED;
-        pcm->gain.error = ECANCELED;
+    if(retained_control_pending(pcm)) {
+        retained_control_t *control = &pcm->controls[pcm->active_control];
+        control->state = SND_RETAINED_GAIN_FAILED;
+        control->error = ECANCELED;
     }
     pcm->stopping = true;
     pcm->valid = false;

@@ -2,6 +2,7 @@
 #include "audio_stream_mock.h"
 #include "snd_retained_pcm.h"
 #include "snd_retained_gain.h"
+#include "snd_retained_pan.h"
 #include "snd_retained_start_tl.h"
 #include <assert.h>
 #include <errno.h>
@@ -18,6 +19,7 @@ static struct snd_retained_pcm {
     int first_error;
     bool sealed, attempted;
     snd_retained_gain_status_t gain;
+    snd_retained_pan_status_t pan;
 } device;
 
 static int error(int code) {
@@ -85,7 +87,7 @@ int snd_retained_pcm_start(snd_retained_pcm_t *pcm) {
 }
 
 int snd_retained_pcm_start_with_tl(snd_retained_pcm_t *pcm, unsigned left, unsigned right) {
-    assert(left == right && left <= 255 && pcm->channels == 1);
+    assert(left == right && left <= 255);
     if(mock.gain_unsupported)
         return error(ENOTSUP);
     mock.start_tl = left;
@@ -95,6 +97,7 @@ int snd_retained_pcm_start_with_tl(snd_retained_pcm_t *pcm, unsigned left, unsig
 int snd_retained_pcm_gain_begin(snd_retained_pcm_t *pcm, unsigned left,
     unsigned right, uint64_t *request) {
     assert(pcm == &device && pcm->attempted && left == right && left <= 255);
+    assert(pcm->pan.state != SND_RETAINED_PAN_PENDING || !pcm->pan.request);
     if(mock.gain_defer) {
         mock.gain_defer = false;
         return error(EAGAIN);
@@ -103,8 +106,41 @@ int snd_retained_pcm_gain_begin(snd_retained_pcm_t *pcm, unsigned left,
     *request = pcm->gain.request + 1;
     pcm->gain = (snd_retained_gain_status_t) {
         .request = *request, .epoch = 71, .session = 17,
-        .state = SND_RETAINED_GAIN_PENDING, .requested_tl = {left, 0}
+        .state = SND_RETAINED_GAIN_PENDING, .requested_tl = {left, pcm->channels == 2 ? right : 0}
     };
+    return 0;
+}
+
+int snd_retained_pcm_stage_pan(snd_retained_pcm_t *pcm, unsigned left, unsigned right) {
+    assert(pcm == &device && !pcm->attempted && left <= 31 && right <= 31);
+    if(mock.pan_stage_unsupported)
+        return error(ENOTSUP);
+    mock.start_pan[0] = left;
+    mock.start_pan[1] = pcm->channels == 2 ? right : 0;
+    return 0;
+}
+
+int snd_retained_pcm_pan_begin(snd_retained_pcm_t *pcm, unsigned left,
+    unsigned right, uint64_t *request) {
+    assert(pcm == &device && pcm->attempted && left <= 31 && right <= 31);
+    assert(pcm->gain.state != SND_RETAINED_GAIN_PENDING || !pcm->gain.request);
+    if(mock.pan_defer) {
+        mock.pan_defer = false;
+        return error(EAGAIN);
+    }
+    ++mock.pan_begins;
+    *request = pcm->pan.request + 1;
+    pcm->pan = (snd_retained_pan_status_t) {
+        .request = *request, .epoch = 71, .session = 17,
+        .state = SND_RETAINED_PAN_PENDING, .requested_pan = {left, pcm->channels == 2 ? right : 0}
+    };
+    return 0;
+}
+
+int snd_retained_pcm_pan_status(const snd_retained_pcm_t *pcm, uint64_t request,
+    snd_retained_pan_status_t *out) {
+    assert(pcm == &device && pcm->pan.request == request);
+    *out = pcm->pan;
     return 0;
 }
 
@@ -148,8 +184,28 @@ int snd_retained_pcm_poll(snd_retained_pcm_t *pcm) {
             return 0;
         }
         pcm->gain.state = SND_RETAINED_GAIN_APPLIED;
-        pcm->gain.applied = pcm->gain.admitted = pcm->gain.acknowledged = SND_RETAINED_GAIN_LEFT;
+        unsigned mask = SND_RETAINED_GAIN_LEFT;
+        if(pcm->channels == 2 && !mock.gain_left_only)
+            mask |= SND_RETAINED_GAIN_RIGHT;
+        pcm->gain.applied = pcm->gain.admitted = pcm->gain.acknowledged = mask;
         mock.live_tl = pcm->gain.acknowledged_tl[0] = pcm->gain.requested_tl[0];
+        if(mask & SND_RETAINED_GAIN_RIGHT)
+            pcm->gain.acknowledged_tl[1] = pcm->gain.requested_tl[1] + mock.gain_wrong_right_tl;
+    }
+    if(pcm->pan.request && pcm->pan.state == SND_RETAINED_PAN_PENDING) {
+        if(mock.pan_delay) {
+            --mock.pan_delay;
+            return 0;
+        }
+        unsigned mask = SND_RETAINED_PAN_LEFT;
+        if(pcm->channels == 2 && !mock.pan_partial)
+            mask |= SND_RETAINED_PAN_RIGHT;
+        pcm->pan.state = SND_RETAINED_PAN_APPLIED;
+        pcm->pan.applied = pcm->pan.admitted = pcm->pan.acknowledged = mask;
+        mock.live_pan[0] = pcm->pan.acknowledged_pan[0] = pcm->pan.requested_pan[0];
+        if(mask & SND_RETAINED_PAN_RIGHT)
+            mock.live_pan[1] = pcm->pan.acknowledged_pan[1] =
+                pcm->pan.requested_pan[1] + mock.pan_wrong_right;
     }
     if(mock.hold_playback)
         return 0;
@@ -173,7 +229,8 @@ int snd_retained_pcm_query(const snd_retained_pcm_t *pcm, uint64_t generation,
         .epoch = mock.wrong_identity ? 72 : 71, .session = 17, .generation = generation,
         .source_frames = pcm->played, .next_source_frame = pcm->played,
         .valid = !pcm->first_error && !mock.clock_unqualified &&
-            (!pcm->gain.request || pcm->gain.state != SND_RETAINED_GAIN_PENDING),
+            (!pcm->gain.request || pcm->gain.state != SND_RETAINED_GAIN_PENDING) &&
+            (!pcm->pan.request || pcm->pan.state != SND_RETAINED_PAN_PENDING),
         .first_error = pcm->first_error, .source_output_end = pcm->sealed && pcm->played == pcm->written
     };
     return 0;

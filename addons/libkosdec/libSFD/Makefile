@@ -9,6 +9,11 @@ ADX_TEST_ARCHIVE ?= $(abspath $(BUILD))/adx/host-test/libADX-test.a
 SHZ_ROOT ?= ../../libsh4zam/upstream
 KOS_SOUND ?= ../../../kernel/arch/dreamcast/sound
 BUILD ?= .build
+SFD_FLYCAST_PAUSE ?= 0
+ifeq ($(SFD_FLYCAST_PAUSE),1)
+override BUILD := $(BUILD)/flycast-pause
+INTERNAL_DEFS += -DMEDIA_SFD_FLYCAST_PAUSE
+endif
 FIXTURES ?= $(BUILD)/fixtures
 AV_FIXTURES ?= $(FIXTURES)
 AV_TAIL_FIXTURES ?= $(AV_FIXTURES)/tail
@@ -22,7 +27,7 @@ NAMES = decoder demux convert idct player title title_workspace present
 SOURCES = $(addprefix src/,$(addsuffix .c,$(NAMES)))
 HEADERS = $(wildcard include/kosdec/*.h src/*.h)
 ADX_HEADERS = $(wildcard $(ADX_ROOT)/include/kosdec/*.h)
-SH_OBJS = $(addprefix $(BUILD)/sh4/,$(addsuffix .o,$(NAMES))) $(BUILD)/sh4/audio.o $(BUILD)/sh4/audio_stream.o $(BUILD)/sh4/playback.o $(BUILD)/sh4/playback_workspace.o $(BUILD)/sh4/player_joint.o $(BUILD)/sh4/player_disc_file.o $(BUILD)/sh4/mpv_playlist.o $(BUILD)/sh4/mpv_playlist_afs.o $(BUILD)/sh4/display_filter.o $(BUILD)/sh4/pvr_scene.o $(BUILD)/sh4/pvr_movie.o $(BUILD)/sh4/pvr_alpha.o $(BUILD)/sh4/pvr_playback.o $(BUILD)/sh4/system.o $(BUILD)/sh4/system_playback.o $(BUILD)/sh4/fx.o
+SH_OBJS = $(addprefix $(BUILD)/sh4/,$(addsuffix .o,$(NAMES))) $(BUILD)/sh4/audio.o $(BUILD)/sh4/audio_stream.o $(BUILD)/sh4/playback.o $(BUILD)/sh4/playback_workspace.o $(BUILD)/sh4/player_joint.o $(BUILD)/sh4/player_disc_file.o $(BUILD)/sh4/mpv_playlist.o $(BUILD)/sh4/mpv_playlist_afs.o $(BUILD)/sh4/display_filter.o $(BUILD)/sh4/pvr_scene.o $(BUILD)/sh4/pvr_fx.o $(BUILD)/sh4/pvr_movie.o $(BUILD)/sh4/pvr_alpha.o $(BUILD)/sh4/pvr_playback.o $(BUILD)/sh4/system.o $(BUILD)/sh4/system_playback.o $(BUILD)/sh4/fx.o
 HOST_FLAGS = $(HOST_CFLAGS) $(STRICT) $(INCLUDES) -DSHZ_TLS_MODEL=SHZ_TLS_PTHREAD
 SHZ_SOURCE = $(SHZ_ROOT)/source/sw/shz_xmtrx_sw.c
 CAPTURE_HOLD_MS ?= 0
@@ -31,12 +36,15 @@ CAPTURE_HOLD_MS ?= 0
 sh4: $(BUILD)/sh4/libSFD.a
 $(BUILD)/sh4/%.o: src/%.c $(HEADERS) Makefile
 	@mkdir -p $(@D)
-	$(SH_CC) $(SH_CFLAGS) $(STRICT) $(INCLUDES) -MD -MP -c $< -o $@
+	$(SH_CC) $(SH_CFLAGS) $(STRICT) $(INCLUDES) $(INTERNAL_DEFS) -MD -MP -c $< -o $@
 $(BUILD)/sh4/mpv_playlist_afs.o: INCLUDES += -I$(AFS_ROOT)/include
-SFD_GAIN_DEPS = $(ADX_ROOT)/src/adx_gain_internal.h $(ADX_ROOT)/src/adx_legacy_gain_table.h \
-    $(KOS_SOUND)/snd_retained_gain.h $(KOS_SOUND)/snd_retained_start_tl.h
+SFD_AUDIO_CONTROL_DEPS = $(ADX_ROOT)/src/adx_gain_internal.h $(ADX_ROOT)/src/adx_legacy_gain_table.h \
+    $(KOS_SOUND)/snd_retained_gain.h $(KOS_SOUND)/snd_retained_start_tl.h $(KOS_SOUND)/snd_retained_pan.h
 $(BUILD)/sh4/audio_stream.o: INCLUDES += -I$(KOS_SOUND) -I$(ADX_ROOT)/src
-$(BUILD)/sh4/audio_stream.o: $(SFD_GAIN_DEPS)
+$(BUILD)/sh4/audio_stream.o: $(SFD_AUDIO_CONTROL_DEPS)
+ifeq ($(SFD_FLYCAST_PAUSE),1)
+$(BUILD)/sh4/audio_stream.o: $(KOS_SOUND)/snd_ordinary_pcm16.h $(KOS_SOUND)/snd_flycast_pcm16_pause.h
+endif
 $(addprefix $(BUILD)/sh4/,audio.o audio_stream.o playback.o playback_workspace.o player.o player_joint.o): $(ADX_HEADERS)
 $(BUILD)/sh4/libSFD.a: $(SH_OBJS)
 	$(SH_AR) rcs $@ $^
@@ -55,7 +63,7 @@ idct-compare: $(BUILD)/host/idct-compare
 	$(abspath $(BUILD))/host/idct-compare $(FIXTURES)/oracle.m1v 360 $(FIXTURES)/reference.yuv
 $(BUILD)/host/color: tests/video.c src/convert.c $(HEADERS) $(BUILD)/host/shz.o
 	$(HOST_CC) $(HOST_FLAGS) -DMEDIA_COLOR_ONLY tests/video.c src/convert.c $(BUILD)/host/shz.o -lm -pthread -o $@
-$(BUILD)/host/demux: tests/demux.c src/demux.c include/kosdec/sfd.h
+$(BUILD)/host/demux: tests/demux.c src/demux.c src/demux_internal.h include/kosdec/sfd.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(STRICT) -Iinclude tests/demux.c src/demux.c -o $@
 $(BUILD)/host/player: tests/player.c src/player.c src/demux.c src/decoder.c src/idct.c $(HEADERS) $(ADX_HEADERS) $(BUILD)/host/shz.o
@@ -143,9 +151,9 @@ $(BUILD)/host/system: tests/system.c tests/system_mock.c src/system.c $(SOURCES)
 system-test: $(BUILD)/host/system
 	$(abspath $(BUILD))/host/system
 
-$(BUILD)/host/fx: tests/fx.c tests/system_mock.c src/system.c src/fx.c $(SOURCES) $(HEADERS) $(SYSTEM_TEST_HEADERS) $(ADX_HEADERS) $(BUILD)/host/shz.o Makefile
+$(BUILD)/host/fx: tests/fx.c tests/system_mock.c src/system.c src/fx.c src/pvr_fx.c tests/pvr_include/dc/pvr.h $(SOURCES) $(HEADERS) $(SYSTEM_TEST_HEADERS) $(ADX_HEADERS) $(BUILD)/host/shz.o Makefile
 	$(HOST_CC) $(HOST_FLAGS) -D_XOPEN_SOURCE=700 -Wno-deprecated-declarations $(SYSTEM_TEST_MOCKS) \
-	    tests/fx.c src/fx.c $(SOURCES) $(BUILD)/host/shz.o -lm -pthread -o $@
+	    -Itests/pvr_include tests/fx.c src/fx.c src/pvr_fx.c $(SOURCES) $(BUILD)/host/shz.o -lm -pthread -o $@
 fx-test: $(BUILD)/host/fx
 	$(abspath $(BUILD))/host/fx
 

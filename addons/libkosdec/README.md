@@ -5,6 +5,7 @@ KOSdec groups independently linkable Dreamcast media components:
 - `libADX`: ADX codec and Dreamcast middleware for KOS Experimental.
 - `libSFD`: managed movie input, video decoding and presentation, with optional synchronized ADX playback.
 - `libAHX`: incremental mono AHX decoding and streaming PCM16.
+- `libMP2`: [MPEG-1 Audio Layer II](libMP2/README.md) to PCM16, with incremental input.
 - `libAFS`: bounded archive reader, resident partition lookup, sparse overlays and host authoring.
 - `libACX`: ordinal archive reader, plus host packing and extraction tools.
 - `tools`: host ADX asset compatibility checker.

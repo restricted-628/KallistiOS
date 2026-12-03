@@ -7,6 +7,7 @@
 #include <errno.h>
 #include "snd_retained_pcm.h"
 #include "snd_retained_gain.h"
+#include "snd_retained_pan.h"
 #include "snd_retained_memory.h"
 #include "snd_retained_start_tl.h"
 #include <dc/sound/aica_observation.h>
@@ -18,7 +19,7 @@ typedef struct {
     unsigned channels, sample_rate, transfer_timeout_ms;
     test_controls_t channel[2];
 } snd_stream_config_t;
-typedef struct { unsigned unused; } snd_channel_config_t;
+typedef struct { unsigned pan; } snd_channel_config_t;
 typedef struct { uint32_t session, token, channel; } snd_channel_receipt_t;
 typedef struct {
     uint32_t session, token, channel, operation, result;
@@ -29,7 +30,8 @@ typedef struct {
 enum {
     SND_STREAM_INVALID = -1, SND_OBSERVATION_START = 1, SND_OBSERVATION_STOP = 2, SND_OBSERVATION_UPDATE = 3,
     SND_OBSERVATION_APPLIED = 1, SND_OBSERVATION_ATTR_MANAGED = 1,
-    SND_CHANNEL_UPDATE_VOLUME = 1, SND_CHANNEL_START_DELAYED = 1,
+    SND_CHANNEL_UPDATE_VOLUME = 1, SND_CHANNEL_UPDATE_PAN = 4,
+    SND_CHANNEL_START_DELAYED = 1,
     SND_STREAM_TRANSFER_TIMEOUT_DEFAULT = 100, SND_STREAM_STATE_STOPPED
 };
 
@@ -64,6 +66,9 @@ static uint8_t sound_ram[2][TEST_SLOT_BYTES];
 static uint32_t operations[2];
 static uint32_t gain_tokens[2], gain_features;
 static unsigned gain_submissions[2], gain_tl[2];
+static unsigned pan_submissions[2], pan_reg[2], pan_at_sync[2];
+static uint32_t pan_tokens[2];
+static int pan_retry_channel, pan_reject_channel;
 static unsigned linear_anchors, key_off_tl_acks, tl_at_sync[2];
 static int gain_submit_error, gain_reject_channel, gain_stale_channel;
 static int gain_timeout_channel, gain_unattributed_channel, gain_retry_channel;
@@ -135,13 +140,14 @@ static uint32_t stream_time_remaining(uint64_t deadline) {
     return now < deadline ? (uint32_t)(deadline - now) : 0;
 }
 static void snd_stream_config_init(snd_stream_config_t *config) {
-    *config = (snd_stream_config_t){ .transfer_timeout_ms = 100 };
+    *config = (snd_stream_config_t){ .transfer_timeout_ms = 100,
+        .channel = {{128}, {128}} };
 }
 static void stream_channel_config_pack(snd_channel_config_t *config,
     const snd_stream_config_t *source, unsigned channel, uint32_t address,
     uint32_t samples) {
     assert(channel < source->channels && address && samples);
-    *config = (snd_channel_config_t){0};
+    *config = (snd_channel_config_t){ .pan = source->channel[channel].pan };
 }
 static void snd_pcm16_split(const void *pcm, void *left, void *right, size_t bytes) {
     for(size_t i = 0; i < bytes / 4; ++i) {
@@ -155,6 +161,10 @@ static int snd_observation_bind_until(uint64_t deadline, uint32_t *out) {
     *out = session;
     return 0;
 }
+static unsigned model_pan_register(unsigned pan) {
+    return pan < 128 ? 16u | ((127u - pan) >> 3) : (pan - 128u) >> 3;
+}
+
 static int snd_observation_submit_until(unsigned channel, uint32_t operation,
     const snd_channel_config_t *config, uint32_t fields, uint32_t flags,
     snd_channel_receipt_t *receipt, uint64_t deadline) {
@@ -167,8 +177,18 @@ static int snd_observation_submit_until(unsigned channel, uint32_t operation,
         assert(config);
         assert(operation == SND_OBSERVATION_START ?
                flags == SND_CHANNEL_START_DELAYED && !fields :
-               !flags && fields == SND_CHANNEL_UPDATE_VOLUME && syncs);
-        if(operation == SND_OBSERVATION_UPDATE) {
+               !flags && (fields == SND_CHANNEL_UPDATE_VOLUME ||
+                          fields == SND_CHANNEL_UPDATE_PAN) && syncs);
+        if(operation == SND_OBSERVATION_START) {
+            pan_reg[channel] = model_pan_register(config->pan);
+        }
+        else if(fields == SND_CHANNEL_UPDATE_PAN) {
+            pan_tokens[channel] = token + 1;
+            if((int)channel != pan_reject_channel)
+                pan_reg[channel] = model_pan_register(config->pan);
+            ++pan_submissions[channel];
+        }
+        else {
             ++linear_anchors;
             gain_tl[channel] = 0;
         }
@@ -201,6 +221,7 @@ static int snd_observation_poll_until(const snd_channel_receipt_t *receipt,
     assert(receipt->token && receipt->channel < (unsigned)streams[0].channels);
     unsigned ch = receipt->channel;
     bool gain = receipt->token == gain_tokens[ch];
+    bool pan = receipt->token == pan_tokens[ch];
     bool update = operations[ch] == SND_OBSERVATION_UPDATE;
     bool stop = operations[ch] == SND_OBSERVATION_STOP;
     uint64_t challenge_started = now;
@@ -210,8 +231,8 @@ static int snd_observation_poll_until(const snd_channel_receipt_t *receipt,
     }
     if(stop && (int)ch == held_stop_channel)
         ++now;
-    if(gain && (int)ch == gain_retry_channel) {
-        gain_retry_channel = -1;
+    if((gain && (int)ch == gain_retry_channel) || (pan && (int)ch == pan_retry_channel)) {
+        gain_retry_channel = pan_retry_channel = -1;
         errno = EAGAIN;
         return -1;
     }
@@ -245,7 +266,7 @@ static int snd_observation_poll_until(const snd_channel_receipt_t *receipt,
                   (stop && (int)ch == held_stop_channel),
         .host_challenge_started_ms = challenge_started, .host_observed_ms = now
     };
-    if(gain && (int)ch == gain_reject_channel)
+    if((gain && (int)ch == gain_reject_channel) || (pan && (int)ch == pan_reject_channel))
         obs->result = AICA_OBSERVATION_BAD_FLAGS;
     if(gain && (int)ch == gain_stale_channel)
         --obs->token;
@@ -272,6 +293,8 @@ static int snd_channels_start_sync(uint64_t channels) {
         assert(key_off_tl_acks == channels);
     tl_at_sync[0] = gain_tl[0];
     tl_at_sync[1] = gain_tl[1];
+    pan_at_sync[0] = pan_reg[0];
+    pan_at_sync[1] = pan_reg[1];
     ++syncs;
     now += first_delay;
     return 0;

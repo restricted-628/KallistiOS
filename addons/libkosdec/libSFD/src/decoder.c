@@ -249,9 +249,10 @@ static bool supported_sequence(const uint8_t *h, bool mpv,
     unsigned height = (h[1] & 15u) * 256u + h[2];
     const struct sfd_picture_layout layout = sfd_picture_layout(profile);
     unsigned rate = h[3] & 15u;
-    return width == layout.width && height == layout.coded_height &&
-        (rate == 5 || (rate == 4 && (mpv || profile == KOSDEC_SFD_PICTURE_FULL_ALPHA))) &&
-        !(h[7] & 3u);
+    bool supported_rate = rate == 5 ||
+        (rate == 4 && (mpv || profile != KOSDEC_SFD_PICTURE_320X240)) ||
+        (rate == 1 && profile == KOSDEC_SFD_PICTURE_160X128);
+    return width == layout.width && height == layout.coded_height && supported_rate;
 }
 
 /* Header admission happens before picture allocation. This is a fixed
@@ -273,7 +274,8 @@ static enum kosdec_sfd_mpeg_status admit(const uint8_t *p, size_t n, size_t expe
             if(i + 12 > n) return KOSDEC_SFD_MPEG_TRUNCATED;
             const uint8_t *h = p + i + 4;
             /* Fixed default matrices, bitrate/VBV may repeat identically. */
-            if(!supported_sequence(h, false, KOSDEC_SFD_PICTURE_320X240)) return KOSDEC_SFD_MPEG_INVALID;
+            if(!supported_sequence(h, false, KOSDEC_SFD_PICTURE_320X240) ||
+               (h[7] & 3u)) return KOSDEC_SFD_MPEG_INVALID;
             if(!sequence_len) { memcpy(sequence, h, 8); sequence_len = 8; }
             else if(memcmp(sequence, h, sequence_len)) return KOSDEC_SFD_MPEG_INVALID;
         }
@@ -388,9 +390,10 @@ struct kosdec_sfd_mpeg_stream {
     unsigned pes_next, pes_count;
     uint32_t window, gop_timecode;
     uint8_t prefix_bytes, header_bytes, header_needed, references;
-    uint8_t header[8], sequence[8];
+    uint8_t header[SFD_MPEG_SEQUENCE_MAX_BYTES], sequence[SFD_MPEG_SEQUENCE_MAX_BYTES];
     uint16_t padding_offset, padding_end;
-    bool has_sequence, saw_end, sealed, borrowed, mpv_rates;
+    uint8_t padding_value;
+    bool has_sequence, saw_end, padding_seen, sealed, borrowed, mpv_rates;
     enum kosdec_sfd_mpeg_stream_result terminal;
     enum kosdec_sfd_picture_profile profile;
     alignas(max_align_t) unsigned char pictures[];
@@ -448,14 +451,17 @@ void kosdec_sfd_private_mpv_timeline(struct kosdec_sfd_mpeg_stream *s, uint64_t 
     s->mpv_start = s->mpv_next_output = start;
 }
 
-static unsigned mpv_ticks(const struct kosdec_sfd_mpeg_stream *s) {
-    return (s->sequence[3] & 15u) == 4 ? 3003 : 3000;
+static uint64_t mpv_nominal_ticks(const struct kosdec_sfd_mpeg_stream *s, uint64_t frames) {
+    const unsigned rate = s->sequence[3] & 15u;
+    if(rate == 1)
+        return 3753 * frames + 3 * (frames / 4) + 3 * (frames % 4) / 4;
+    return frames * (rate == 4 ? 3003 : 3000);
 }
 
 uint64_t kosdec_sfd_private_mpv_next_pts(const struct kosdec_sfd_mpeg_stream *s) {
     uint64_t duration = s->mpv_duration;
     if(s->mpv_has_untimed) {
-        uint64_t nominal = (uint64_t)s->admitted_pictures * mpv_ticks(s);
+        uint64_t nominal = mpv_nominal_ticks(s, s->admitted_pictures);
         if(duration < nominal)
             duration = nominal;
     }
@@ -523,13 +529,27 @@ static enum kosdec_sfd_mpeg_stream_result admit_byte(struct kosdec_sfd_mpeg_stre
         if(s->header_bytes < s->header_needed)
             return KOSDEC_SFD_MPEG_STREAM_OK;
         unsigned header_size = s->header_needed;
+        if(header_size >= 8) {
+            if(!supported_sequence(s->header, s->mpv_rates, s->profile))
+                return KOSDEC_SFD_MPEG_STREAM_INVALID;
+            /* VBV size is advisory for a decoder using caller-owned coded
+               storage. Preserve all picture, timing and matrix parameters. */
+            if(s->has_sequence &&
+               (memcmp(s->sequence, s->header, 6) ||
+                ((s->sequence[6] ^ s->header[6]) & 0xe0) ||
+                ((s->sequence[7] ^ s->header[7]) & 0x07) ||
+                memcmp(s->sequence + 8, s->header + 8, header_size - 8)))
+                return KOSDEC_SFD_MPEG_STREAM_INVALID;
+            unsigned needed = sfd_mpeg_sequence_bytes(s->header, header_size);
+            if(needed > header_size) {
+                s->header_needed = (uint8_t)needed;
+                return KOSDEC_SFD_MPEG_STREAM_OK;
+            }
+        }
         s->header_needed = s->header_bytes = 0;
         s->window = UINT32_MAX;
-        if(header_size == 8) {
-            if(!supported_sequence(s->header, s->mpv_rates, s->profile) ||
-               (s->has_sequence && memcmp(s->sequence, s->header, 8)))
-                return KOSDEC_SFD_MPEG_STREAM_INVALID;
-            memcpy(s->sequence, s->header, 8);
+        if(header_size >= 8) {
+            memcpy(s->sequence, s->header, header_size);
             s->has_sequence = true;
         } else if(header_size == 4) {
             s->gop_timecode = (uint32_t)s->header[0] << 24 | (uint32_t)s->header[1] << 16 |
@@ -587,8 +607,8 @@ static enum kosdec_sfd_mpeg_stream_result admit_byte(struct kosdec_sfd_mpeg_stre
     return KOSDEC_SFD_MPEG_STREAM_OK;
 }
 
-/* The last video PES can fill its remaining payload with zeros after B7.
-   The same-PES offset prevents accepting a later video packet as padding. */
+/* A final video PES can fill the rest of its payload with 0x00 or 0xff.
+   Keep the fill value and packet extent across fragmented input. */
 static enum kosdec_sfd_mpeg_stream_result consume_end_padding(
     struct kosdec_sfd_mpeg_stream *s, const struct kosdec_sfd_packet *packet,
     size_t start, size_t *consumed) {
@@ -599,8 +619,14 @@ static enum kosdec_sfd_mpeg_stream_result consume_end_padding(
        packet->payload_bytes != s->padding_end ||
        count > (size_t)(s->padding_end - s->padding_offset))
         return s->terminal = KOSDEC_SFD_MPEG_STREAM_INVALID;
+    if(!s->padding_seen) {
+        s->padding_value = packet->data[start];
+        if(s->padding_value != 0 && s->padding_value != 0xff)
+            return s->terminal = KOSDEC_SFD_MPEG_STREAM_INVALID;
+        s->padding_seen = true;
+    }
     for(size_t i = start; i < packet->bytes; ++i) {
-        if(packet->data[i])
+        if(packet->data[i] != s->padding_value)
             return s->terminal = KOSDEC_SFD_MPEG_STREAM_INVALID;
     }
     s->padding_offset += (uint16_t)count;
@@ -804,7 +830,9 @@ enum kosdec_sfd_mpeg_stream_result kosdec_sfd_mpeg_stream_pull(
     if(s->mpv_rates) {
         if(!frame->timing.has_pts)
             frame->timing = (struct kosdec_sfd_mpeg_timing){.has_pts = true, .pts = s->mpv_next_output};
-        s->mpv_next_output = (frame->timing.pts + mpv_ticks(s)) & (SFD_PTS_WRAP - 1);
+        uint64_t period = mpv_nominal_ticks(s, s->picture.stats.frames) -
+            mpv_nominal_ticks(s, s->picture.stats.frames - 1);
+        s->mpv_next_output = (frame->timing.pts + period) & (SFD_PTS_WRAP - 1);
     }
     s->borrowed = true;
     return KOSDEC_SFD_MPEG_STREAM_FRAME;

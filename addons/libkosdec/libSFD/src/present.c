@@ -30,7 +30,9 @@ struct kosdec_sfd_present {
     uint64_t tail_frames, tail_num;
     uint32_t tail_den, tail_remainder;
     uint32_t rate_num, rate_den;
-    uint32_t field_counter;
+    uint32_t field_counter, step_ticks;
+    sfd_present_step_commit_fn step_commit;
+    void *step_context;
     enum clock_mode clock;
     bool observed, valid, paused, borrowed, reanchor, explicit_sync;
     struct kosdec_sfd_render_backend renderer;
@@ -38,6 +40,9 @@ struct kosdec_sfd_present {
     struct kosdec_sfd_display_mode display_mode;
     uint32_t display_field, display_wait_fields;
     bool display_field_seen, display_field_valid;
+    uint32_t drop_field;
+    bool drop_field_seen;
+    uint64_t dropped;
     kosdec_sfd_frame_effect_fn effect;
     void *effect_context;
     sfd_present_effect_latch_fn effect_latch;
@@ -254,6 +259,7 @@ bool kosdec_sfd_present_set_display_mode(struct kosdec_sfd_present *p,
     p->viewport_height = mode->height;
     p->display_wait_fields = 0;
     p->display_field_seen = p->display_field_valid = false;
+    p->drop_field_seen = false;
     return true;
 }
 
@@ -290,6 +296,33 @@ static enum kosdec_sfd_present_result display_update_ready(const struct kosdec_s
 static void display_update_admitted(struct kosdec_sfd_present *p) {
     p->display_wait_fields = (uint32_t)p->display_mode.update_count *
         (p->display_mode.interlaced ? 2u : 1u);
+}
+
+static bool drop_count_supported(const struct kosdec_sfd_present *p) {
+    return p && p->display_mode.cadence == KOSDEC_SFD_VSYNC_NTSC &&
+        p->display_mode.interlaced && p->display_mode.update_count == 1;
+}
+
+bool kosdec_sfd_present_note_display_opportunity(struct kosdec_sfd_present *p) {
+    if(!drop_count_supported(p) || p->paused || p->title_stopping || p->destroying ||
+       p->in_effect || p->render_state != RENDER_OPEN || !p->valid ||
+       p->borrowed || p->rendering || p->count != p->current_idle ||
+       display_update_ready(p) != KOSDEC_SFD_PRESENT_OK)
+        return false;
+    if(p->drop_field_seen && p->display_field - p->drop_field < 2)
+        return false;
+    p->drop_field = p->display_field;
+    p->drop_field_seen = true;
+    if(p->dropped != UINT64_MAX)
+        ++p->dropped;
+    return true;
+}
+
+bool kosdec_sfd_present_get_starvation_count(const struct kosdec_sfd_present *p, uint64_t *out) {
+    if(!drop_count_supported(p) || !out)
+        return false;
+    *out = p->dropped;
+    return true;
 }
 
 bool kosdec_sfd_present_set_sync_mode(struct kosdec_sfd_present *p,
@@ -432,10 +465,24 @@ bool kosdec_sfd_present_end_audio(struct kosdec_sfd_present *p, uint64_t final_f
     return true;
 }
 
+static void finish_step(struct kosdec_sfd_present *p, bool displayed) {
+    if(displayed) {
+        if(p->step_commit)
+            p->step_commit(p->step_context, p->step_ticks);
+        p->elapsed += p->step_ticks;
+    }
+    p->step_ticks = 0;
+    p->step_commit = NULL;
+    p->step_context = NULL;
+}
+
 void kosdec_sfd_present_pause(struct kosdec_sfd_present *p, bool paused) {
     if(p && p->paused != paused) {
+        if(!paused && p->step_ticks && p->rendering)
+            return;
         p->paused = paused;
         if(!paused) {
+            finish_step(p, false);
             p->valid = false;
             p->reanchor = p->clock == CLOCK_VSYNC || p->clock == CLOCK_AUDIO_TAIL;
         }
@@ -512,12 +559,12 @@ static void resolve_deadline(const struct kosdec_sfd_present *p, struct present_
 }
 
 static enum kosdec_sfd_present_result frame_ready(struct kosdec_sfd_present *p,
-    struct present_slot *slot) {
+    struct present_slot *slot, uint64_t elapsed) {
     if(slot->unanchored || (!p->valid && p->clock != CLOCK_IMMEDIATE))
         return KOSDEC_SFD_PRESENT_NO_CLOCK;
     if(!slot->resolved)
         resolve_deadline(p, slot);
-    if(slot->due > p->elapsed + p->tail_frames)
+    if(slot->due > elapsed + p->tail_frames)
         return KOSDEC_SFD_PRESENT_EARLY;
     enum kosdec_sfd_present_result display = display_update_ready(p);
     if(display != KOSDEC_SFD_PRESENT_OK)
@@ -537,6 +584,24 @@ static struct kosdec_sfd_mpeg_frame frame_view(struct kosdec_sfd_present *p, siz
     };
 }
 
+static enum kosdec_sfd_present_result pull_picture(struct kosdec_sfd_present *p,
+    struct kosdec_sfd_mpeg_frame *out, uint32_t step_ticks, bool allow_untimed) {
+    if(!p->count)
+        return KOSDEC_SFD_PRESENT_EMPTY;
+    uint64_t elapsed = p->elapsed + step_ticks;
+    struct present_slot *slot = &p->slots[p->head];
+    enum kosdec_sfd_present_result ready = frame_ready(p, slot, elapsed);
+    if(!allow_untimed && ready == KOSDEC_SFD_PRESENT_UNTIMED)
+        return KOSDEC_SFD_PRESENT_NO_CLOCK;
+    if(ready == KOSDEC_SFD_PRESENT_FRAME || ready == KOSDEC_SFD_PRESENT_UNTIMED) {
+        p->elapsed = elapsed;
+        display_update_admitted(p);
+        *out = frame_view(p, p->head);
+        p->borrowed = true;
+    }
+    return ready;
+}
+
 enum kosdec_sfd_present_result kosdec_sfd_present_pull(struct kosdec_sfd_present *p,
     struct kosdec_sfd_mpeg_frame *out) {
     if(!p || !out || p->renderer.upload)
@@ -545,16 +610,29 @@ enum kosdec_sfd_present_result kosdec_sfd_present_pull(struct kosdec_sfd_present
         return KOSDEC_SFD_PRESENT_BUSY;
     if(p->paused)
         return KOSDEC_SFD_PRESENT_PAUSED;
-    if(!p->count)
-        return KOSDEC_SFD_PRESENT_EMPTY;
-    struct present_slot *slot = &p->slots[p->head];
-    enum kosdec_sfd_present_result ready = frame_ready(p, slot);
-    if(ready == KOSDEC_SFD_PRESENT_FRAME || ready == KOSDEC_SFD_PRESENT_UNTIMED) {
-        display_update_admitted(p);
-        *out = frame_view(p, p->head);
-        p->borrowed = true;
-    }
-    return ready;
+    return pull_picture(p, out, 0, true);
+}
+
+static enum kosdec_sfd_present_result step_clock(const struct kosdec_sfd_present *p,
+    uint32_t ticks, enum clock_mode clock) {
+    if(!p || !ticks || !p->paused || p->clock != clock)
+        return KOSDEC_SFD_PRESENT_INVALID;
+    if(p->borrowed || p->step_ticks || p->rendering || p->in_effect ||
+       p->render_state != RENDER_OPEN || p->title_stopping || p->destroying)
+        return KOSDEC_SFD_PRESENT_BUSY;
+    if(!p->valid)
+        return KOSDEC_SFD_PRESENT_NO_CLOCK;
+    if(ticks > UINT64_MAX / p->rate_den - p->elapsed)
+        return KOSDEC_SFD_PRESENT_INVALID;
+    return KOSDEC_SFD_PRESENT_OK;
+}
+
+enum kosdec_sfd_present_result kosdec_sfd_present_step(struct kosdec_sfd_present *p,
+    uint32_t fields_per_picture, struct kosdec_sfd_mpeg_frame *out) {
+    if(!p || !out || p->renderer.upload)
+        return KOSDEC_SFD_PRESENT_INVALID;
+    enum kosdec_sfd_present_result ready = step_clock(p, fields_per_picture, CLOCK_VSYNC);
+    return ready == KOSDEC_SFD_PRESENT_OK ? pull_picture(p, out, fields_per_picture, false) : ready;
 }
 
 enum kosdec_sfd_present_result kosdec_sfd_present_release(struct kosdec_sfd_present *p) {
@@ -751,6 +829,54 @@ static size_t render_slot(const struct kosdec_sfd_present *p, size_t offset) {
     return offset < to_end ? p->head + offset : offset - to_end;
 }
 
+static enum kosdec_sfd_present_result request_step(struct kosdec_sfd_present *p, uint32_t ticks,
+    bool allow_untimed) {
+    if(p->count == p->current_idle)
+        return KOSDEC_SFD_PRESENT_EMPTY;
+
+    size_t slot = render_slot(p, p->current_idle);
+    enum kosdec_sfd_present_result ready = frame_ready(p, &p->slots[slot], p->elapsed + ticks);
+    if(ready != KOSDEC_SFD_PRESENT_FRAME && !(allow_untimed && ready == KOSDEC_SFD_PRESENT_UNTIMED))
+        return ready == KOSDEC_SFD_PRESENT_UNTIMED ? KOSDEC_SFD_PRESENT_NO_CLOCK : ready;
+
+    p->step_ticks = ticks;
+    return KOSDEC_SFD_PRESENT_OK;
+}
+
+enum kosdec_sfd_present_result kosdec_sfd_present_request_step(struct kosdec_sfd_present *p,
+    uint32_t fields_per_picture) {
+    if(!p || !p->renderer.upload)
+        return KOSDEC_SFD_PRESENT_INVALID;
+    enum kosdec_sfd_present_result ready = step_clock(p, fields_per_picture, CLOCK_VSYNC);
+    return ready == KOSDEC_SFD_PRESENT_OK ? request_step(p, fields_per_picture, false) : ready;
+}
+
+enum kosdec_sfd_present_result sfd_present_audio_step(struct kosdec_sfd_present *p,
+    uint32_t ticks, struct kosdec_sfd_mpeg_frame *out, sfd_present_step_commit_fn commit,
+    void *context) {
+    if(!p || !commit || !!out == !!p->renderer.upload)
+        return KOSDEC_SFD_PRESENT_INVALID;
+    enum kosdec_sfd_present_result ready = step_clock(p, ticks, CLOCK_AUDIO);
+    if(ready != KOSDEC_SFD_PRESENT_OK)
+        return ready;
+    if(out) {
+        ready = pull_picture(p, out, ticks, true);
+        if(ready == KOSDEC_SFD_PRESENT_FRAME || ready == KOSDEC_SFD_PRESENT_UNTIMED)
+            commit(context, ticks);
+        return ready;
+    }
+    ready = request_step(p, ticks, true);
+    if(ready == KOSDEC_SFD_PRESENT_OK) {
+        p->step_commit = commit;
+        p->step_context = context;
+    }
+    return ready;
+}
+
+bool sfd_present_audio_step_pending(const struct kosdec_sfd_present *p) {
+    return p->step_commit != NULL;
+}
+
 const struct kosdec_sfd_render_backend *sfd_present_backend(
     const struct kosdec_sfd_present *p) {
     return p && p->render_state != RENDER_STOPPED ? &p->renderer : NULL;
@@ -887,7 +1013,9 @@ static void acquire_effect(struct kosdec_sfd_present *p, size_t slot) {
 
 enum kosdec_sfd_present_result kosdec_sfd_present_upload(struct kosdec_sfd_present *p) {
     enum kosdec_sfd_present_result ready = renderer_ready(p);
-    if(ready != KOSDEC_SFD_PRESENT_OK)
+    if(ready != KOSDEC_SFD_PRESENT_OK &&
+       !(ready == KOSDEC_SFD_PRESENT_PAUSED && p->step_ticks &&
+         !p->rendering && !p->display_waiting))
         return ready;
     size_t offset = p->rendering + p->current_idle + p->display_waiting;
     if(offset == p->count)
@@ -913,8 +1041,10 @@ enum kosdec_sfd_present_result kosdec_sfd_present_upload(struct kosdec_sfd_prese
     enum kosdec_sfd_render_event event = p->renderer.upload(p->renderer.context, slot, &frame);
     if(event == KOSDEC_SFD_RENDER_RETRY)
         return KOSDEC_SFD_PRESENT_RETRY;
-    if(event != KOSDEC_SFD_RENDER_OK)
+    if(event != KOSDEC_SFD_RENDER_OK) {
+        finish_step(p, false);
         return KOSDEC_SFD_PRESENT_RENDER_ERROR;
+    }
     ++p->display_waiting;
     ++p->uploaded;
     return KOSDEC_SFD_PRESENT_OK;
@@ -922,9 +1052,12 @@ enum kosdec_sfd_present_result kosdec_sfd_present_upload(struct kosdec_sfd_prese
 
 enum kosdec_sfd_present_result kosdec_sfd_present_draw(struct kosdec_sfd_present *p) {
     enum kosdec_sfd_present_result ready = renderer_ready(p);
-    if(ready != KOSDEC_SFD_PRESENT_OK &&
+    bool stepping = ready == KOSDEC_SFD_PRESENT_PAUSED && p->step_ticks && !p->rendering;
+    if(ready != KOSDEC_SFD_PRESENT_OK && !stepping &&
        (ready != KOSDEC_SFD_PRESENT_PAUSED || !p->current_idle))
         return ready;
+    if(stepping && !p->display_waiting)
+        return KOSDEC_SFD_PRESENT_RETRY;
     if(!p->display_waiting && !p->current_idle)
         return KOSDEC_SFD_PRESENT_EMPTY;
     if(p->renderer.submit_surfaces && p->draw_mode == KOSDEC_SFD_DRAW_SURFACES &&
@@ -933,9 +1066,12 @@ enum kosdec_sfd_present_result kosdec_sfd_present_draw(struct kosdec_sfd_present
 
     size_t slot = p->head;
     bool refresh = true;
-    if(ready == KOSDEC_SFD_PRESENT_OK && p->display_waiting) {
+    if((ready == KOSDEC_SFD_PRESENT_OK || stepping) && p->display_waiting) {
         slot = render_slot(p, p->rendering + p->current_idle);
-        ready = frame_ready(p, &p->slots[slot]);
+        ready = frame_ready(p, &p->slots[slot], p->elapsed + (stepping ? p->step_ticks : 0));
+        if(stepping && ready != KOSDEC_SFD_PRESENT_FRAME &&
+           !(p->step_commit && ready == KOSDEC_SFD_PRESENT_UNTIMED))
+            return ready == KOSDEC_SFD_PRESENT_UNTIMED ? KOSDEC_SFD_PRESENT_NO_CLOCK : ready;
         refresh = ready != KOSDEC_SFD_PRESENT_FRAME && ready != KOSDEC_SFD_PRESENT_UNTIMED;
     }
     if(refresh) {
@@ -967,8 +1103,11 @@ enum kosdec_sfd_present_result kosdec_sfd_present_draw(struct kosdec_sfd_present
         event = p->renderer.submit(p->renderer.context, slot, picture->index, picture->timed);
     if(event == KOSDEC_SFD_RENDER_RETRY)
         return KOSDEC_SFD_PRESENT_RETRY;
-    if(event == KOSDEC_SFD_RENDER_ERROR)
+    if(event == KOSDEC_SFD_RENDER_ERROR) {
+        if(stepping)
+            finish_step(p, false);
         return KOSDEC_SFD_PRESENT_RENDER_ERROR;
+    }
 
     if(!refresh) {
         display_update_admitted(p);
@@ -1008,10 +1147,15 @@ enum kosdec_sfd_present_result kosdec_sfd_present_retire(struct kosdec_sfd_prese
         ++p->displayed;
         picture->displayed = true;
     }
+    bool dropped_step = p->step_ticks && event == KOSDEC_SFD_RENDER_DROPPED;
+    if(p->step_ticks)
+        finish_step(p, event == KOSDEC_SFD_RENDER_OK && p->render_state == RENDER_OPEN &&
+            !p->destroying);
     --p->rendering;
     /* A reusable current picture is the sole completed head. Older
-       receipts release their slots when a newer draw is already admitted. */
-    if(p->redraw_enabled && p->render_state == RENDER_OPEN && !p->rendering)
+       receipts release their slots when a newer draw is already admitted.
+       A dropped step cannot become the paused redraw picture. */
+    if(p->redraw_enabled && p->render_state == RENDER_OPEN && !p->rendering && !dropped_step)
         p->current_idle = true;
     else
         release_head(p);
@@ -1113,6 +1257,7 @@ enum kosdec_sfd_present_result sfd_present_stop(struct kosdec_sfd_present *p, bo
         return KOSDEC_SFD_PRESENT_BUSY;
     p->head = p->tail;
     p->count = p->display_waiting = 0;
+    finish_step(p, false);
     p->current_idle = false;
     p->surface_points = NULL;
     p->surface_count = 0;

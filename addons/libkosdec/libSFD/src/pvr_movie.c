@@ -23,7 +23,7 @@ struct sfd_pvr_resources {
     enum held_mask_state held_mask_state;
     uint8_t luma[SFD_PVR_LUMA_LEVELS];
     struct sfd_pvr_alpha_curves alpha3, alpha5;
-    alignas(32) uint16_t pixels[SFD_PVR_TEXTURE_WIDTH * SFD_PVR_TEXTURE_HEIGHT];
+    uint16_t *pixels;
 };
 
 struct kosdec_sfd_pvr_movie {
@@ -53,16 +53,24 @@ size_t kosdec_sfd_pvr_matte_bytes(unsigned width, unsigned height) {
 bool sfd_pvr_resource_layout(struct kosdec_sfd_workspace_requirements *work,
     const struct kosdec_sfd_title_config *config, struct sfd_pvr_resource_layout *layout) {
     size_t count = config->picture_slots;
+    size_t composition_bytes = sfd_pvr_composition_bytes(config->profile);
     unsigned side = sfd_pvr_mask_width(config->profile);
     layout->mask_bytes = (size_t)side * side;
     layout->reserve_matte = config->reserve_matte;
     layout->reserve_held_mask = config->reserve_held_mask;
+    layout->external_pixels = config->external_composition;
+    if(layout->external_pixels) {
+        work->composition_bytes = composition_bytes;
+        work->composition_alignment = 32;
+    }
     size_t end;
     return count <= SIZE_MAX / 2 / sizeof(pvr_txr_surface_t) &&
            count <= SIZE_MAX / 2 / sizeof(pvr_ptr_t) &&
            count <= SIZE_MAX / sizeof(struct kosdec_sfd_pvr_slot) &&
            sfd_workspace_take(work, sizeof(struct sfd_pvr_resources),
                alignof(struct sfd_pvr_resources), &layout->state) &&
+           sfd_workspace_take(work, layout->external_pixels ? 0 : composition_bytes,
+               32, &layout->pixels) &&
            sfd_workspace_take(work, 2 * count * sizeof(pvr_txr_surface_t),
                alignof(pvr_txr_surface_t), &layout->surfaces) &&
            sfd_workspace_take(work, 2 * count * sizeof(pvr_ptr_t),
@@ -74,6 +82,24 @@ bool sfd_pvr_resource_layout(struct kosdec_sfd_workspace_requirements *work,
            sfd_workspace_take(work, config->reserve_held_mask ? layout->mask_bytes : 0,
                32, &layout->held_mask) &&
            sfd_workspace_take(work, 0, work->alignment, &end);
+}
+
+static bool disjoint_composition(const struct kosdec_sfd_title_storage *storage,
+    size_t bytes, const void *other, size_t other_bytes) {
+    uintptr_t composition = (uintptr_t)storage->composition_memory;
+    uintptr_t base = (uintptr_t)other;
+    return !other_bytes || (composition < base ? base - composition >= bytes :
+        composition - base >= other_bytes);
+}
+
+bool sfd_pvr_composition_valid(const struct kosdec_sfd_title_storage *storage,
+    const struct kosdec_sfd_workspace_requirements *work) {
+    if(!work->composition_bytes)
+        return !storage->composition_memory && !storage->composition_bytes;
+    return sfd_workspace_span_valid(storage->composition_memory, storage->composition_bytes,
+               work->composition_bytes, work->composition_alignment) &&
+           disjoint_composition(storage, work->composition_bytes, storage->memory, work->bytes) &&
+           disjoint_composition(storage, work->composition_bytes, storage->decoder_memory, work->decoder_bytes);
 }
 
 static bool movie_layout(const struct kosdec_sfd_title_config *config,
@@ -158,11 +184,13 @@ static enum kosdec_sfd_render_event movie_upload(void *context, size_t slot,
     const struct sfd_picture_layout layout = sfd_picture_layout(frame->profile);
     enum kosdec_sfd_blend blend = resources->renderer.blend;
     unsigned width = sfd_pvr_texture_width(frame->profile);
-    size_t color_bytes = (size_t)width * SFD_PVR_TEXTURE_HEIGHT * sizeof(uint16_t);
+    unsigned height = sfd_pvr_texture_height(frame->profile);
+    size_t color_bytes = (size_t)width * height * sizeof(uint16_t);
     bool masked = resources->renderer.masks != NULL;
     const struct sfd_pvr_alpha_curves *curves = NULL;
-    if(masked && !frame->alpha) {
+    if(layout.width < width || layout.height < height)
         memset(resources->pixels, 0, color_bytes);
+    if(masked && !frame->alpha) {
         if(blend == KOSDEC_SFD_BLEND_ALPHA3)
             curves = &resources->alpha3;
         else if(blend == KOSDEC_SFD_BLEND_ALPHA5)
@@ -206,7 +234,7 @@ void sfd_pvr_resource_release(struct sfd_pvr_resources *resources) {
         pvr_txr_surface_release(&resources->surfaces[--resources->allocated]);
 }
 
-struct sfd_pvr_resources *sfd_pvr_resource_create(void *memory,
+struct sfd_pvr_resources *sfd_pvr_resource_create(const struct kosdec_sfd_title_storage *storage,
     const struct sfd_pvr_resource_layout *layout, struct kosdec_sfd_pvr_scene *scene,
     size_t count, enum kosdec_sfd_picture_profile profile, struct kosdec_sfd_render_backend *backend) {
     bool full_alpha = profile == KOSDEC_SFD_PICTURE_FULL_ALPHA;
@@ -215,7 +243,7 @@ struct sfd_pvr_resources *sfd_pvr_resource_create(void *memory,
         errno = EINVAL;
         return NULL;
     }
-    uint8_t *base = memory;
+    uint8_t *base = storage->memory;
     struct sfd_pvr_resources *resources = (void *)(base + layout->state);
     pvr_ptr_t *textures = (void *)(base + layout->textures);
     struct kosdec_sfd_pvr_slot *slots = (void *)(base + layout->slots);
@@ -226,7 +254,9 @@ struct sfd_pvr_resources *sfd_pvr_resource_create(void *memory,
     resources->mask_bytes = layout->mask_bytes;
     resources->matte_valid = false;
     resources->held_mask_state = MASK_UNSET;
-    memset(resources->pixels, 0, sizeof(resources->pixels));
+    resources->pixels = layout->external_pixels ? storage->composition_memory :
+        (void *)(base + layout->pixels);
+    memset(resources->pixels, 0, sfd_pvr_composition_bytes(profile));
 
     unsigned color_width = sfd_pvr_texture_width(profile);
     unsigned mask_width = sfd_pvr_mask_width(profile);
@@ -234,7 +264,7 @@ struct sfd_pvr_resources *sfd_pvr_resource_create(void *memory,
     for(size_t i = 0; i < surface_count; ++i) {
         bool mask = i >= count;
         if(pvr_txr_surface_alloc(&resources->surfaces[i], mask ? mask_width : color_width,
-           mask ? mask_width : SFD_PVR_TEXTURE_HEIGHT,
+           mask ? mask_width : sfd_pvr_texture_height(profile),
            mask ? PVR_TXR_SURFACE_PAL8BPP : PVR_TXR_SURFACE_RGB565,
            mask ? PVR_TXR_SURFACE_TWIDDLED : PVR_TXR_SURFACE_LINEAR, false) < 0)
             goto fail;
@@ -283,13 +313,14 @@ int kosdec_sfd_pvr_movie_create(const struct kosdec_sfd_title_storage *storage,
     struct kosdec_sfd_pvr_movie **out) {
     struct movie_layout layout;
     if(!scene || !out || !movie_layout(config, &layout) ||
-       !sfd_workspace_storage_valid(storage, &layout.work)) {
+       !sfd_workspace_storage_valid(storage, &layout.work) ||
+       !sfd_pvr_composition_valid(storage, &layout.work)) {
         errno = EINVAL;
         return -1;
     }
 
     struct kosdec_sfd_render_backend backend;
-    struct sfd_pvr_resources *resources = sfd_pvr_resource_create(storage->memory,
+    struct sfd_pvr_resources *resources = sfd_pvr_resource_create(storage,
         &layout.resource, scene, config->picture_slots, config->profile, &backend);
     if(!resources)
         return -1;

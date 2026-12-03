@@ -50,8 +50,8 @@ struct kosdec_sfd_demux {
 void kosdec_sfd_demux_init(struct kosdec_sfd_demux *demux);
 
 /* Feed a sequential MPEG-1 program starting at its first pack or its
-   fixed 8192-byte outer Sofdec header. Only E0 and
-   C0 yield PACKET. The returned span borrows this call's input. offset and
+   fixed 8192-byte outer Sofdec header. E0 and MPEG audio stream IDs
+   C0 through DF yield PACKET. The returned span borrows this call's input. offset and
    payload_bytes locate it in the packet, including an event for empty payload.
    Consume or retain the input until the event is handled. Pass only the
    unconsumed suffix to the next call. Reassert final_input through that suffix.

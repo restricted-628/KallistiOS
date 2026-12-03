@@ -42,23 +42,38 @@ static uint32_t mask_format(const struct kosdec_sfd_pvr_title *title) {
     return PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(title->scene->luma_bank);
 }
 
+static void note_selection(struct kosdec_sfd_pvr_scene *scene, size_t index) {
+    if(!index)
+        scene->repeat_count = 0;
+    else if(index == scene->last_picture_index)
+        ++scene->repeat_count;
+    scene->last_picture_index = index;
+}
+
+uint32_t kosdec_sfd_pvr_scene_get_repeat_count(const struct kosdec_sfd_pvr_scene *scene) {
+    return scene ? scene->repeat_count : 0;
+}
+
 static enum kosdec_sfd_render_event submit_surfaces(void *context, size_t slot,
     size_t index, bool timed, const struct kosdec_sfd_display *display,
     const struct kosdec_sfd_surface_point *points, size_t count) {
-    (void)index;
     (void)timed;
     struct kosdec_sfd_pvr_title *title = context;
     struct kosdec_sfd_pvr_scene *scene = title->scene;
 
     if(slot >= title->count || !count || count % 4)
         return KOSDEC_SFD_RENDER_ERROR;
-    if(!display->visible)
+    if(!display->visible) {
+        if(scene->open && !scene->finishing)
+            note_selection(scene, index);
         return KOSDEC_SFD_RENDER_DROPPED;
+    }
     struct kosdec_sfd_pvr_slot *state = &title->slots[slot];
     if(!scene->open || scene->finishing ||
        scene->count == KOSDEC_SFD_PRESENT_DRAW_SLOTS ||
        state->pending || state->ticket.id)
         return KOSDEC_SFD_RENDER_RETRY;
+    note_selection(scene, index);
 
     enum kosdec_sfd_blend blend = title->blend;
     if(state->effect_bound || sfd_pvr_picture_blend(blend) ||
@@ -66,8 +81,10 @@ static enum kosdec_sfd_render_event submit_surfaces(void *context, size_t slot,
         blend = state->uploaded_blend;
 
     bool masked = sfd_pvr_masked_blend(blend);
-    bool full_alpha = title->profile == KOSDEC_SFD_PICTURE_FULL_ALPHA;
+    bool square = title->profile == KOSDEC_SFD_PICTURE_FULL_ALPHA ||
+        title->profile == KOSDEC_SFD_PICTURE_256X256;
     unsigned color_width = sfd_pvr_texture_width(title->profile);
+    unsigned color_height = sfd_pvr_texture_height(title->profile);
     unsigned mask_width = sfd_pvr_mask_width(title->profile);
     pvr_list_t list = blend == KOSDEC_SFD_BLEND_OPAQUE
         ? PVR_LIST_OP_POLY : PVR_LIST_TR_POLY;
@@ -76,12 +93,12 @@ static enum kosdec_sfd_render_event submit_surfaces(void *context, size_t slot,
     struct movie_quad *color = &packets[masked ? 1 : 0];
     pvr_poly_cxt_t polygon;
     pvr_poly_cxt_txr(&polygon, list, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED,
-        color_width, SFD_PVR_TEXTURE_HEIGHT, title->textures[slot], filter);
+        color_width, color_height, title->textures[slot], filter);
     polygon.gen.culling = PVR_CULLING_NONE;
     polygon.gen.specular = true;
     if(masked || blend == KOSDEC_SFD_BLEND_ADDITIVE)
         polygon.blend.dst = PVR_BLEND_ONE;
-    if(full_alpha)
+    if(square)
         polygon.txr.uv_clamp = PVR_UVCLAMP_UV;
     pvr_poly_compile(&color->header, &polygon);
     if(masked) {
@@ -90,7 +107,7 @@ static enum kosdec_sfd_render_event submit_surfaces(void *context, size_t slot,
         polygon.gen.culling = PVR_CULLING_NONE;
         polygon.depth.write = PVR_DEPTHWRITE_DISABLE;
         polygon.blend.src = PVR_BLEND_ZERO;
-        if(full_alpha)
+        if(square)
             polygon.txr.uv_clamp = PVR_UVCLAMP_UV;
         pvr_poly_compile(&packets[0].header, &polygon);
     }
@@ -102,11 +119,12 @@ static enum kosdec_sfd_render_event submit_surfaces(void *context, size_t slot,
                 .flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX,
                 .x = point->x, .y = point->y, .z = 1.0f / point->depth,
                 .u = point->image_x / color_width,
-                .v = point->image_y / SFD_PVR_TEXTURE_HEIGHT,
+                .v = point->image_y / color_height,
                 .argb = point->argb, .oargb = point->offset_argb
             };
             if(masked) {
                 packets[0].vertices[i] = color->vertices[i];
+                packets[0].vertices[i].u = point->image_x / mask_width;
                 packets[0].vertices[i].v = point->image_y / mask_width;
                 packets[0].vertices[i].oargb = 0;
             }
@@ -230,7 +248,7 @@ static struct kosdec_sfd_pvr_renderer_info plane_info(const struct kosdec_sfd_pv
     unsigned width = mask ? sfd_pvr_mask_width(title->profile) : sfd_pvr_texture_width(title->profile);
     return (struct kosdec_sfd_pvr_renderer_info){
         .slots = title->count, .width = layout.width, .height = layout.height,
-        .texture_width = width, .texture_height = mask ? width : SFD_PVR_TEXTURE_HEIGHT,
+        .texture_width = width, .texture_height = mask ? width : sfd_pvr_texture_height(title->profile),
         .format = mask ? mask_format(title) : PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED
     };
 }
@@ -407,6 +425,7 @@ int kosdec_sfd_pvr_scene_finish(struct kosdec_sfd_pvr_scene *scene) {
     bind_scene_ticket(scene->pending, scene->count, &ticket);
     bind_scene_ticket(scene->sampled, scene->sample_count, &ticket);
     *scene = (struct kosdec_sfd_pvr_scene){
+        .last_picture_index = scene->last_picture_index, .repeat_count = scene->repeat_count,
         .luma_enabled = scene->luma_enabled, .luma_bank = scene->luma_bank
     };
     return 0;

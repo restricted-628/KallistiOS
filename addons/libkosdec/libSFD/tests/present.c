@@ -461,6 +461,111 @@ static void check_display_mode(void *storage, size_t bytes) {
     puts("SFD DISPLAY FIELDS PASS scanout epoch interlace wrap live loan audio clock");
 }
 
+static void check_held_step(void *storage, size_t bytes) {
+    struct kosdec_sfd_present *p = kosdec_sfd_present_init(storage, bytes, 2);
+    static uint8_t pixels[KOSDEC_SFD_MPEG_FRAME_BYTES];
+    const uint64_t origin = PTS_WRAP - 3003;
+    struct kosdec_sfd_mpeg_frame frame = {
+        .y = pixels, .cb = pixels + Y_BYTES, .cr = pixels + Y_BYTES + CHROMA_BYTES,
+        .timing = {.pts = origin, .has_pts = true}
+    }, out = {.index = SIZE_MAX};
+    assert(p && kosdec_sfd_present_bind_vsync(p, origin, KOSDEC_SFD_VSYNC_NTSC, UINT32_MAX - 1));
+    assert(kosdec_sfd_present_step(p, 2, &out) == KOSDEC_SFD_PRESENT_INVALID);
+    assert(kosdec_sfd_present_stage(p, &frame) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_pull(p, &out) == KOSDEC_SFD_PRESENT_FRAME && out.index == 0);
+    assert(kosdec_sfd_present_release(p) == KOSDEC_SFD_PRESENT_OK);
+
+    kosdec_sfd_present_pause(p, true);
+    assert(kosdec_sfd_present_step(p, 2, &out) == KOSDEC_SFD_PRESENT_EMPTY && out.index == 0);
+    frame.index = 1;
+    frame.timing.pts = 0;
+    pixels[0] = 50;
+    assert(kosdec_sfd_present_stage(p, &frame) == KOSDEC_SFD_PRESENT_OK);
+    frame.index = 2;
+    frame.timing.pts = 3003;
+    pixels[0] = 100;
+    assert(kosdec_sfd_present_stage(p, &frame) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_step(p, 1, &out) == KOSDEC_SFD_PRESENT_EARLY && out.index == 0);
+    check_time(p, 0, 60000);
+
+    assert(kosdec_sfd_present_step(p, 2, &out) == KOSDEC_SFD_PRESENT_FRAME && out.index == 1);
+    assert(out.y[0] == 50 && out.timing.pts == 0);
+    check_time(p, 2002, 60000);
+    assert(kosdec_sfd_present_step(p, 2, &out) == KOSDEC_SFD_PRESENT_BUSY && out.index == 1);
+    assert(kosdec_sfd_present_release(p) == KOSDEC_SFD_PRESENT_OK);
+    kosdec_sfd_present_pause(p, true);
+    assert(!kosdec_sfd_present_observe_vsync(p, true, 99));
+    assert(kosdec_sfd_present_pull(p, &out) == KOSDEC_SFD_PRESENT_PAUSED && out.index == 1);
+    check_time(p, 2002, 60000);
+
+    kosdec_sfd_present_pause(p, false);
+    assert(kosdec_sfd_present_pull(p, &out) == KOSDEC_SFD_PRESENT_NO_CLOCK);
+    assert(kosdec_sfd_present_observe_vsync(p, true, 100));
+    check_time(p, 2002, 60000);
+    assert(kosdec_sfd_present_pull(p, &out) == KOSDEC_SFD_PRESENT_EARLY);
+    assert(kosdec_sfd_present_observe_vsync(p, true, 102));
+    check_time(p, 4004, 60000);
+    assert(kosdec_sfd_present_pull(p, &out) == KOSDEC_SFD_PRESENT_FRAME && out.index == 2);
+    assert(out.y[0] == 100);
+    assert(kosdec_sfd_present_release(p) == KOSDEC_SFD_PRESENT_OK);
+
+    frame.timing.has_pts = false;
+    assert(kosdec_sfd_present_stage(p, &frame) == KOSDEC_SFD_PRESENT_OK);
+    kosdec_sfd_present_pause(p, true);
+    assert(kosdec_sfd_present_step(p, 2, &out) == KOSDEC_SFD_PRESENT_NO_CLOCK);
+    check_time(p, 4004, 60000);
+    puts("SFD HELD STEP PASS wrapped PTS and field baseline, retry, one loan and resume");
+}
+
+static void check_drop_count(void *storage, size_t size) {
+    struct kosdec_sfd_present *p = kosdec_sfd_present_init(storage, size, 2);
+    struct kosdec_sfd_display_mode mode = {
+        .cadence = KOSDEC_SFD_VSYNC_NTSC, .format = KOSDEC_SFD_SCANOUT_RGB565,
+        .width = 640, .height = 480, .update_count = 1, .latency = 2, .interlaced = true
+    };
+    uint64_t count = 99;
+    assert(p && !kosdec_sfd_present_get_starvation_count(p, &count) && count == 99);
+    assert(kosdec_sfd_present_set_display_mode(p, &mode));
+    assert(kosdec_sfd_present_bind_audio(p, 0, 44100));
+    assert(kosdec_sfd_present_observe_display_field(p, true, UINT32_MAX));
+    assert(!kosdec_sfd_present_note_display_opportunity(p));
+    assert(kosdec_sfd_present_observe(p, true, 0));
+    assert(kosdec_sfd_present_note_display_opportunity(p));
+    assert(!kosdec_sfd_present_note_display_opportunity(p));
+    assert(kosdec_sfd_present_observe_display_field(p, true, 0));
+    assert(!kosdec_sfd_present_note_display_opportunity(p));
+    assert(!kosdec_sfd_present_observe_display_field(p, false, 1));
+    assert(!kosdec_sfd_present_note_display_opportunity(p));
+    assert(kosdec_sfd_present_observe_display_field(p, true, 1));
+    assert(kosdec_sfd_present_note_display_opportunity(p));
+    assert(kosdec_sfd_present_get_starvation_count(p, &count) && count == 2);
+
+    uint8_t pixels[KOSDEC_SFD_MPEG_FRAME_BYTES] = {0};
+    struct kosdec_sfd_mpeg_frame frame = {
+        .y = pixels, .cb = pixels + Y_BYTES, .cr = pixels + Y_BYTES + CHROMA_BYTES,
+        .timing = {.has_pts = true, .pts = 3000}
+    };
+    assert(kosdec_sfd_present_stage(p, &frame) == KOSDEC_SFD_PRESENT_OK);
+    assert(kosdec_sfd_present_observe_display_field(p, true, 3));
+    assert(kosdec_sfd_present_pull(p, &frame) == KOSDEC_SFD_PRESENT_EARLY);
+    assert(!kosdec_sfd_present_note_display_opportunity(p));
+    assert(kosdec_sfd_present_observe(p, true, 1470));
+    assert(kosdec_sfd_present_pull(p, &frame) == KOSDEC_SFD_PRESENT_FRAME);
+    assert(!kosdec_sfd_present_note_display_opportunity(p));
+    assert(kosdec_sfd_present_release(p) == KOSDEC_SFD_PRESENT_OK);
+    assert(!kosdec_sfd_present_note_display_opportunity(p));
+    assert(kosdec_sfd_present_observe_display_field(p, true, 5));
+    assert(kosdec_sfd_present_note_display_opportunity(p));
+    kosdec_sfd_present_pause(p, true);
+    assert(kosdec_sfd_present_observe_display_field(p, true, 7));
+    assert(!kosdec_sfd_present_note_display_opportunity(p));
+    assert(kosdec_sfd_present_get_starvation_count(p, &count) && count == 3);
+    mode.interlaced = false;
+    assert(kosdec_sfd_present_set_display_mode(p, &mode));
+    assert(!kosdec_sfd_present_get_starvation_count(p, &count) && count == 3);
+    puts("SFD STARVATION COUNT PASS qualified field pair, wrap, queue, pause and scanout");
+}
+
 int main(void) {
     size_t bytes = kosdec_sfd_present_workspace_size(2);
     void *storage = malloc(bytes);
@@ -478,6 +583,8 @@ int main(void) {
     check_live_sync(storage, bytes);
     check_decode_cutoff(storage, bytes);
     check_display_mode(storage, bytes);
+    check_held_step(storage, bytes);
+    check_drop_count(storage, bytes);
     free(storage);
     puts("SFD PRESENT PASS audio immediate NTSC PAL VGA wrap hold deadlines");
     return 0;

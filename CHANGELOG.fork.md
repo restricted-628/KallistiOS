@@ -6,6 +6,17 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-02 — KOSdec movie playback and standalone MP2
+
+- libSFD supports wider pictures, audio-track selection, checked stereo pan,
+  and frame stepping while synchronized playback is paused. Rebuild clients
+  against the updated libSFD configuration headers.
+- Add libMP2 for decoding complete or fragmented MPEG-1 Layer II frames to
+  caller-owned PCM16. It is independent of libSFD and the sound device.
+- All six KOSdec archives built and linked into a Dreamcast consumer. Combined
+  movie playback and the vertical filter's effect on hardware pixels are
+  not yet verified.
+
 ## 2026-12-02 — G2 DMA startup failures
 
 - Stop peripheral initialization if G2 DMA cannot acquire its resources.

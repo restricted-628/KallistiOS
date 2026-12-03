@@ -88,7 +88,7 @@ static void exercise_output(struct kosdec_sfd_audio *audio, unsigned channels,
 }
 
 static void exercise(void *workspace, size_t workspace_bytes, unsigned channels,
-                     bool truncated, bool has_pts) {
+                     bool truncated, bool has_pts, uint8_t stream_id) {
     uint8_t record[HEADER + 3 * 2 * 18 + FOOTER + SUFFIX] = {0};
     size_t record_bytes = make_record(record, channels);
     size_t wire_bytes = truncated ? record_bytes - 1 : record_bytes + SUFFIX;
@@ -118,7 +118,7 @@ static void exercise(void *workspace, size_t workspace_bytes, unsigned channels,
 
     struct kosdec_sfd_packet p = {
         .data = record, .bytes = wire_bytes, .payload_bytes = (uint16_t)wire_bytes,
-        .stream_id = 0xc0, .has_pts = has_pts, .pts = pts
+        .stream_id = stream_id, .has_pts = has_pts, .pts = pts
     };
     int16_t actual[FRAMES * 2];
     size_t decoded = 0;
@@ -132,6 +132,11 @@ static void exercise(void *workspace, size_t workspace_bytes, unsigned channels,
                 break;
             }
             assert(n <= p.bytes);
+            struct kosdec_sfd_packet other = p;
+            other.stream_id = stream_id == 0xc0 ? 0xc1 : 0xc0;
+            size_t rejected = 1;
+            assert(kosdec_sfd_audio_write(audio, &other, &rejected) == KOSDEC_ADX_JOINT_BAD_ARGUMENT &&
+                !rejected);
             p.data += n;
             p.bytes -= n;
             p.offset += (uint16_t)n;
@@ -155,7 +160,7 @@ static void exercise(void *workspace, size_t workspace_bytes, unsigned channels,
     if(!truncated) {
         assert(kosdec_sfd_audio_write(audio, &p, &n) == KOSDEC_ADX_JOINT_OK && n == p.bytes);
         struct kosdec_sfd_packet suffix = {
-            .stream_id = 0xc0, .data = record + record_bytes, .bytes = SUFFIX, .payload_bytes = SUFFIX
+            .stream_id = stream_id, .data = record + record_bytes, .bytes = SUFFIX, .payload_bytes = SUFFIX
         };
         assert(kosdec_sfd_audio_write(audio, &suffix, &n) == KOSDEC_ADX_JOINT_OK && n == SUFFIX);
         assert(kosdec_sfd_audio_finish(audio) == KOSDEC_ADX_JOINT_OK);
@@ -208,9 +213,9 @@ int main(void) {
     size_t bytes = kosdec_sfd_audio_workspace_size();
     void *workspace = malloc(bytes);
     assert(workspace && (uintptr_t)workspace % kosdec_sfd_audio_workspace_alignment() == 0);
-    exercise(workspace, bytes, 1, false, false);
-    exercise(workspace, bytes, 2, false, true);
-    exercise(workspace, bytes, 2, true, true);
+    exercise(workspace, bytes, 1, false, false, 0xc0);
+    exercise(workspace, bytes, 2, false, true, 0xc1);
+    exercise(workspace, bytes, 2, true, true, 0xc0);
     free(workspace);
     puts("SFD C0 PCM PASS");
     puts("SFD AUDIO CONTROL PASS mono, stereo, clamping, retry and terminal sink");

@@ -1098,54 +1098,165 @@ static void reference(const uint8_t *adx, size_t bytes, int16_t *expected,
     assert(in == bytes && out == frames);
 }
 
+enum short_title_case {
+    SHORT_DRAIN,
+    SHORT_START_ERROR,
+    SHORT_STALE_CLOCK,
+    SHORT_POLL_ERROR,
+    SHORT_GAIN,
+    SHORT_GAIN_LEFT_ONLY,
+    SHORT_GAIN_WRONG_TL,
+    SHORT_GAIN_NARROW_RING,
+    SHORT_PAN,
+    SHORT_PAN_MONO,
+    SHORT_PAN_PARTIAL,
+    SHORT_PAN_WRONG_RIGHT,
+    SHORT_PAN_STAGE_UNSUPPORTED
+};
+
+static void checked_pan(struct kosdec_sfd_audio_stream *stream, struct kosdec_sfd_audio *audio,
+    enum short_title_case mode) {
+    bool stereo = mode != SHORT_PAN_MONO;
+    int applied = 1;
+    assert(mock.start_pan[0] == 18 && mock.start_pan[1] == (stereo ? 11u : 0u));
+    assert(kosdec_sfd_audio_stream_get_applied_pan(stream, 0, &applied) && applied == -3);
+    if(stereo)
+        assert(kosdec_sfd_audio_stream_get_applied_pan(stream, 1, &applied) && applied == 7);
+    else
+        assert(!kosdec_sfd_audio_stream_get_applied_pan(stream, 1, &applied) && applied == -3);
+    mock.hold_playback = true;
+    mock.pan_defer = true;
+    mock.pan_delay = 1;
+    assert(kosdec_sfd_audio_set_pan(audio, 0, -7));
+    assert(!kosdec_sfd_audio_stream_poll(stream) && !mock.pan_begins);
+    assert(kosdec_sfd_audio_stream_poll(stream) == EAGAIN && mock.pan_begins == 1);
+    assert(!sample(stream).clock_valid);
+    assert(kosdec_sfd_audio_stream_get_applied_pan(stream, 0, &applied) && applied == -3);
+    assert(kosdec_sfd_audio_set_pan(audio, 0, 3));
+    assert(kosdec_sfd_audio_set_volume(audio, -60));
+    assert(!mock.gain_begins);
+
+    mock.pan_partial = mode == SHORT_PAN_PARTIAL;
+    mock.pan_wrong_right = mode == SHORT_PAN_WRONG_RIGHT;
+    if(mock.pan_partial || mock.pan_wrong_right) {
+        assert(kosdec_sfd_audio_stream_poll(stream) == EPROTO);
+        assert(!kosdec_sfd_audio_stream_get_applied_pan(stream, 0, &applied) && applied == -3);
+        assert(kosdec_sfd_audio_get_pan(audio, 0, &applied) && applied == 3);
+        assert(!sample(stream).clock_valid);
+        return;
+    }
+
+    assert(!kosdec_sfd_audio_stream_poll(stream) && sample(stream).clock_valid);
+    assert(mock.live_pan[0] == 26 && mock.live_pan[1] == (stereo ? 11u : 0u));
+    assert(!mock.gain_begins && mock.pan_begins == 1);
+    assert(kosdec_sfd_audio_stream_get_applied_pan(stream, 0, &applied) && applied == -7);
+    assert(!kosdec_sfd_audio_stream_poll(stream) && mock.gain_begins == 1 && mock.pan_begins == 1);
+    assert(!kosdec_sfd_audio_stream_poll(stream) && mock.pan_begins == 2 && mock.live_pan[0] == 2);
+    assert(kosdec_sfd_audio_stream_get_applied_pan(stream, 0, &applied) && applied == 3);
+    mock.hold_playback = false;
+    assert(!kosdec_sfd_audio_stream_poll(stream));
+    assert(sample(stream).source_frames == 33 && sample(stream).source_output_end);
+}
+
 /* Decode a generated 33-frame stereo title, ending in a partial ADX group. */
-static void short_title(unsigned mode) {
-    enum { HEADER = 32, SAMPLES = 33, BYTES = HEADER + 4 * 18 + 18 };
-    uint8_t adx[BYTES] = {
-        0x80, 0, 0, HEADER - 4, 3, 18, 4, 2, 0, 0, 0xac, 0x44,
+static void short_title(enum short_title_case mode) {
+    enum { HEADER = 32, SAMPLES = 33 };
+    unsigned channels = mode == SHORT_PAN_MONO ? 1 : 2;
+    const size_t bytes = HEADER + 2 * channels * 18 + 18;
+    bool gain = mode >= SHORT_GAIN;
+    bool pan = mode >= SHORT_PAN;
+    unsigned ring = gain && mode != SHORT_GAIN_NARROW_RING ? 20480 : RING;
+    uint8_t adx[HEADER + 4 * 18 + 18] = {
+        0x80, 0, 0, HEADER - 4, 3, 18, 4, channels, 0, 0, 0xac, 0x44,
         0, 0, 0, SAMPLES, 1, 0xf4, 5, 0
     };
     memcpy(adx + HEADER - 6, "(c)CRI", 6);
-    for(unsigned b = 0; b < 4; ++b) {
+    for(unsigned b = 0; b < 2 * channels; ++b) {
         uint8_t *block = adx + HEADER + b * 18;
         block[1] = 1 + b;
         memset(block + 2, 0x43 + b, 16);
     }
-    adx[BYTES - 18] = 0x80;
-    adx[BYTES - 17] = 1;
-    adx[BYTES - 15] = 14;
+    adx[bytes - 18] = 0x80;
+    adx[bytes - 17] = 1;
+    adx[bytes - 15] = 14;
     int16_t expected[2 * SAMPLES];
-    reference(adx, BYTES, expected, SAMPLES, 2);
+    reference(adx, bytes, expected, SAMPLES, channels);
     mock = (struct sfd_stream_mock) {
-        .expected = expected, .samples = SAMPLES * 2, .channels = 2, .start_error = mode == 1
+        .expected = expected, .samples = SAMPLES * channels, .channels = channels,
+        .expected_ring = ring, .start_error = mode == SHORT_START_ERROR,
+        .pan_stage_unsupported = mode == SHORT_PAN_STAGE_UNSUPPORTED
     };
 
     size_t audio_size = kosdec_sfd_audio_workspace_size();
     size_t stream_size = kosdec_sfd_audio_stream_workspace_size();
     void *audio_mem = storage(audio_size), *stream_mem = storage(stream_size);
-    int16_t *pcm = storage(2 * PCM_FRAMES * sizeof(*pcm));
-    uint8_t coded[BYTES];
-    struct kosdec_sfd_audio *audio = kosdec_sfd_audio_init(audio_mem, audio_size, coded, BYTES);
+    int16_t *pcm = storage(2 * ring * sizeof(*pcm));
+    uint8_t coded[sizeof(adx)];
+    struct kosdec_sfd_audio *audio = kosdec_sfd_audio_init(audio_mem, audio_size, coded, sizeof(coded));
     struct kosdec_sfd_audio_stream *stream = kosdec_sfd_audio_stream_init(stream_mem,
-        stream_size, audio, NULL, pcm, PCM_FRAMES, RING);
+        stream_size, audio, NULL, pcm, ring, ring);
     assert(audio && stream);
-    struct kosdec_sfd_packet p = {.data = adx, .bytes = BYTES, .payload_bytes = BYTES, .stream_id = 0xc0};
+    if(gain) {
+        assert(!kosdec_sfd_audio_stream_enable_gain(stream));
+        assert(kosdec_sfd_audio_set_volume(audio, -188));
+    }
+    if(pan)
+        assert(!kosdec_sfd_audio_stream_enable_pan(stream));
+    struct kosdec_sfd_packet p = {.data = adx, .bytes = bytes, .payload_bytes = bytes, .stream_id = 0xc0};
     size_t used;
-    assert(kosdec_sfd_audio_write(audio, &p, &used) == KOSDEC_ADX_JOINT_OK && used == BYTES);
+    assert(kosdec_sfd_audio_write(audio, &p, &used) == KOSDEC_ADX_JOINT_OK && used == bytes);
     assert(kosdec_sfd_audio_finish(audio) == KOSDEC_ADX_JOINT_OK);
     while(!sample(stream).codec_end)
         assert(!kosdec_sfd_audio_stream_decode(stream));
 
-    assert(kosdec_sfd_audio_stream_start(stream) == (mode == 1 ? EIO : 0));
-    if(mode == 1) {
+    if(pan) {
+        assert(kosdec_sfd_audio_set_pan(audio, 0, -3));
+        assert(kosdec_sfd_audio_set_pan(audio, 1, 7) == (channels == 2));
+    }
+    int start = kosdec_sfd_audio_stream_start(stream);
+    if(mode == SHORT_GAIN_NARROW_RING) {
+        assert(start == ENOTSUP && !mock.opens);
+    } else if(mode == SHORT_PAN_STAGE_UNSUPPORTED) {
+        assert(start == ENOTSUP && mock.opens == 1 && !mock.fills);
+        mock.gain_close_retry = true;
+        assert(kosdec_sfd_audio_stream_stop(stream, 2000) == ETIMEDOUT);
+        assert(mock.gain_closes == 1 && !mock.stops);
+    } else if(pan) {
+        assert(!start && mock.start_tl == 60);
+        checked_pan(stream, audio, mode);
+    } else if(gain) {
+        int applied = 1;
+        assert(!start && mock.start_tl == 60);
+        assert(kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == -188);
+        assert(kosdec_sfd_audio_set_volume(audio, -60));
+        mock.hold_playback = true;
+        mock.gain_delay = 1;
+        assert(kosdec_sfd_audio_stream_poll(stream) == EAGAIN);
+        assert(!sample(stream).clock_valid);
+        assert(kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == -188);
+        mock.gain_left_only = mode == SHORT_GAIN_LEFT_ONLY;
+        mock.gain_wrong_right_tl = mode == SHORT_GAIN_WRONG_TL;
+        if(mode == SHORT_GAIN) {
+            assert(!kosdec_sfd_audio_stream_poll(stream) && mock.live_tl == 15);
+            assert(kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == -60);
+            assert(sample(stream).clock_valid);
+        } else {
+            assert(kosdec_sfd_audio_stream_poll(stream) == EPROTO);
+            assert(!kosdec_sfd_audio_stream_get_applied_volume(stream, &applied) && applied == -188);
+            assert(!sample(stream).clock_valid);
+        }
+    } else if(mode == SHORT_START_ERROR) {
+        assert(start == EIO);
         assert(!mock.seals && sample(stream).committed_frames == 0 &&
                sample(stream).queued_frames == SAMPLES);
         assert(kosdec_sfd_audio_stream_poll(stream) == EIO);
-    } else if(mode == 2) {
+    } else if(mode == SHORT_STALE_CLOCK) {
+        assert(!start);
         mock.wrong_identity = true;
         assert(kosdec_sfd_audio_stream_poll(stream) == ESTALE);
         assert(!sample(stream).clock_valid && sample(stream).source_frames == 0);
-    } else if(mode == 3) {
+    } else if(mode == SHORT_POLL_ERROR) {
+        assert(!start);
         mock.next_poll_error = EAGAIN;
         mock.fill_before_error = true;
         assert(kosdec_sfd_audio_stream_poll(stream) == EIO);
@@ -1153,11 +1264,13 @@ static void short_title(unsigned mode) {
         assert(!sample(stream).clock_valid && kosdec_sfd_audio_stream_poll(stream) == EIO);
         assert(mock.polls == polls);
     } else {
+        assert(!start);
         assert(mock.seals == 1 && sample(stream).committed_frames == SAMPLES);
         assert(!sample(stream).source_output_end && !kosdec_sfd_audio_stream_poll(stream));
         assert(sample(stream).source_output_end && sample(stream).source_frames == SAMPLES);
     }
-    assert(!kosdec_sfd_audio_stream_stop(stream, 2000) && mock.stops == 1);
+    assert(!kosdec_sfd_audio_stream_stop(stream, 2000) &&
+           mock.stops == (mode != SHORT_GAIN_NARROW_RING && mode != SHORT_PAN_STAGE_UNSUPPORTED));
     assert(kosdec_sfd_audio_close(audio) == KOSDEC_ADX_JOINT_OK);
     free(pcm);
     free(stream_mem);
@@ -1401,8 +1514,10 @@ int main(int argc, char **argv) {
     managed_linked(argv, 8191, 2);
     managed_linked(argv, 65536, 3);
 #endif
-    for(unsigned i = 0; i < 4; ++i)
+    for(enum short_title_case i = SHORT_DRAIN; i <= SHORT_PAN_STAGE_UNSUPPORTED; ++i)
         short_title(i);
+    puts("SFD STEREO GAIN PASS paired receipt, left-only and wrong right TL rejected, narrow ring preflight");
+    puts("SFD CHECKED PAN PASS initial mono/stereo, serialized gain, deferred/partial/mismatched pan, close retry");
     puts("SFD STREAM PASS short stereo, failed prefill, stale lease, terminal retry and STOP retry");
 #endif
     return 0;

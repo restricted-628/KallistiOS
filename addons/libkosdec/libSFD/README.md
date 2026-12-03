@@ -112,17 +112,35 @@ The default streaming profile matches the resident decoder. An explicit
 `KOSDEC_SFD_PICTURE_FULL_ALPHA` streaming profile accepts 256×512
 MPEG-1 at 29.97 or 30 fps with the default quantization matrices.
 It publishes top-half 256×256 YUV420 and a separate 256×256 opacity
-plane from the lower luma. Use
+plane from the lower luma.
+
+Three explicit color profiles are available for incremental decoding,
+named-file playback and managed title presentation.
+
+| Profile | Coded and visible picture | Frame rates |
+| --- | --- | --- |
+| `KOSDEC_SFD_PICTURE_160X128` | 160×128 | 23.976, 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_288X160` | 288×160 | 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_256X256` | 256×256 | 29.97, 30 |
+
+Select the profile before measuring and allocating a title.
+23.976 and 29.97 denote 24000/1001 and 30000/1001 respectively.
+Color profiles publish YUV420 without a separate opacity plane.
+The streaming decoder accepts the default or explicit MPEG-1 intra
+and non-intra quantization matrices in the sequence header.
+The buffered renderer derives visible dimensions and texture coordinates
+from the profile, including when an ordinary color picture supplies a
+luminance-key opacity mask. Use
 `kosdec_sfd_mpeg_stream_workspace_size_for_profile` and
 `kosdec_sfd_mpeg_stream_init_profile` on a raw stream. The native
 title APIs take the same profile in their configuration and size the
 presenter and external decoder region accordingly. Reference-domain
-Y16 adjustment is unavailable in this profile because it would
-change stored prediction samples used by the opacity plane.
+Y16 adjustment is unavailable in the full-alpha profile because it
+would change stored prediction samples used by the opacity plane.
 
-Program-stream playback accepts zero fill after the sequence-end
-marker to the end of that video packet. Later nonempty video packets
-and nonzero data in that suffix fail admission. Raw elementary input
+Program-stream playback accepts uniform zero or `0xff` fill after
+the sequence-end marker to the end of that video packet. Mixed or
+other byte values and later nonempty video packets fail admission. Raw elementary input
 continues to end at the sequence marker. Pause and resume follow the
 caller's service cadence. Renderer ownership belongs to the player layer.
 
@@ -262,6 +280,20 @@ Resume requires a fresh observation. The application owns audio service,
 renderer retirement, and policy for untimed or late frames. Release a
 staged frame after the renderer has finished reading it.
 
+For caller-presented video on a held VSync clock, use
+`kosdec_sfd_present_step` to borrow one staged, timed picture and advance
+the held clock by its duration in display fields. For example, 29.97 fps
+video at 59.94 Hz uses two fields per picture. Ordinary pull stays paused
+between steps. Release each picture after rendering and observe a fresh
+VSync baseline on resume. The caller supplies and presents the staged
+pictures.
+
+For a renderer-bound video queue, `kosdec_sfd_present_request_step`
+reserves one picture while paused. Service it through the usual upload,
+draw and retirement passes. The held clock advances after the new
+picture's display receipt. An upload or receipt retry keeps the same
+step pending. Wait for retirement before resuming an admitted draw.
+
 For a video-only or initially VSync-timed title,
 bind the origin PTS and the display's field count and cadence with
 `kosdec_sfd_present_bind_vsync`. The owner can poll
@@ -372,6 +404,12 @@ parts for combined source and clock service. Sound initialization still
 belongs to the application. The destroy call holds the textures until
 the audio stop and picture receipts both settle.
 
+Managed PVR titles can place RGB565 and opacity upload staging in a
+caller-owned buffer. Set `external_composition` before measuring and
+provide `composition_memory` and `composition_bytes` at creation.
+Use the reported size and alignment. Keep the DMA-readable backing
+disjoint from the other workspaces and live through checked destroy.
+
 For caller-owned textures, use `kosdec_sfd_pvr_title_init` with distinct
 texture slots and a synchronous upload. Share one zero-initialized `kosdec_sfd_pvr_scene` across the titles. Begin
 a normal PVR framebuffer scene, call `kosdec_sfd_pvr_scene_open`, and use
@@ -383,6 +421,20 @@ slot keeps the exact scene ticket until display, including slots owned by
 different titles. An accepted partial draw retains its slot until that
 ticket retires and receives no display credit. Keep a failed finish bound
 to the same PVR scene and retry only if the scene can still be finished.
+
+For one-picture-per-pair NTSC interlace, read a title's sampled
+decoder-starvation count with `kosdec_sfd_present_get_starvation_count`.
+For the shared buffered renderer's repeat count, call
+`kosdec_sfd_pvr_scene_get_repeat_count`. It increments on consecutive
+selections of the same nonzero picture index, including redraw of the
+held picture. Picture zero resets it. The count follows the scene
+across submissions and covers every title bound to that scene.
+Managed playback samples opportunities after its producer turn.
+Applications that service the decoder and presenter separately call
+`kosdec_sfd_present_note_display_opportunity` when expecting more video.
+The count advances on a qualified empty opportunity at most once per
+field pair. Queued pictures, pause and unfinished renderer work do not
+advance the count.
 
 For luminance-key composition, initialize PVR with a presorted
 translucent list, select ARGB8888 palette format, and reserve one
@@ -432,6 +484,10 @@ additive selection clears the held opacity to zero. The held mask is
 independent of the authored matte and uses one extra CPU mask allocation
 inside the owner's measured workspace.
 
+KOS startup initializes interrupts and the scheduler. A native port
+can start from its normal KOS entry point. The optional libSFD field
+hook is the first movie-system setup call.
+
 Applications can use `<kosdec/sfd_system.h>` for caller-owned system
 service. Zero-initialize the system before the first
 `kosdec_sfd_system_init` and pair each successful init with
@@ -475,6 +531,11 @@ that dispatch point, call `kosdec_sfd_fx_dispatch` with a bounded slice of
 decode work. If a slice suspends, resume the same callback and context.
 `kosdec_sfd_fx_finish` can be retried if the worker, field hook or provider
 release is still owned. Keep all live storage until final finish succeeds.
+For an application that already owns buffered PVR, use
+`<kosdec/sfd_pvr_fx.h>` to acquire FX and bind an application-owned
+vertex allocation together. Finish through `kosdec_sfd_pvr_fx_finish`
+after submitting the scene and retiring its title draws. Keep the
+allocation live through checked replacement or PVR shutdown.
 
 Use `kosdec_sfd_pvr_set_frame_effect` to choose blend and window
 brightness for individual pictures. The callback runs on the presenter
@@ -638,16 +699,26 @@ a short physical tail and cancellation during pending request service.
 
 Applications that own PVR rendering can include
 `<kosdec/sfd_display_filter.h>` to select OFF, NORMAL or SQUARE_PIXEL.
-The mode selector accepts standard 640×480 interlaced NTSC and PAL.
-On PAL the square-pixel request preserves the current scale.
-`kosdec_sfd_display_set_filter_weights()` sets the render-output filter
-weights from brightness and strength. The mode setter keeps the
-existing dithering and antialiasing bits.
+The mode selector supports native 320×240 progressive, 640×480 VGA or
+analog interlace, and 768×576 PAL interlace. NORMAL restores the native
+PVR initialization scale. SQUARE_PIXEL changes 640×480 NTSC interlace
+and preserves the current scale in the other supported modes. The mode
+setter keeps the existing dithering and antialiasing bits.
+
+`kosdec_sfd_display_set_filter_weights()` programs the render-output taps
+from brightness and strength. The hardware applies the taps on vertical
+reduction as it writes the framebuffer. Use NORMAL on 640×480 NTSC
+interlace for the near-unity filtered mode. The application can leave
+both controls alone to use its existing KOS video settings.
+
+With full framebuffer emulation enabled, the tested Flycast build
+shows the NTSC square-pixel geometry change and renders OFF and NORMAL
+identically. The packed tap writes were verified by register readback.
+Their effect on physical framebuffer pixels is pending a hardware run.
 
 Set these controls between scenes when the PVR pipeline is idle and no
-frame is awaiting display. The changes affect subsequent framebuffer
-renders. The application owns restoration. The player does not change
-these settings automatically.
+frame is awaiting display. The application owns the settings and restores
+them before switching to content that requires a different display setup.
 
 ### MPV playlist and repeat
 
@@ -724,7 +795,7 @@ stops the lease, and paces later pictures from display fields at the
 original PTS origin. This behavior is the native combined path's
 explicit end-of-audio policy. A failed stop keeps the owner context live.
 The combined path requires a bounded pre-audio picture prefix and a C0
-PTS. It does not switch to another source or pause a running device.
+PTS. Each playback owner controls one admitted source at a time.
 
 Call `kosdec_sfd_playback_set_audio_enabled` before starting the player
 to run a mixed source with video only. The owner consumes C0 packets,
@@ -732,14 +803,51 @@ uses qualified fields for nominal audio synchronization, and completes
 after the pictures drain. After checked stop the request carries to the
 next bind and can be changed before that bind.
 
-For mono 44.1 kHz audio with an 8192- or 20480-frame device ring, use
-`kosdec_sfd_audio_stream_enable_gain` before starting the stream. The
+For active A/V hold and resume in Flycast, build libSFD with
+`SFD_FLYCAST_PAUSE=1` and build Audio with its Flycast pause capability.
+Configure a 16384-frame device ring and use
+`kosdec_sfd_audio_stream_enable_flycast_pause` with a disjoint scratch
+area before starting a 44.1 kHz title. The stream preserves committed
+but unread PCM. `kosdec_sfd_playback_set_paused` holds playback at the
+checked common source boundary. A selected cut survives timeout. Use the
+same hold call to retry. Wait for a qualified cut before requesting
+resume. The title stays at the same source time through the hold and
+silent restart preroll. At resume, the first real PCM frame is the next
+unread source frame. Keep scratch live through checked stop.
+
+To advance one picture while held, call `kosdec_sfd_playback_step`
+with its duration in source PCM frames. Retry if the producer needs
+another turn. A caller-rendered picture loan commits the advance as it
+is granted. Managed rendering commits on successful draw retirement.
+Dropped or cancelled draws leave the source position unchanged. A
+successful step skips that exact number of real frames on every
+channel. Resume begins at the new unread source position.
+
+This profile uses the audio presentation clock and the default device
+volume and pan. Video-only frame stepping uses the paused field-clock
+presenter interface.
+
+For 44.1 kHz audio, use `kosdec_sfd_audio_stream_enable_gain` before
+starting the stream. Use a 20480-frame device ring for stereo or mono.
+An 8192-frame ring also supports mono. The
 checked Audio backend applies initial and live attenuation. Use
 `kosdec_sfd_playback_request_volume` to set the request and
 `kosdec_sfd_audio_stream_get_applied_volume` to read the last confirmed
-setting. A pending live request may temporarily withhold audio clock
-qualification while the device updates its play-position observations.
+setting. For stereo, both channels must acknowledge before the applied
+setting advances. A pending live request may temporarily withhold audio
+clock qualification while the device updates its play-position observations.
 This profile requires raw total-level support in the sound firmware.
+
+Use `kosdec_sfd_audio_stream_enable_pan` before starting the stream to
+apply the per-channel pan requests on the checked backend. The setter
+uses signed positions from −15 (left) through 15 (right). Use
+`kosdec_sfd_audio_stream_get_applied_pan` to read the last confirmed
+setting for an active channel. During a live change this readback
+continues to report the preceding setting until both active slots have
+acknowledged and the source clock is qualified. Pan and attenuation
+share one device-control transaction at a time. A failed or inconsistent
+receipt requires checked stop. Stereo pan has captured waveform coverage
+on the 20480-frame Flycast profile in both BIOS CPU modes.
 
 Use the six-picture fixture generator with `--audio-frames 5003` to
 exercise trailing video. Run `make playback-test AV_FIXTURES=path
@@ -848,3 +956,20 @@ Remaining work includes general format admission, bounded player scheduling,
 audio/clock integration, malformed-stream hardening, application-safe
 OIX/MMU integration, native performance and physical hardware qualification.
 Stock KOS support is later work. No real-time throughput guarantee is made.
+
+### Wide movies and audio tracks
+
+The streaming player accepts the 480×336 and 640×480 picture profiles.
+Pass the matching profile to the decoder and presenter workspace queries.
+The managed PVR path uses 512×512 and 1024×512 color textures respectively.
+Allow each title's measured decoder, composition, and render-slot memory
+before opening the source. The resident 320×240 test API keeps its fixed
+profile.
+
+Set `audio_stream_id` in the player or title configuration before
+initialization. A zero-initialized configuration selects C0. C1 through
+DF are available for files that carry those audio streams. The player
+exposes only the selected stream to the existing SFA decoder and retains
+that selection across linked segments. A low-level demux caller sees
+each audio stream ID and owns its own routing. Rebuild consumers against
+the current headers when updating the library.

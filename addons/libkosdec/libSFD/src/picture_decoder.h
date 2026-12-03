@@ -19,6 +19,7 @@ struct sfd_picture {
 struct sfd_picture_decoder {
     struct sfd_picture image[3];
     unsigned width, height, columns, rows;
+    uint8_t intra_weights[64], inter_weights[64];
     /* Newest decoded reference is withheld until its B pictures drain. */
     int older, newest;
 };
@@ -44,6 +45,7 @@ struct sfd_motion {
 struct sfd_slice {
     struct sfd_bits bits;
     struct sfd_motion vector[2];
+    const uint8_t *intra_weights, *inter_weights;
     float dc[3];
     unsigned scale, direction;
 };
@@ -277,7 +279,7 @@ static void sfd_block(struct sfd_slice *slice, uint8_t *dst, unsigned stride,
             media_mpeg_fail(b->context, KOSDEC_SFD_MPEG_INVALID);
         unsigned index = sfd_scan_order[next + run];
         coef[index] = media_mpeg_dequantize((float)level, slice->scale,
-            intra ? sfd_intra_weights[index] : 16, intra);
+            intra ? slice->intra_weights[index] : slice->inter_weights[index], intra);
         next += run + 1;
     }
     media_mpeg_transform(b->context, coef);
@@ -461,6 +463,8 @@ static struct sfd_picture *sfd_decode_picture(struct context *ctx, struct sfd_pi
         struct sfd_slice slice = {
             .bits = sfd_payload(ctx, b, pos + 4, next_slice),
             .vector = {config[0], config[1]},
+            .intra_weights = dec->intra_weights,
+            .inter_weights = dec->inter_weights
         };
         next = sfd_decode_slice(dec, image, &slice, row, next, type);
         pos = next_slice;
@@ -482,6 +486,17 @@ static struct sfd_picture *sfd_decode_picture(struct context *ctx, struct sfd_pi
     return dec->older >= 0 ? &dec->image[dec->older] : NULL;
 }
 
+static void sfd_read_weights(struct sfd_bits *bits, uint8_t *weights) {
+    if(!sfd_bits_take(bits, 1))
+        return;
+    for(size_t i = 0; i < 64; ++i) {
+        unsigned weight = sfd_bits_take(bits, 8);
+        if(!weight)
+            media_mpeg_fail(bits->context, KOSDEC_SFD_MPEG_INVALID);
+        weights[sfd_scan_order[i]] = (uint8_t)weight;
+    }
+}
+
 static struct sfd_picture *sfd_picture_next(struct context *ctx, struct sfd_picture_decoder *dec,
     struct sfd_coded_buffer *b) {
     while(b->consumed < b->length) {
@@ -492,10 +507,22 @@ static struct sfd_picture *sfd_picture_next(struct context *ctx, struct sfd_pict
         if(code == 0xb3) {
             if(b->length - pos < 12)
                 break;
-            b->consumed = pos + 12;
+            const uint8_t *header = b->data + pos + 4;
+            size_t available = b->length - pos - 4;
+            unsigned header_bytes = sfd_mpeg_sequence_bytes(header,
+                available < SFD_MPEG_SEQUENCE_MAX_BYTES ? (unsigned)available :
+                    SFD_MPEG_SEQUENCE_MAX_BYTES);
+            if(available < header_bytes)
+                break;
+            b->consumed = pos + 4 + header_bytes;
             if(dec->width)
                 continue;
-            const uint8_t *header = b->data + pos + 4;
+            struct sfd_bits sequence = sfd_payload(ctx, b, pos + 4, b->consumed);
+            sequence.position = 62;
+            memcpy(dec->intra_weights, sfd_intra_weights, sizeof(dec->intra_weights));
+            memset(dec->inter_weights, 16, sizeof(dec->inter_weights));
+            sfd_read_weights(&sequence, dec->intra_weights);
+            sfd_read_weights(&sequence, dec->inter_weights);
             dec->width = header[0] * 16u + (header[1] >> 4);
             dec->height = (header[1] & 15u) * 256u + header[2];
             if(!dec->width || !dec->height || ((dec->width | dec->height) & 15u))

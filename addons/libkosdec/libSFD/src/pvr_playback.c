@@ -41,13 +41,14 @@ int kosdec_sfd_pvr_playback_create(const struct kosdec_sfd_title_storage *storag
     struct kosdec_sfd_pvr_playback **out) {
     struct pvr_playback_layout layout;
     if(!scene || !out || !pvr_playback_layout(config, &layout) ||
-       !sfd_workspace_storage_valid(storage, &layout.work)) {
+       !sfd_workspace_storage_valid(storage, &layout.work) ||
+       !sfd_pvr_composition_valid(storage, &layout.work)) {
         errno = EINVAL;
         return -1;
     }
 
     struct kosdec_sfd_render_backend backend;
-    struct sfd_pvr_resources *resources = sfd_pvr_resource_create(storage->memory,
+    struct sfd_pvr_resources *resources = sfd_pvr_resource_create(storage,
         &layout.resource, scene, config->title.picture_slots, config->title.profile, &backend);
     if(!resources)
         return -1;

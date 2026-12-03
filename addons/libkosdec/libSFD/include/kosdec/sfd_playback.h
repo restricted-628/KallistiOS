@@ -25,7 +25,7 @@ struct kosdec_sfd_playback_parts {
     struct kosdec_sfd_playback *playback;
 };
 
-/* Include the C0 decoder, stereo-capable PCM FIFO, stream and playback
+/* Include the audio decoder, stereo-capable PCM FIFO, stream and playback
    owner in a title's workspace. Set title.expose_audio. ring_frames
    specifies the device geometry and sizes only the CPU work; initialize
    the sound runtime separately. For a managed linked external joint, a
@@ -47,12 +47,12 @@ bool kosdec_sfd_playback_workspace_init(const struct kosdec_sfd_title_storage *s
 size_t kosdec_sfd_playback_workspace_size(void);
 size_t kosdec_sfd_playback_workspace_alignment(void);
 
-/* Combine a started title exposing C0, a fresh audio decoder and its
+/* Combine a started title exposing its selected audio track, a fresh audio decoder and its
    retained stream attached to this presenter. All resources and disjoint
    buffers remain owned by one caller through successful stop. The caller
    presents and releases pictures using the presenter's pull interface.
    Reserve enough picture slots for the E0 prefix before audio starts.
-   With linked program input, every segment must provide C0 with a first
+   With linked program input, every segment must provide the selected track with a first
    PTS and the original sample rate and channel count. Reserve enough
    slots for pictures preceding that timestamp in each segment. */
 struct kosdec_sfd_playback *kosdec_sfd_playback_init(void *workspace, size_t bytes,
@@ -72,7 +72,7 @@ bool kosdec_sfd_playback_restart(struct kosdec_sfd_playback *playback,
 
 /* Select audio output before starting the player, or stage the setting
    after a successful playback stop for the next bind. With audio disabled
-   the combined owner consumes C0 without opening output and uses the
+   the combined owner consumes audio without opening output and uses the
    qualified field clock for nominal audio synchronization. The caller
    keeps using the normal picture service and checked stop. A title with
    an admitted source cannot change this setting. */
@@ -114,6 +114,26 @@ bool kosdec_sfd_playback_request_pan(struct kosdec_sfd_playback *playback,
    This query is independent of device acknowledgement. */
 bool kosdec_sfd_playback_get_requested_output(const struct kosdec_sfd_playback *playback,
     struct kosdec_sfd_audio_output *out);
+
+/* Hold or resume an active Flycast-pause title on the audio clock.
+   The first hold freezes device playback and title service at the same
+   source boundary. Repeating the hold is idempotent. EAGAIN allows
+   ordinary service before retrying. ETIMEDOUT leaves a pending cut:
+   retry the same hold or checked stop. Resume starts at the first
+   unread source frame. Returns a positive errno on failure. */
+int kosdec_sfd_playback_set_paused(struct kosdec_sfd_playback *playback,
+    bool paused, uint32_t timeout_ms);
+
+/* Advance one picture while an active A/V title is held. Supply
+   one picture's duration in source PCM frames, carrying any fractional
+   remainder across successful steps. Pass out for caller rendering.
+   FRAME or UNTIMED grants a loan and commits the matching source advance.
+   Pass NULL for managed rendering. OK reserves the step, and only a
+   successful draw retirement commits it. Resume waits for that receipt
+   or cancellation. If the picture or audio is still being prepared, a
+   bounded producer turn may run and return RETRY. The sound stays held. */
+enum kosdec_sfd_present_result kosdec_sfd_playback_step(struct kosdec_sfd_playback *playback,
+    uint32_t samples_per_picture, struct kosdec_sfd_mpeg_frame *out);
 
 /* Read the combined title's last qualified count and units per second.
    A pending STOP holds the count until ownership retires. Checked stop

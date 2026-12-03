@@ -79,7 +79,8 @@ struct kosdec_sfd_player *kosdec_sfd_player_init(void *workspace,
     size_t bytes, const struct kosdec_sfd_player_config *config) {
     if(!workspace || bytes < sizeof(struct kosdec_sfd_player) ||
        (uintptr_t)workspace % alignof(struct kosdec_sfd_player) || !config ||
-       !!config->input_queue != !!config->input_queue_bytes)
+       !!config->input_queue != !!config->input_queue_bytes ||
+       (config->audio_stream_id && !sfd_audio_stream_id(config->audio_stream_id)))
         return NULL;
 
     if(!kosdec_sfd_mpeg_stream_init_profile(config->picture_workspace,
@@ -88,6 +89,8 @@ struct kosdec_sfd_player *kosdec_sfd_player_init(void *workspace,
 
     struct kosdec_sfd_player *p = workspace;
     *p = (struct kosdec_sfd_player){.config = *config, .audio_enabled = config->expose_audio};
+    if(!p->config.audio_stream_id)
+        p->config.audio_stream_id = 0xc0;
     return p;
 }
 
@@ -628,6 +631,8 @@ static enum kosdec_sfd_player_result demux_window(struct kosdec_sfd_player *p,
                 consume(p, consumed - packet.bytes);
                 run->pending_video = packet;
             }
+        } else if(packet.stream_id != p->config.audio_stream_id) {
+            consume(p, consumed);
         } else if(p->audio_enabled) {
             consume(p, consumed - packet.bytes);
             run->pending_audio = packet.bytes;
@@ -851,7 +856,7 @@ static enum kosdec_sfd_player_result next_linked_program(struct kosdec_sfd_playe
     return KOSDEC_SFD_PLAYER_PROGRESS;
 }
 
-/* C0 may run at most one program ahead of the picture decoder. Drain
+/* The selected audio stream may run at most one program ahead of the picture decoder. Drain
    queued E0 when the joint needs data or the caller's spool is full. */
 static enum kosdec_sfd_player_result linked_read_ahead(struct kosdec_sfd_player *p,
     union kosdec_sfd_player_output *output) {

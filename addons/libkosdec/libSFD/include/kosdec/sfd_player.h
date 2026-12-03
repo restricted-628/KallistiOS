@@ -17,8 +17,9 @@ struct kosdec_sfd_player_config {
     size_t picture_workspace_bytes;
     uint8_t *coded, *input_queue;
     size_t coded_bytes, input_queue_bytes;
-    bool expose_audio; /* True to loan C0 spans. False for video-only output. */
+    bool expose_audio; /* True to loan the selected audio stream. */
     enum kosdec_sfd_picture_profile profile;
+    uint8_t audio_stream_id; /* 0 selects C0; otherwise C0 through DF. */
 };
 
 enum kosdec_sfd_player_state {
@@ -123,9 +124,9 @@ bool kosdec_sfd_title_observe_decode_clock(struct kosdec_sfd_player *player,
    of the active title regardless of PTS. New sources begin disabled. */
 bool kosdec_sfd_player_set_skip_empty_b(struct kosdec_sfd_player *player, bool enabled);
 
-/* Select whether future C0 packets are loaned or consumed without output.
+/* Select whether future selected audio packets are loaned or consumed without output.
    Initial value comes from expose_audio. An outstanding loan remains valid.
-   After skipping C0 payload, re-enable is available on successful stop or
+   After skipping selected audio payload, re-enable is available on successful stop or
    replacement of the source. These calls manage input admission only.
    For video-only playback the presentation owner can bind a field clock. */
 bool kosdec_sfd_player_set_audio_enabled(struct kosdec_sfd_player *player, bool enabled);
@@ -212,14 +213,14 @@ bool kosdec_sfd_player_release_linked_mpv(struct kosdec_sfd_player *player);
 
 /* Read consecutive complete MPEG-1 program streams from one DATA joint.
    Each stream starts at a pack and includes B9 and its sector padding.
-   SEGMENT_END follows the last picture and C0 span of each segment,
+   SEGMENT_END follows the last picture and selected audio span of each segment,
    including the final one. It leaves output untouched with no output loan.
    Video indices and counts are title-wide; SCR/PTS/DTS remain in each
-   segment's native clock domain. The owner services and drains each C0
+   segment's native clock domain. The owner services and drains each selected audio
    decoder/output epoch at the boundary before servicing the next segment.
    An empty open joint waits. Seal the joint to finish the title. Link
    with libADX. The combined playback owner can handle these boundaries
-   when each segment has compatible, timestamped C0 audio. Its optional
+   when each segment has compatible, timestamped audio. Its optional
    compressed read-ahead keeps the segment events inside that owner. */
 enum kosdec_sfd_player_result kosdec_sfd_player_start_linked_program_joint(
     struct kosdec_sfd_player *player, struct kosdec_adx_joint *joint);

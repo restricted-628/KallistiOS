@@ -83,7 +83,7 @@ static struct fixture make_fixture(void) {
     code(&f, 0xe0);
     length(&f, sizeof(no_time));
     emit(&f, no_time, sizeof(no_time));
-    code(&f, 0xc0);
+    code(&f, 0xc1);
     length(&f, 5 + sizeof(audio_next));
     time_field(&f, 2, 5);
     emit(&f, audio_next, sizeof(audio_next));
@@ -109,7 +109,7 @@ static const struct expected packets[] = {
       (UINT64_C(1) << 33) - 2, video },
     { 0xc0, sizeof(audio), true, false, (UINT64_C(1) << 33) - 3, 0, 0, audio },
     { 0xe0, 0, false, false, 3, 0, 0, NULL },
-    { 0xc0, sizeof(audio_next), true, false, 3, 5, 0, audio_next }
+    { 0xc1, sizeof(audio_next), true, false, 3, 5, 0, audio_next }
 };
 
 static void verify(const uint8_t *data, size_t bytes, size_t split, size_t chunk, bool final) {

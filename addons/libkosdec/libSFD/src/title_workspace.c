@@ -1,5 +1,6 @@
 /* Copyright (C) 2026 Joseph Black */
 
+#include "demux_internal.h"
 #include "mpeg_internal.h"
 #include "present_internal.h"
 #include "workspace_internal.h"
@@ -13,7 +14,8 @@ struct title_layout {
 };
 
 static bool title_layout(const struct kosdec_sfd_title_config *config, struct title_layout *layout) {
-    if(!config || !sfd_mpeg_coded_capacity_valid(config->video_coded_bytes))
+    if(!config || !sfd_mpeg_coded_capacity_valid(config->video_coded_bytes) ||
+       (config->audio_stream_id && !sfd_audio_stream_id(config->audio_stream_id)))
         return false;
 
     layout->decoder_bytes = kosdec_sfd_mpeg_stream_workspace_size_for_profile(config->profile);
@@ -70,7 +72,8 @@ bool kosdec_sfd_title_init(const struct kosdec_sfd_title_storage *storage,
         .coded_bytes = config->video_coded_bytes,
         .input_queue = config->input_queue_bytes ? base + layout.queue : NULL,
         .input_queue_bytes = config->input_queue_bytes,
-        .expose_audio = config->expose_audio, .profile = config->profile
+        .expose_audio = config->expose_audio, .profile = config->profile,
+        .audio_stream_id = config->audio_stream_id
     };
     struct kosdec_sfd_player *player = kosdec_sfd_player_init(base + layout.player,
         kosdec_sfd_player_workspace_size(), &player_config);

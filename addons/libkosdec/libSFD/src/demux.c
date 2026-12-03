@@ -71,7 +71,7 @@ enum kosdec_sfd_result kosdec_sfd_video_extract(const uint8_t *input, size_t byt
             for(size_t i = pos; i + sizeof(marker) - 1 <= end; ++i)
                 if(!memcmp(input + i, marker, sizeof(marker) - 1)) metadata = 1;
         }
-        else if(code == 0xc0) ++info->audio_packets; /* Audio deliberately skipped. */
+        else if(sfd_audio_stream_id(code)) ++info->audio_packets; /* Audio deliberately skipped. */
         else if(code == 0xe0) {
             size_t p = pos;
             while(p < end && input[p] == 255) ++p;
@@ -194,7 +194,7 @@ static enum kosdec_sfd_demux_result demux_next(struct kosdec_sfd_demux *d,
                 d->remaining = (2048 - offset) % 2048;
                 d->state = DEMUX_PADDING;
             } else if(d->code == 0xbb || d->code == 0xbe || d->code == 0xbf ||
-                      d->code == 0xc0 || d->code == 0xe0)
+                      sfd_audio_stream_id(d->code) || d->code == 0xe0)
                 d->state = DEMUX_LENGTH;
             else
                 return KOSDEC_SFD_DEMUX_UNSUPPORTED;
@@ -218,7 +218,7 @@ static enum kosdec_sfd_demux_result demux_next(struct kosdec_sfd_demux *d,
                     return KOSDEC_SFD_DEMUX_INVALID;
                 d->has_system = true;
             }
-            if(d->code == 0xc0 || d->code == 0xe0) {
+            if(sfd_audio_stream_id(d->code) || d->code == 0xe0) {
                 d->has_std = d->has_pts = d->has_dts = false;
                 d->pts = d->dts = 0;
                 d->state = DEMUX_PES_START;

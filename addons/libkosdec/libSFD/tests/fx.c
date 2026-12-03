@@ -1,4 +1,4 @@
-#include <kosdec/sfd_fx.h>
+#include <kosdec/sfd_pvr_fx.h>
 #include <kos/fiber.h>
 #include "system_mock.h"
 #include "../src/system_internal.h"
@@ -139,6 +139,60 @@ static int slice(struct kosdec_sfd_system *system, void *context) {
 
 static alignas(32) unsigned char stack[64 * 1024];
 
+static int bind_error;
+static void *bound_buffer;
+static alignas(32) unsigned char vertex_buffer[384];
+
+int kosdec_sfd_pvr_set_vertex_buffer(pvr_list_t list, void *buffer, size_t bytes,
+    void **previous) {
+    assert(list == PVR_LIST_OP_POLY && buffer == vertex_buffer &&
+           bytes == sizeof(vertex_buffer) && !previous);
+    if(bind_error) {
+        errno = bind_error;
+        return -1;
+    }
+    bound_buffer = buffer;
+    return 0;
+}
+
+static void checked_pvr_lifetime(void) {
+    struct kosdec_sfd_pvr_fx owner = {0};
+    struct kosdec_sfd_pvr_scene scene = {0};
+    struct scope scope = {.fx = &owner.fx};
+    struct kosdec_sfd_fx_config config = {
+        .stack = stack, .stack_bytes = sizeof(stack), .scope = &scope,
+        .acquire = acquire, .release = release
+    };
+    assert(kosdec_sfd_pvr_fx_init(&owner, &config, &scene, PVR_LIST_OP_POLY,
+        vertex_buffer + 1, sizeof(vertex_buffer)) == EINVAL && !scope.acquisitions);
+    scene.open = true;
+    assert(kosdec_sfd_pvr_fx_init(&owner, &config, &scene, PVR_LIST_OP_POLY,
+        vertex_buffer, sizeof(vertex_buffer)) == EBUSY && !scope.acquisitions);
+    scene.open = false;
+    bind_error = EBUSY;
+    scope.release_error = EAGAIN;
+    assert(kosdec_sfd_pvr_fx_init(&owner, &config, &scene, PVR_LIST_OP_POLY,
+        vertex_buffer, sizeof(vertex_buffer)) == EBUSY && scope.held);
+    assert(!owner.scene && !bound_buffer && !kosdec_sfd_fx_system(&owner.fx));
+    assert(kosdec_sfd_pvr_fx_finish(&owner) == EAGAIN && scope.held);
+    scope.release_error = 0;
+    assert(!kosdec_sfd_pvr_fx_finish(&owner) && !scope.held);
+    bind_error = 0;
+    assert(!kosdec_sfd_pvr_fx_init(&owner, &config, &scene, PVR_LIST_OP_POLY,
+        vertex_buffer, sizeof(vertex_buffer)));
+    assert(owner.scene == &scene && bound_buffer == vertex_buffer && scope.held);
+    assert(kosdec_sfd_fx_system(&owner.fx));
+    scene.open = true;
+    assert(kosdec_sfd_pvr_fx_finish(&owner) == EBUSY && child.live && scope.held);
+    scene.open = false;
+    scope.release_error = EAGAIN;
+    assert(kosdec_sfd_pvr_fx_finish(&owner) == EAGAIN && owner.scene == &scene && scope.held);
+    scope.release_error = 0;
+    assert(!kosdec_sfd_pvr_fx_finish(&owner) && !scope.held && !owner.scene);
+    assert(bound_buffer == vertex_buffer && sfd_test_adds == sfd_test_removes);
+    puts("SFD PVR FX PASS checked bind, open scene, cleanup retry and caller buffer lifetime");
+}
+
 int main(void) {
     struct kosdec_sfd_fx fx = {0};
     struct scope scope = {.fx = &fx};
@@ -227,6 +281,7 @@ int main(void) {
     assert(!kosdec_sfd_fx_finish(&fx) && destroyed == 2 && scope.releases == 4);
     assert(sfd_test_adds == sfd_test_removes && !scope.held);
 
+    checked_pvr_lifetime();
     puts("SFD FX PASS scope ownership, field hook, level admission, real stack yield and checked retry");
     return 0;
 }

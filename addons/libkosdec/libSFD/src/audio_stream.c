@@ -3,11 +3,15 @@
 #include <kosdec/sfd_audio_stream.h>
 #include "snd_retained_pcm.h"
 #include "snd_retained_gain.h"
+#include "snd_retained_pan.h"
 #include "snd_retained_start_tl.h"
 #include "adx_gain_internal.h"
 #include "audio_workspace_internal.h"
 #include "audio_link_internal.h"
 #include "present_internal.h"
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+#include "snd_flycast_pcm16_pause.h"
+#endif
 #include <errno.h>
 #include <stdalign.h>
 #include <string.h>
@@ -23,14 +27,24 @@ struct kosdec_sfd_audio_stream {
     snd_retained_pcm_t *device;
     int16_t *pcm;
     size_t capacity, head, copied;
+    uint64_t discarded_before_submit;
     uint32_t ring, session, sample_rate;
-    uint64_t epoch, gain_request, first_pts;
+    uint64_t epoch, gain_request, pan_request, first_pts;
     int gain_requested, gain_applied;
     uint8_t gain_tl;
+    int8_t pan_requested[2], pan_applied[2];
     unsigned channels;
     int fault;
     bool sealed, started, stopping, gain_enabled, gain_valid, close_pending;
+    bool pan_enabled, pan_valid;
     bool linked, read_ahead, final_record, record_format_checked, has_first_pts;
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    snd_ordinary_pcm16_t *ordinary;
+    int16_t *history, *resume_pcm;
+    uint64_t source_base, local_written, real_end, cut, last_local;
+    uint32_t preroll;
+    bool cut_pending, held, drained_at_cut;
+#endif
     struct kosdec_sfd_audio_stream_status status;
 };
 
@@ -75,6 +89,7 @@ static int fail(struct kosdec_sfd_audio_stream *s, int error) {
         s->fault = error > 0 && error != EAGAIN ? error : EIO;
     invalidate_clock(s);
     s->gain_valid = false;
+    s->pan_valid = false;
     return s->fault;
 }
 
@@ -110,7 +125,8 @@ int sfd_audio_stream_next_record(struct kosdec_sfd_audio_stream *s, uint64_t *an
         return EBUSY;
     if(!s->has_first_pts)
         return EBADMSG;
-    uint64_t frames = s->status.committed_frames + s->status.queued_frames;
+    uint64_t frames = s->status.committed_frames + s->discarded_before_submit +
+        s->status.queued_frames;
     uint64_t whole = frames / s->sample_rate;
     if(whole > (PTS_WRAP / 2 - 1) / PTS_RATE)
         return ERANGE;
@@ -161,7 +177,8 @@ int kosdec_sfd_audio_stream_decode(struct kosdec_sfd_audio_stream *s) {
         s->record_format_checked = true;
     }
     if(r.frames) {
-        if(r.frames > UINT64_MAX - s->status.committed_frames - s->status.queued_frames)
+        if(r.frames > UINT64_MAX - s->status.committed_frames - s->discarded_before_submit -
+           s->status.queued_frames)
             return fail(s, EOVERFLOW);
         size_t tail = advance(s, s->status.queued_frames);
         size_t first = s->capacity - tail;
@@ -174,6 +191,23 @@ int kosdec_sfd_audio_stream_decode(struct kosdec_sfd_audio_stream *s) {
     }
     s->status.codec_end = r.status == KOSDEC_ADX_DONE;
     return !r.frames && r.status != KOSDEC_ADX_MORE && !s->status.codec_end ? EAGAIN : 0;
+}
+
+static void copy_fifo(const struct kosdec_sfd_audio_stream *s, int16_t *pcm,
+    size_t offset, size_t frames) {
+    size_t head = advance(s, offset);
+    size_t first = s->capacity - head;
+    if(first > frames)
+        first = frames;
+    const size_t stride = s->channels;
+    memcpy(pcm, s->pcm + head * stride, first * stride * sizeof(*pcm));
+    memcpy(pcm + first * stride, s->pcm, (frames - first) * stride * sizeof(*pcm));
+}
+
+static void consume_fifo(struct kosdec_sfd_audio_stream *s, size_t frames) {
+    s->head = advance(s, frames);
+    s->status.queued_frames -= frames;
+    s->status.committed_frames += frames;
 }
 
 static int fill(void *context, int16_t *pcm, uint32_t frames,
@@ -190,13 +224,7 @@ static int fill(void *context, int16_t *pcm, uint32_t frames,
 
     unsigned n = 0;
     if(real) {
-        size_t head = advance(s, s->copied);
-        size_t first = s->capacity - head;
-        if(first > real)
-            first = real;
-        size_t stride = s->channels;
-        memcpy(pcm, s->pcm + head * stride, first * stride * sizeof(*pcm));
-        memcpy(pcm + first * stride, s->pcm, (real - first) * stride * sizeof(*pcm));
+        copy_fifo(s, pcm, s->copied, real);
         spans[n++] = (snd_retained_pcm_span_t) {
             .generation = SOURCE_GENERATION, .first_frame = s->status.committed_frames + s->copied,
             .frames = real, .kind = SND_RETAINED_PCM_SOURCE
@@ -212,9 +240,7 @@ static int fill(void *context, int16_t *pcm, uint32_t frames,
 }
 
 static int commit_fill(struct kosdec_sfd_audio_stream *s) {
-    s->head = advance(s, s->copied);
-    s->status.queued_frames -= s->copied;
-    s->status.committed_frames += s->copied;
+    consume_fifo(s, s->copied);
     s->copied = 0;
     if(!s->sealed && final_audio(s) && !s->status.queued_frames) {
         if(snd_retained_pcm_seal(s->device, SOURCE_GENERATION, s->status.committed_frames) < 0)
@@ -254,8 +280,11 @@ int kosdec_sfd_audio_stream_enable_gain(struct kosdec_sfd_audio_stream *s) {
         return EINVAL;
     if(s->device || s->stopping || s->fault)
         return EBUSY;
-    if((s->ring != 8192 && s->ring != 20480) ||
-       (s->channels && s->channels != 1))
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    if(s->history)
+        return ENOTSUP;
+#endif
+    if(s->ring != 20480 && (s->ring != 8192 || s->channels > 1))
         return ENOTSUP;
     s->gain_enabled = true;
     return 0;
@@ -270,7 +299,7 @@ bool kosdec_sfd_audio_stream_get_applied_volume(const struct kosdec_sfd_audio_st
 }
 
 static int begin_gain(struct kosdec_sfd_audio_stream *s) {
-    if(!s->gain_enabled || s->gain_request || !s->status.clock_valid ||
+    if(!s->gain_enabled || s->gain_request || s->pan_request || !s->status.clock_valid ||
        s->status.source_output_end)
         return 0;
     int requested;
@@ -303,17 +332,360 @@ static int settle_gain(struct kosdec_sfd_audio_stream *s) {
     if(gain.state == SND_RETAINED_GAIN_FAILED)
         return gain.error ? gain.error : EIO;
     uint8_t tl = legacy_gain_tl(s->gain_requested);
+    bool stereo = s->channels == 2;
+    unsigned mask = SND_RETAINED_GAIN_LEFT | (stereo ? SND_RETAINED_GAIN_RIGHT : 0);
+    uint8_t right_tl = stereo ? tl : 0;
     if(gain.state != SND_RETAINED_GAIN_APPLIED || gain.error ||
-       gain.admitted != SND_RETAINED_GAIN_LEFT ||
-       gain.applied != SND_RETAINED_GAIN_LEFT ||
-       gain.acknowledged != SND_RETAINED_GAIN_LEFT || gain.rejected || gain.unknown ||
+       gain.admitted != mask || gain.applied != mask || gain.acknowledged != mask ||
+       gain.rejected || gain.unknown ||
        gain.requested_tl[0] != tl || gain.acknowledged_tl[0] != tl ||
-       gain.requested_tl[1] || gain.acknowledged_tl[1])
+       gain.requested_tl[1] != right_tl || gain.acknowledged_tl[1] != right_tl)
         return EPROTO;
     s->gain_request = 0;
     s->gain_tl = tl;
     s->gain_applied = s->gain_requested;
     return 0;
+}
+
+int kosdec_sfd_audio_stream_enable_pan(struct kosdec_sfd_audio_stream *s) {
+    if(!s)
+        return EINVAL;
+    if(s->device || s->stopping || s->fault)
+        return EBUSY;
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    if(s->history)
+        return ENOTSUP;
+#endif
+    if(s->ring != 20480 && (s->ring != 8192 || s->channels > 1))
+        return ENOTSUP;
+    s->pan_enabled = true;
+    return 0;
+}
+
+bool kosdec_sfd_audio_stream_get_applied_pan(const struct kosdec_sfd_audio_stream *s,
+    unsigned channel, int *pan) {
+    if(!s || !s->pan_valid || channel >= s->channels || !pan)
+        return false;
+    *pan = s->pan_applied[channel];
+    return true;
+}
+
+/* Final device values for the 31 clamped title requests. */
+static uint8_t pan_register_value(int pan) {
+    static const uint8_t by_request[31] = {
+        31, 31, 31, 31, 31, 31, 31, 31, 26, 22, 20, 19, 18, 0, 0,
+        0,
+        0, 1, 2, 3, 4, 6, 11, 15, 15, 15, 15, 15, 15, 15, 15
+    };
+    return by_request[pan + 15];
+}
+
+static int get_pan(const struct kosdec_sfd_audio_stream *s,
+    struct kosdec_sfd_audio_output *settings) {
+    return kosdec_sfd_audio_get_requested_output(s->audio, settings) &&
+        settings->channels == s->channels ? 0 : EPROTO;
+}
+
+static int begin_pan(struct kosdec_sfd_audio_stream *s) {
+    if(!s->pan_enabled || s->pan_request || s->gain_request || !s->status.clock_valid ||
+       s->status.source_output_end)
+        return 0;
+
+    struct kosdec_sfd_audio_output settings;
+    int error = get_pan(s, &settings);
+    if(error)
+        return error;
+    uint8_t left = pan_register_value(settings.pan[0]);
+    uint8_t right = pan_register_value(settings.pan[1]);
+    if(left == pan_register_value(s->pan_applied[0]) &&
+       right == pan_register_value(s->pan_applied[1])) {
+        memcpy(s->pan_applied, settings.pan, sizeof(s->pan_applied));
+        return 0;
+    }
+    if(snd_retained_pcm_pan_begin(s->device, left, right, &s->pan_request) < 0)
+        return errno == EAGAIN ? 0 : (errno ? errno : EIO);
+    memcpy(s->pan_requested, settings.pan, sizeof(s->pan_requested));
+    return 0;
+}
+
+static int settle_pan(struct kosdec_sfd_audio_stream *s) {
+    if(!s->pan_request)
+        return 0;
+    snd_retained_pan_status_t pan;
+    if(snd_retained_pcm_pan_status(s->device, s->pan_request, &pan) < 0)
+        return errno ? errno : EIO;
+    if(pan.epoch != s->epoch || pan.session != s->session ||
+       pan.request != s->pan_request)
+        return ESTALE;
+    if(pan.state == SND_RETAINED_PAN_PENDING)
+        return 0;
+    if(pan.state == SND_RETAINED_PAN_FAILED)
+        return pan.error ? pan.error : EIO;
+    unsigned mask = SND_RETAINED_PAN_LEFT | (s->channels == 2 ? SND_RETAINED_PAN_RIGHT : 0);
+    uint8_t left = pan_register_value(s->pan_requested[0]);
+    uint8_t right = pan_register_value(s->pan_requested[1]);
+    if(pan.state != SND_RETAINED_PAN_APPLIED || pan.error ||
+       pan.admitted != mask || pan.applied != mask || pan.acknowledged != mask ||
+       pan.rejected || pan.unknown ||
+       pan.requested_pan[0] != left || pan.acknowledged_pan[0] != left ||
+       pan.requested_pan[1] != right || pan.acknowledged_pan[1] != right)
+        return EPROTO;
+    s->pan_request = 0;
+    memcpy(s->pan_applied, s->pan_requested, sizeof(s->pan_applied));
+    return 0;
+}
+
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+static int ordinary_fill(void *context, int16_t *pcm, uint32_t frames) {
+    struct kosdec_sfd_audio_stream *s = context;
+    size_t real = s->status.queued_frames - s->copied;
+    if(frames != s->ring / 2 || (real < frames && !final_audio(s))) {
+        errno = frames != s->ring / 2 ? EPROTO : EPIPE;
+        return -1;
+    }
+    if(real > frames)
+        real = frames;
+    if(real) {
+        copy_fifo(s, pcm, s->copied, real);
+        size_t index = (size_t)(s->local_written % s->ring);
+        memcpy(s->history + index * s->channels, pcm, real * s->channels * sizeof(*pcm));
+        s->real_end = s->local_written + real;
+    }
+    s->copied += real;
+    s->local_written += frames;
+    return (int)real;
+}
+
+static int ordinary_observe(struct kosdec_sfd_audio_stream *s, uint64_t local) {
+    if(local < s->last_local || local > s->local_written)
+        return fail(s, EPROTO);
+    s->last_local = local;
+    uint64_t real = local < s->real_end ? local : s->real_end;
+    s->status.source_frames = s->source_base + (real > s->preroll ? real - s->preroll : 0);
+    s->status.source_output_end = final_audio(s) && !s->status.queued_frames &&
+        local >= s->real_end && !s->held;
+    s->status.clock_valid = true;
+    if(s->present)
+        (void)kosdec_sfd_present_observe(s->present, true, s->status.source_frames);
+    return 0;
+}
+
+static int ordinary_status(struct kosdec_sfd_audio_stream *s, uint64_t *local) {
+    snd_ordinary_pcm16_status_t state;
+    if(snd_ordinary_pcm16_status(s->ordinary, &state) < 0)
+        return fail(s, errno);
+    if(state.error || state.committed_frames != s->local_written)
+        return fail(s, state.error ? state.error : EPROTO);
+    *local = s->channels == 2 && state.frames[1] < state.frames[0] ? state.frames[1] : state.frames[0];
+    return 0;
+}
+
+static int ordinary_start(struct kosdec_sfd_audio_stream *s) {
+    if(s->sample_rate != 44100)
+        return fail(s, ENOTSUP);
+    snd_stream_config_t config;
+    if(snd_stream_config_init(&config) < 0)
+        return fail(s, errno);
+    config.channels = s->channels;
+    config.sample_rate = s->sample_rate;
+    if(s->channels == 2) {
+        config.channel[0].pan = 0;
+        config.channel[1].pan = 255;
+    }
+    if(snd_ordinary_pcm16_open(&s->ordinary, &config, s->ring, ordinary_fill, s) < 0)
+        return fail(s, errno);
+    s->close_pending = true;
+    if(snd_flycast_pcm16_pause_enable(s->ordinary) < 0)
+        return fail(s, errno);
+    s->close_pending = false;
+    if(snd_ordinary_pcm16_start(s->ordinary) < 0)
+        return fail(s, errno);
+    consume_fifo(s, s->copied);
+    s->copied = 0;
+    uint64_t local;
+    int error = ordinary_status(s, &local);
+    if(error)
+        return error;
+    if(s->present && !sfd_present_start_audio(s->present, s->first_pts, s->sample_rate))
+        return fail(s, EBUSY);
+    s->started = true;
+    return ordinary_observe(s, local);
+}
+
+static int ordinary_poll(struct kosdec_sfd_audio_stream *s) {
+    if(s->drained_at_cut) {
+        if(s->present)
+            (void)kosdec_sfd_present_observe(s->present, true, s->status.source_frames);
+        return 0;
+    }
+    if(s->cut_pending || s->held)
+        return 0;
+    if(s->status.queued_frames < s->ring / 2 && !final_audio(s))
+        return EAGAIN;
+    if(snd_ordinary_pcm16_poll(s->ordinary) < 0)
+        return fail(s, errno);
+    consume_fifo(s, s->copied);
+    s->copied = 0;
+    uint64_t local;
+    const int error = ordinary_status(s, &local);
+    return error ? error : ordinary_observe(s, local);
+}
+
+static int ordinary_pause(struct kosdec_sfd_audio_stream *s, uint32_t timeout) {
+    const uint32_t prefill = s->ring - SND_FLYCAST_PCM16_PAUSE_PREROLL;
+    if(!s->cut_pending &&
+       (s->last_local < s->preroll || s->last_local >= s->real_end ||
+        s->real_end - s->last_local > prefill ||
+        (!final_audio(s) && s->status.queued_frames < prefill)))
+        return EAGAIN;
+    uint64_t cut;
+    if(snd_flycast_pcm16_pause(s->ordinary, timeout, &cut) < 0) {
+        if(errno == ETIMEDOUT) {
+            s->cut_pending = true;
+            return ETIMEDOUT;
+        }
+        return errno == EAGAIN ? EAGAIN : fail(s, errno);
+    }
+    if(cut < s->last_local || cut > s->local_written ||
+       s->local_written - cut > s->ring ||
+       (cut < s->real_end && s->real_end - cut > prefill))
+        return fail(s, EPROTO);
+    s->cut = cut;
+    s->held = true;
+    s->cut_pending = false;
+    return ordinary_observe(s, cut);
+}
+
+static int ordinary_resume(struct kosdec_sfd_audio_stream *s) {
+    const unsigned stride = s->channels;
+    const uint32_t lead = SND_FLYCAST_PCM16_PAUSE_PREROLL;
+    const size_t prefill = s->ring - lead;
+    const size_t survivor = s->cut < s->real_end ? s->real_end - s->cut : 0;
+    size_t continuation = prefill - survivor;
+    if(continuation > s->status.queued_frames) {
+        if(!final_audio(s))
+            return EAGAIN;
+        continuation = s->status.queued_frames;
+    }
+    const size_t real = survivor + continuation;
+    if(!real) {
+        s->held = false;
+        s->drained_at_cut = true;
+        s->status.source_output_end = true;
+        return 0;
+    }
+
+    size_t index = (size_t)(s->cut % s->ring);
+    size_t first = s->ring - index;
+    if(first > survivor)
+        first = survivor;
+    memcpy(s->resume_pcm, s->history + index * stride, first * stride * sizeof(int16_t));
+    memcpy(s->resume_pcm + first * stride, s->history,
+        (survivor - first) * stride * sizeof(int16_t));
+    copy_fifo(s, s->resume_pcm + survivor * stride, 0, continuation);
+    memset(s->resume_pcm + real * stride, 0, (prefill - real) * stride * sizeof(int16_t));
+    if(snd_flycast_pcm16_resume(s->ordinary, s->resume_pcm, prefill) < 0)
+        return fail(s, errno);
+
+    memcpy(s->history + lead * stride, s->resume_pcm, real * stride * sizeof(int16_t));
+    consume_fifo(s, continuation);
+    s->source_base = s->status.source_frames;
+    s->last_local = 0;
+    s->preroll = lead;
+    s->real_end = lead + real;
+    s->local_written = s->ring;
+    s->held = false;
+    return 0;
+}
+#endif
+
+int kosdec_sfd_audio_stream_enable_flycast_pause(struct kosdec_sfd_audio_stream *s,
+    int16_t *scratch, size_t samples) {
+    if(!s || !scratch || (uintptr_t)scratch % alignof(int16_t))
+        return EINVAL;
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    if(s->device || s->ordinary || s->stopping || s->fault)
+        return EBUSY;
+    if(s->ring != SND_FLYCAST_PCM16_PAUSE_RING || s->gain_enabled || s->pan_enabled)
+        return ENOTSUP;
+    if(samples < 4u * s->ring)
+        return ENOSPC;
+    uintptr_t journal = (uintptr_t)scratch, fifo = (uintptr_t)s->pcm;
+    if(journal <= fifo ? fifo - journal < 4u * s->ring * sizeof(*scratch) :
+       journal - fifo < s->capacity * 2 * sizeof(*s->pcm))
+        return EINVAL;
+    s->history = scratch;
+    s->resume_pcm = scratch + 2u * s->ring;
+    return 0;
+#else
+    (void)samples;
+    return ENOTSUP;
+#endif
+}
+
+int sfd_audio_stream_pause(struct kosdec_sfd_audio_stream *s, bool paused, uint32_t timeout,
+    int *fault) {
+    *fault = 0;
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    if(!timeout)
+        return EINVAL;
+    if(!s->ordinary || !s->started || s->drained_at_cut)
+        return ENOTSUP;
+    if(s->fault) {
+        *fault = s->fault;
+        return s->fault;
+    }
+    if(s->stopping)
+        return ECANCELED;
+    if(s->cut_pending && !paused)
+        return EBUSY;
+    if(!s->cut_pending && s->held == paused)
+        return 0;
+    int result = paused ? ordinary_pause(s, timeout) : ordinary_resume(s);
+    *fault = s->fault;
+    return result;
+#else
+    (void)s;
+    (void)paused;
+    (void)timeout;
+    return ENOTSUP;
+#endif
+}
+
+bool sfd_audio_stream_can_step(const struct kosdec_sfd_audio_stream *s, uint32_t frames) {
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    if(!s->held || s->cut_pending || s->stopping || s->fault || !frames)
+        return false;
+    uint64_t unread = (s->cut < s->real_end ? s->real_end - s->cut : 0) +
+        s->status.queued_frames;
+    return unread >= frames && (final_audio(s) ||
+        unread - frames >= s->ring - SND_FLYCAST_PCM16_PAUSE_PREROLL);
+#else
+    (void)s;
+    (void)frames;
+    return false;
+#endif
+}
+
+/* The playback owner has reserved this interval while decoder and device
+   are held. The presentation receipt is the sole commit point. */
+void sfd_audio_stream_commit_step(void *context, uint32_t frames) {
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    struct kosdec_sfd_audio_stream *s = context;
+    uint64_t submitted = s->cut < s->real_end ? s->real_end - s->cut : 0;
+    if(submitted > frames)
+        submitted = frames;
+    size_t queued = frames - (size_t)submitted;
+    s->cut += submitted;
+    s->head = advance(s, queued);
+    s->status.queued_frames -= queued;
+    s->discarded_before_submit += queued;
+    s->status.source_frames += frames;
+    s->status.discarded_frames += frames;
+#else
+    (void)context;
+    (void)frames;
+#endif
 }
 
 int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
@@ -330,16 +702,30 @@ int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
 
     if(!s->sample_rate || (s->present && !s->has_first_pts))
         return fail(s, EINVAL);
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    if(s->ordinary)
+        return EBUSY;
+    if(s->history)
+        return ordinary_start(s);
+#endif
+    if((s->gain_enabled || s->pan_enabled) &&
+       (s->sample_rate != 44100 || (s->channels == 2 && s->ring != 20480)))
+        return fail(s, ENOTSUP);
     int volume = 0;
-    if(s->gain_enabled) {
-        if(s->channels != 1 || s->sample_rate != 44100)
-            return fail(s, ENOTSUP);
-        if(!kosdec_sfd_audio_get_volume(s->audio, &volume))
-            return fail(s, EPROTO);
-    }
+    if(s->gain_enabled && !kosdec_sfd_audio_get_volume(s->audio, &volume))
+        return fail(s, EPROTO);
+    struct kosdec_sfd_audio_output settings;
+    if(s->pan_enabled && get_pan(s, &settings))
+        return fail(s, EPROTO);
     if(snd_retained_pcm_open(&s->device, s->channels, s->sample_rate, s->ring,
         fill, s) < 0)
         return errno ? errno : EIO;
+    if(s->pan_enabled &&
+       snd_retained_pcm_stage_pan(s->device, pan_register_value(settings.pan[0]),
+           pan_register_value(settings.pan[1])) < 0) {
+        s->close_pending = true;
+        return fail(s, errno);
+    }
     uint8_t tl = s->gain_enabled ? legacy_gain_tl(volume) : 0;
     int started = s->gain_enabled ? snd_retained_pcm_start_with_tl(s->device, tl, tl) :
         snd_retained_pcm_start(s->device);
@@ -366,6 +752,10 @@ int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
         s->gain_applied = volume;
         s->gain_valid = true;
     }
+    if(!s->fault && s->pan_enabled) {
+        memcpy(s->pan_applied, settings.pan, sizeof(s->pan_applied));
+        s->pan_valid = true;
+    }
     return error == EAGAIN && !s->fault ? 0 : error;
 }
 
@@ -378,6 +768,10 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
         return s->fault;
     if(!s->started)
         return EINVAL;
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    if(s->ordinary)
+        return ordinary_poll(s);
+#endif
 
     snd_retained_pcm_snapshot_t clock;
     if(s->read_ahead && !final_audio(s) && s->status.queued_frames < s->ring / 2) {
@@ -393,6 +787,8 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
     }
 
     int error = begin_gain(s);
+    if(!error)
+        error = begin_pan(s);
     if(error)
         return fail(s, error);
     int retry = 0;
@@ -409,6 +805,8 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
         SOURCE_GENERATION : 0, &clock) < 0)
         return fail(s, errno);
     error = settle_gain(s);
+    if(!error)
+        error = settle_pan(s);
     if(error)
         return fail(s, error);
     error = observe(s, &clock);
@@ -429,6 +827,17 @@ int kosdec_sfd_audio_stream_stop(struct kosdec_sfd_audio_stream *s, uint32_t tim
     s->stopping = true;
     invalidate_clock(s);
     s->gain_valid = false;
+    s->pan_valid = false;
+#ifdef MEDIA_SFD_FLYCAST_PAUSE
+    if(s->ordinary) {
+        const int result = s->close_pending ? snd_ordinary_pcm16_close(s->ordinary) :
+            snd_ordinary_pcm16_stop(s->ordinary, timeout);
+        if(result < 0)
+            return errno ? errno : EIO;
+        s->ordinary = NULL;
+        return 0;
+    }
+#endif
     if(s->close_pending) {
         if(snd_retained_pcm_close(s->device) == 0)
             s->device = NULL;

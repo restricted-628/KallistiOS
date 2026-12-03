@@ -1,5 +1,5 @@
 /* Copyright (C) 2026 Joseph Black */
-/* Optional Sofdec C0-to-ADX PCM adapter. Link this consumer with libADX. */
+/* Optional Sofdec audio-to-ADX PCM adapter. Link this consumer with libADX. */
 #ifndef KOSDEC_SFD_AUDIO_H
 #define KOSDEC_SFD_AUDIO_H
 #include <kosdec/sfd.h>
@@ -28,15 +28,15 @@ size_t kosdec_sfd_audio_workspace_alignment(void);
 struct kosdec_sfd_audio *kosdec_sfd_audio_init(void *workspace, size_t workspace_bytes,
     uint8_t *coded, size_t coded_bytes);
 
-/* Submit a C0 event from the title, or an accurately described suffix of
+/* Submit an event for the selected audio track from the title, or an accurately described suffix of
    that event. OK may be short. While the ring is full, read PCM before
    retrying. Advance data, bytes and offset by consumed before retrying.
    Release the title's event after all its bytes have been accepted. After
-   ADX DONE, further C0 bytes are consumed as mux suffix without copying. */
+   ADX DONE, further bytes for that track are consumed as mux suffix without copying. */
 enum kosdec_adx_joint_status kosdec_sfd_audio_write(struct kosdec_sfd_audio *audio,
     const struct kosdec_sfd_packet *packet, size_t *consumed);
 
-/* Seal after the last C0 event. A missing end record reports truncation
+/* Seal after the last event for that track. A missing end record reports truncation
    through read. The end of the ADX record can precede program EOF. */
 enum kosdec_adx_joint_status kosdec_sfd_audio_finish(struct kosdec_sfd_audio *audio);
 
@@ -46,7 +46,7 @@ struct kosdec_adx_joint_read_result kosdec_sfd_audio_read(struct kosdec_sfd_audi
     int16_t *pcm, size_t frames);
 
 /* Returns ADX DONE when metadata is available. The first PTS is recorded
-   only if the first nonempty C0 submission begins a packet carrying PTS.
+   only if the first nonempty audio submission begins a packet carrying PTS.
    This is source timing, independent of a device playback cursor. */
 enum kosdec_adx_status kosdec_sfd_audio_get_info(const struct kosdec_sfd_audio *audio,
     struct kosdec_sfd_audio_info *info);

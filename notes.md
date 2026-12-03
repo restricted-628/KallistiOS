@@ -20,10 +20,12 @@ upstream command-layout cache is not adopted: its posting path does not
 perform the fork's validation and capacity check. Caller-provided thread
 stacks of unspecified size still fail with `EINVAL` before allocation.
 
-**Movie playback (2026-11-28):** Keep libSFD independently buildable. Video-only
+**Movie playback (updated 2026-12-02):** Keep libSFD independently buildable. Video-only
 clients need not link libADX; applications that use synchronized audio opt in.
 Count a requested device setting as applied only after the backend confirms
-it. The current checkpoint does not establish end-to-end movie readiness.
+it. Commit a synchronized frame step on its display receipt. Standalone
+libMP2 returns PCM to its caller; it is not an implicit libSFD audio backend.
+The current checkpoint does not establish end-to-end movie readiness.
 
 ## D01 — Development and contribution boundaries
 

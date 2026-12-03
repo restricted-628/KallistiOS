@@ -1,9 +1,10 @@
 /* Copyright (C) 2026 Joseph Black */
-/* One native ADX record in a Sofdec C0 stream. This object is opt-in at link time. */
+/* One native ADX record in a Sofdec audio stream. This object is opt-in at link time. */
 #include <kosdec/sfd_audio.h>
 
 #include "audio_workspace_internal.h"
 #include "audio_link_internal.h"
+#include "demux_internal.h"
 #include <errno.h>
 #include <stdalign.h>
 #include <string.h>
@@ -20,7 +21,7 @@ struct kosdec_sfd_audio {
     int output_fault;
     int16_t tenths_db;
     int8_t pan[2];
-    uint8_t linked_channels;
+    uint8_t linked_channels, stream_id;
     bool joint_open, reader_open, sealed, began, has_first_pts;
 };
 
@@ -97,7 +98,8 @@ enum kosdec_adx_joint_status kosdec_sfd_audio_write(struct kosdec_sfd_audio *a,
     if(!consumed)
         return KOSDEC_ADX_JOINT_BAD_ARGUMENT;
     *consumed = 0;
-    if(!a || !a->reader_open || !p || p->stream_id != 0xc0 ||
+    if(!a || !a->reader_open || !p || !sfd_audio_stream_id(p->stream_id) ||
+       (a->stream_id && a->stream_id != p->stream_id) ||
        p->offset > p->payload_bytes || p->bytes > (size_t)(p->payload_bytes - p->offset) ||
        (!p->data && p->bytes))
         return KOSDEC_ADX_JOINT_BAD_ARGUMENT;
@@ -129,6 +131,7 @@ enum kosdec_adx_joint_status kosdec_sfd_audio_write(struct kosdec_sfd_audio *a,
     a->free_chunk = (struct kosdec_adx_chunk){0};
     *consumed = bytes;
     if(!a->began) {
+        a->stream_id = p->stream_id;
         a->began = true;
         a->has_first_pts = !p->offset && p->has_pts;
         if(a->has_first_pts)

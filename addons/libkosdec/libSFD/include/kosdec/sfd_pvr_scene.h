@@ -9,6 +9,14 @@
 extern "C" {
 #endif
 
+struct kosdec_sfd_pvr_scene;
+
+/* Read the count of consecutive equal nonzero picture selections across
+   titles sharing this buffered renderer. Selecting zero resets the count;
+   selecting a different nonzero index leaves it unchanged. The uint32_t
+   count can wrap. Query on the same serialized owner as scene service. */
+uint32_t kosdec_sfd_pvr_scene_get_repeat_count(const struct kosdec_sfd_pvr_scene *scene);
+
 enum kosdec_sfd_blend {
     KOSDEC_SFD_BLEND_OPAQUE,
     KOSDEC_SFD_BLEND_TRANSLUCENT,
@@ -33,6 +41,8 @@ struct kosdec_sfd_pvr_scene {
     struct kosdec_sfd_pvr_slot *pending[KOSDEC_SFD_PRESENT_DRAW_SLOTS];
     struct kosdec_sfd_pvr_slot *sampled[KOSDEC_SFD_PRESENT_DRAW_SLOTS];
     size_t count, sample_count;
+    size_t last_picture_index;
+    uint32_t repeat_count;
     bool open, finishing;
     bool luma_enabled;
     uint8_t luma_bank;
