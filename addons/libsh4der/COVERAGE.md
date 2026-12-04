@@ -391,3 +391,10 @@ These native fixtures use original geometry/data and the pinned dependencies.
 Rebuild the addon and consumers together after changes to public PVR context
 layout or strip defaults; old ELF evidence does not validate a different base.
 No upstream competing GPU lifecycle backend is linked.
+
+The scene adapter connects palette lighting and PSM visibility to Compact's
+model-indexed vertex callback. Impact quads use the caller's KOS geometry sink
+with SQ record packing. The scene example shares the shaken camera with
+view culling, Compact projection and particles, and samples a generation-pinned
+atlas. Its RTT checks cover shadow, impact and shake changes and the entire
+image after relocation.

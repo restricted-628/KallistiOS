@@ -46,3 +46,13 @@ dreamcast:
 clean:
 	$(RM) $(TARGET) spotlight-oracle spotlight-oracle.elf routed-lighting-test routed-lighting-test.elf cooked-foot.actual.h sh4der-compact-test.elf sh4der-foot-test.elf
 include ../Makefile.sh4zam-state
+
+.PHONY: scene-test clean-scene
+test: scene-test
+scene-test: scene-oracle
+	./scene-oracle
+scene-oracle: scene-test.c ../../addons/libsh4der/kos/scene.c ../../addons/include/sh4der_kos_scene.h sh4zam-state.o sh4zam-matrix.o
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(filter %.c,$^) $(LDLIBS) -o $@
+clean: clean-scene
+clean-scene:
+	$(RM) scene-oracle

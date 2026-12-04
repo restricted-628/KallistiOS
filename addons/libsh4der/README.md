@@ -120,3 +120,19 @@ plan and `sh4der_kos_spotlight_vertex` to `pvr_chunk_model_cache_draw_emit`.
 Distance and angular falloff modulate authored base RGB. The callback uses the
 resolved position and normal in the light's space, and preserves all other
 packet fields. See the [moving room example](../../examples/dreamcast/pvr/chunk_spotlight/).
+
+## Shadowed Compact receivers and impact particles
+
+Use `<sh4der_kos_scene.h>` for palette-lit receivers, impact particles and camera shake.
+Prepare receiver RGB once per changed light, pose or shadow map using world-space positions.
+Bake fixed colours, bounds and the impact atlas on the host when the asset is static.
+The Compact vertex callback replaces base RGB and preserves authored alpha, offset colour and UVs.
+Build the culling planes from the same camera used for the draw. Apply impact shake to a fresh
+camera copy each frame so translation and roll do not accumulate.
+
+The [scene example](../../examples/dreamcast/pvr/sh4der_scene/) compares a shadowed receiver,
+impact particles and shake in a render target before displaying the live scene. A triggers a
+bullet impact, B triggers a rocket impact and Start exits. The atlas occupies a movable texture
+slot. The renderer pins it for each sampled scene, caches the three blend headers by generation,
+and retires the matching ticket before relocation. SQ-format particle records go through the
+selected KOS geometry sink. The application owns list ordering, submission and presentation.
