@@ -103,18 +103,22 @@ static size_t split(const float *features, const uint16_t *weights,
         const float *v=features+16*p[cut-1].id;
         unsigned weight=weights[p[cut-1].id];
         left_pop+=weight;
-        double l2=0.,r2=0.;
+        double l2=0.,r2=0., point_ss=0.;
         for (unsigned j=0;j<dim;++j) {
-            left[j]+=(double)v[j]*weight; left_ss+=(double)v[j]*v[j]*weight;
+            left[j]+=(double)v[j]*weight;
+            point_ss+=(double)v[j]*v[j];
             l2+=left[j]*left[j];
             double r=all[j]-left[j];
             r2+=r*r;
         }
+        /* The partition fit stores each vector's squared norm at
+         * binary32 precision before moving it between the regions. */
+        left_ss+=(double)(float)point_ss*weight;
         double l=fmax(0.,left_ss-l2/left_pop);
         double r=fmax(0.,ss-left_ss-r2/(population-left_pop));
         if (l+r<best_error) {
             best=cut; best_error=l+r;
-            errors[0]=l; errors[1]=r;
+            errors[0]=(float)l; errors[1]=(float)r;
         }
     }
     return best;
@@ -188,7 +192,6 @@ static void legacy_yuv422(uint8_t v[16]) {
         for (unsigned i=0;i<2;++i) {
             v[at+4*i]=(uint8_t)((55*r[i]+110*g[i]+22*b[i])*inv+.5);
             v[at+4*i+2]=0;
-            v[at+4*i+3]=255;
         }
     }
 }
@@ -221,13 +224,124 @@ static void diffuse(const uint8_t sample[16], const uint8_t center[16],
     }
 }
 
-int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
+static uint8_t block_group(const uint8_t v[16], vq_groups_t groups) {
+    unsigned most=0;
+    uint8_t winner=255;
+    for (unsigned i=0;i<4;++i) {
+        uint8_t id=v[4*i+3];
+        unsigned hits=0;
+        for (unsigned j=0;j<4;++j)
+            hits+=v[4*j+3]==id;
+        if (hits==4) return id;
+        if (groups==VQ_GROUP_MIXED) return 255;
+        if (hits>most || (hits==most && id<winner)) { most=hits; winner=id; }
+    }
+    return winner;
+}
+
+static void order_groups(uint8_t *book, uint8_t *indices, size_t n, unsigned k,
+                         const uint8_t group[256], uint16_t counts[256]) {
+    unsigned next[256]={0};
+    uint8_t copy[256*16], remap[256];
+    memset(counts,0,256*sizeof(*counts));
+    for (unsigned i=0;i<k;++i) ++counts[group[i]];
+    for (unsigned i=1;i<256;++i) next[i]=next[i-1]+counts[i-1];
+    for (unsigned i=0;i<k;++i) {
+        unsigned dst=next[group[i]]++;
+        remap[i]=(uint8_t)dst;
+        memcpy(copy+16*dst,book+16*i,16);
+    }
+    memcpy(book,copy,16*k);
+    for (size_t i=0;i<n;++i) indices[i]=remap[indices[i]];
+}
+
+typedef struct {
+    int child[2], plane[16], cutoff;
+    unsigned code;
+} search_node_t;
+typedef struct { unsigned code, distance; } neighbor_t;
+
+static void prepare_search(search_node_t *nodes, int id,
+                            const uint8_t *book, uint8_t center[16]) {
+    search_node_t *node=nodes+id;
+    if (node->child[0]<0) {
+        memcpy(center,book+16*node->code,16);
+        return;
+    }
+    uint8_t l[16],r[16];
+    prepare_search(nodes,node->child[0],book,l);
+    prepare_search(nodes,node->child[1],book,r);
+    int sum=0;
+    bool different=false;
+    for (unsigned i=0;i<16;++i) {
+        node->plane[i]=(int)l[i]-r[i];
+        sum+=node->plane[i]*(l[i]+r[i]);
+        different|=l[i]!=r[i];
+        center[i]=(l[i]+r[i]+1)/2;
+    }
+    node->cutoff=sum/2;
+    if (different) {
+        int old=node->child[0]; node->child[0]=node->child[1]; node->child[1]=old;
+    }
+}
+
+static unsigned vector_sse(const uint8_t *a, const uint8_t *b, unsigned n) {
+    unsigned sum=0;
+    for (unsigned i=0;i<n;++i) {
+        int d=(int)a[i]-b[i]; sum+=d*d;
+    }
+    return sum;
+}
+
+static int compare_neighbors(const void *a, const void *b) {
+    const neighbor_t *l=a,*r=b;
+    if (l->distance!=r->distance)
+        return l->distance<r->distance?-1:1;
+    return (int)l->code-(int)r->code;
+}
+
+static unsigned search_grouped(const search_node_t *node, const uint8_t *sample,
+                               const uint8_t *book, const neighbor_t *links,
+                               unsigned count, unsigned *distance) {
+    const search_node_t *tree=node;
+    while (node->child[0]>=0) {
+        int dot=0;
+        for (unsigned i=0;i<16;++i) dot+=node->plane[i]*sample[i];
+        node=tree+node->child[dot>node->cutoff];
+    }
+    unsigned winner=node->code;
+    unsigned best=vector_sse(sample,book+16*winner,16);
+    bool seen[256]={0};
+    seen[winner]=true;
+    unsigned j=0;
+    while (j+1<count) {
+        const neighbor_t edge=links[winner*(count-1)+j];
+        /* The legacy search starts in the partition tree, then uses
+         * the squared triangle bound with the group surcharge in the
+         * neighbor ordering only. The sample error is unsurcharged. */
+        if (4*best<=edge.distance)
+            break;
+        if (seen[edge.code]) { ++j; continue; }
+        seen[edge.code]=true;
+        unsigned score=vector_sse(sample,book+16*edge.code,16);
+        if (score<best) {
+            winner=edge.code; best=score; j=0;
+        } else {
+            ++j;
+        }
+    }
+    *distance=best;
+    return winner;
+}
+
+static int train_chain(const uint8_t *points, unsigned w, unsigned h,
                           unsigned levels, unsigned entries, vq_format_t format,
                           vq_metric_t metric, unsigned dither, uint8_t *book, uint8_t *indices,
-                          vq_legacy_stats_t *stats) {
+                          vq_legacy_stats_t *stats, vq_groups_t groups, uint16_t *group_counts) {
     if (!points || !book || !indices || !w || !h || w>1024 || h>1024 || !entries ||
         entries>256 || (unsigned)format>VQ_YUV422 ||
-        (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY || dither>2 || !levels || levels>11 ||
+        (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY || dither>2 ||
+        (unsigned)groups>VQ_GROUP_MIXED || (groups && !group_counts) || !levels || levels>11 ||
         (levels>1 && (w!=h || w!=(1u<<(levels-2)))))
         return -EINVAL;
     size_t n=0, counts[11];
@@ -242,15 +356,17 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
     if (reserved)
         --entries;
     const size_t nfit=n-reserved;
-    const unsigned dim=yuv?8:format==VQ_RGB565?12:16;
+    const unsigned colors=yuv?8:format==VQ_RGB565?12:16;
+    const unsigned dim=groups?(yuv?12:16):colors;
     float *features=malloc(n*16*sizeof(*features));
     projection_t *order=malloc(n*sizeof(*order));
     uint16_t *weights=malloc(n*sizeof(*weights));
     uint32_t (*sums)[16]=calloc(entries,sizeof(*sums));
     row_error_t *rows=dither?calloc(2*(w+1),sizeof(*rows)):NULL;
-    uint8_t *converted=yuv?malloc(nfit*16):NULL;
+    bool transform=yuv || groups;
+    uint8_t *converted=transform?malloc(nfit*16):NULL;
     if (!features || !order || !sums || !weights || (dither && !rows) ||
-        (yuv && !converted)) {
+        (transform && !converted)) {
         free(features); free(order); free(sums); free(weights); free(rows); free(converted);
         return -ENOMEM;
     }
@@ -258,17 +374,25 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
      * successively for partition statistics only. */
     for (size_t at=0,l=0;l<levels;++l)
         for (size_t j=0;j<counts[l];++j) weights[at++]=l?1u<<(l-1):1u;
-    const uint8_t *fit_points=yuv?converted:points;
+    const uint8_t *fit_points=transform?converted:points;
     for (size_t i=0;i<nfit;++i) {
         order[i]=(projection_t){.id=i};
         const uint8_t *p=points+16*i;
-        if (yuv) {
+        if (transform) {
             uint8_t *v=converted+16*i;
             memcpy(v,p,16);
-            legacy_yuv422(v);
-            vq_legacy_metric_coordinates(v,metric & VQ_METRIC_FREQUENCY,features+16*i);
-            for (unsigned t=0;t<4;++t)
-                features[16*i+4+t]=v[4*t+1]*(metric & VQ_METRIC_WEIGHTED?.75f:1.f);
+            uint8_t g=groups?block_group(p,groups):255;
+            for (unsigned t=0;t<4;++t) v[4*t+3]=g;
+            if (yuv) {
+                legacy_yuv422(v);
+                vq_legacy_metric_coordinates(v,metric & VQ_METRIC_FREQUENCY,features+16*i);
+                for (unsigned t=0;t<4;++t)
+                    features[16*i+4+t]=v[4*t+1]*(metric & VQ_METRIC_WEIGHTED?.75f:1.f);
+            } else {
+                vq_legacy_metric_coordinates(v,metric,features+16*i);
+            }
+            if (groups)
+                for (unsigned t=0;t<4;++t) features[16*i+dim-4+t]=256.f*g;
         } else if (dim==12) {
             uint8_t opaque[16];
             memcpy(opaque,p,16);
@@ -278,6 +402,8 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
             vq_legacy_metric_coordinates(p,metric,features+16*i);
     }
     partition_t region[256]={{0,nfit,1.}};
+    search_node_t tree[511]={{.child={-1,-1}}};
+    unsigned pnode[256]={0};
     unsigned active=1;
     for (;active<entries;++active) {
         unsigned r=0;
@@ -290,19 +416,53 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
         size_t cut=split(features,weights,order+region[r].start,region[r].n,dim,error);
         region[active]=(partition_t){region[r].start+cut,region[r].n-cut,error[1]};
         region[r].n=cut; region[r].error=error[0];
+        if (groups) {
+            unsigned left=2*active-1, right=2*active;
+            search_node_t *node=tree+pnode[r];
+            node->child[0]=right; node->child[1]=left;
+            tree[left]=(search_node_t){.child={-1,-1},.code=r};
+            tree[right]=(search_node_t){.child={-1,-1},.code=active};
+            pnode[r]=left; pnode[active]=right;
+        }
     }
     memset(book,0,16*entries);
+    uint8_t group_id[256]={0};
     for (unsigned c=0;c<active;++c) {
         partition_t r=region[c];
         uint32_t sum[16]={0};
         for (size_t i=r.start;i<r.start+r.n;++i)
             for (unsigned j=0;j<16;++j) sum[j]+=fit_points[16*order[i].id+j];
         quantize(sum,r.n,format,book+16*c);
+        if (groups) {
+            uint8_t g=fit_points[16*order[r.start].id+3];
+            group_id[c]=g;
+            for (unsigned t=0;t<4;++t) book[16*c+4*t+3]=g;
+        }
     }
     /* One assignment against packed representatives, then update them.
      * Labels still name the clusters whose samples supplied the update. */
     unsigned hits[256]={0};
-    unsigned channels=dim/4;
+    unsigned channels=groups?4:colors/4;
+    neighbor_t *neighbors=NULL;
+    if (groups) {
+        neighbors=malloc(active*active*sizeof(*neighbors));
+        if (!neighbors) {
+            free(sums); free(order); free(features); free(weights); free(rows); free(converted);
+            return -ENOMEM;
+        }
+        uint8_t center[16];
+        prepare_search(tree,0,book,center);
+        for (unsigned i=0;i<active;++i) {
+            neighbor_t *row=neighbors+i*(active-1);
+            unsigned at=0;
+            for (unsigned j=0;j<active;++j)
+                if (j!=i) {
+                    unsigned sse=vector_sse(book+16*i,book+16*j,16);
+                    row[at++]=(neighbor_t){j,sse+(group_id[i]!=group_id[j]?0x40000u:0u)};
+                }
+            qsort(row,active-1,sizeof(*row),compare_neighbors);
+        }
+    }
     float assignment_error=0.f;
     size_t i=0;
     for (unsigned l=0,bw=w,bh=h;l<levels-reserved;++l) {
@@ -318,24 +478,31 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
                 uint8_t sample[16];
                 memcpy(sample,fit_points+16*i,sizeof(sample));
                 if (dither && !tail)
-                    for (unsigned c=0;c<(yuv?1u:channels);++c) {
+                    for (unsigned c=0;c<(yuv?1u:groups?3u:channels);++c) {
                         sample[c]=clip(sample[c]+from_left[0][c]+above[x].left[c],0,255);
                         sample[4+c]=clip(sample[4+c]+above[x].right[c],0,255);
                         sample[8+c]=clip(sample[8+c]+from_left[1][c],0,255);
                     }
-                unsigned best=~0u, winner=0;
-                for (unsigned c=0;c<active;++c) {
-                    unsigned error=0;
-                    for (unsigned t=0;t<(tail?1u:4u);++t)
-                        for (unsigned k=0;k<(tail?4u:channels);++k) {
-                            unsigned j=t*4+k;
-                            int d=(int)sample[j]-book[c*16+j];
-                            error+=d*d;
+                unsigned best=~0u, winner=0, fit_error=0;
+                if (groups && !tail)
+                    winner=search_grouped(tree,sample,book,neighbors,active,&fit_error);
+                else {
+                    for (unsigned c=0;c<active;++c) {
+                        unsigned error=0;
+                        for (unsigned t=0;t<(tail?1u:4u);++t)
+                            for (unsigned k=0;k<(tail?4u:channels);++k) {
+                                unsigned j=t*4+k;
+                                int d=(int)sample[j]-book[c*16+j];
+                                error+=d*d;
+                            }
+                        unsigned score=error+(groups && sample[3]!=group_id[c]?0x40000u:0u);
+                        if (score<best) {
+                            best=score; winner=c; fit_error=error;
                         }
-                    if (error<best) { best=error; winner=c; }
+                    }
                 }
                 indices[i]=winner; ++hits[winner];
-                if (!tail) assignment_error+=(float)best;
+                if (!tail) assignment_error+=(float)fit_error;
                 for (unsigned j=0;j<16;++j) sums[winner][j]+=sample[j];
                 if (dither && !tail)
                     diffuse(sample,book+16*winner,dither,from_left,&below[x],&below[x+1]);
@@ -354,11 +521,33 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
         indices[nfit]=entries;
     }
     free(sums); free(order); free(features); free(weights); free(rows); free(converted);
-    int rc=order_book(book,indices,w,h,levels-reserved,nfit,active);
+    free(neighbors);
+    int rc=0;
+    if (groups)
+        order_groups(book,indices,nfit,active,group_id,group_counts);
+    else
+        rc=order_book(book,indices,w,h,levels-reserved,nfit,active);
     if (!rc && stats)
         *stats=(vq_legacy_stats_t){.used_entries=active+reserved,
-            .fit_rms=sqrt((double)assignment_error/(4*(yuv?3u:channels)*nfit))};
+            .fit_rms=sqrt((double)assignment_error/(4*(yuv || groups?3u:channels)*nfit))};
     return rc;
+}
+
+int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
+                          unsigned levels, unsigned entries, vq_format_t format,
+                          vq_metric_t metric, unsigned dither, uint8_t *book,
+                          uint8_t *indices, vq_legacy_stats_t *stats) {
+    return train_chain(points,w,h,levels,entries,format,metric,dither,book,indices,
+                       stats,VQ_GROUP_NONE,NULL);
+}
+
+int vq_train_legacy_grouped_chain(const uint8_t *points, unsigned w, unsigned h,
+                                  unsigned levels, unsigned entries, vq_format_t format,
+                                  vq_metric_t metric, unsigned dither, uint8_t *book,
+                                  uint8_t *indices, vq_legacy_stats_t *stats,
+                                  vq_groups_t groups, uint16_t counts[256]) {
+    return train_chain(points,w,h,levels,entries,format,metric,dither,book,indices,
+                       stats,groups,counts);
 }
 
 int vq_train_legacy_rgba(const uint8_t *points, unsigned w, unsigned h, unsigned entries,

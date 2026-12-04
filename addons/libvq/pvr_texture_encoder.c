@@ -449,15 +449,20 @@ static int pteCompressLegacy(PvrTexEncoder *pte) {
 	for (unsigned l=levels,bw=w,bh=h;l;--l) {
 		size_t first=levels>1 && l>1?MipMapOffset(PT_PIXEL_OFFSET,0,l-1):0;
 		for (unsigned y=0;y<bh;++y) for(unsigned x=0;x<bw;++x) {
-			const pxlABGR8888 *v=pte->pvr_tex32+first+4*block_address(x,y,bw,bh);
-			for (unsigned t=0;t<4;++t)
+			size_t block=first+4*block_address(x,y,bw,bh);
+			const pxlABGR8888 *v=pte->pvr_tex32+block;
+			for (unsigned t=0;t<4;++t) {
 				memcpy(raster+16*at+t*4,v+order[t],4);
+				if (pte->group_texels)
+					raster[16*at+t*4+3]=pte->group_texels[block+order[t]];
+			}
 			++at;
 		}
 		bw=bw>1?bw/2:1; bh=bh>1?bh/2:1;
 	}
-	int rc=vq_train_legacy_chain(raster,w,h,levels,k,(vq_format_t)pte->pixel_format,
-		pte->metric,(unsigned)(2*pte->dither),book,labels,&pte->legacy_stats);
+	vq_groups_t groups=pte->group_texels?(pte->group_mixed?VQ_GROUP_MIXED:VQ_GROUP_MAJORITY):VQ_GROUP_NONE;
+	int rc=vq_train_legacy_grouped_chain(raster,w,h,levels,k,(vq_format_t)pte->pixel_format,
+		pte->metric,(unsigned)(2*pte->dither),book,labels,&pte->legacy_stats,groups,pte->group_counts);
 	if (!rc) {
 		pxlABGR8888 colors[256*4];
 		for (unsigned c=0;c<k;++c)
@@ -578,10 +583,10 @@ static int pteCompress(PvrTexEncoder *pte) {
 	assert(pte->mip_cnt <= PVR_MAX_MIPMAPS);
 	assert(pte->codebook_size > 0);
 	assert(pte->pvr_tex32 != NULL);
-	if (pte->group_texels)
-		return pteCompressGrouped(pte);
 	if (pte->legacy_training)
 		return pteCompressLegacy(pte);
+	if (pte->group_texels)
+		return pteCompressGrouped(pte);
 	if (!pteIsStrided(pte)) {
 		assert(IsPow2(pte->w));
 		assert(IsPow2(pte->h));
@@ -1221,7 +1226,7 @@ int pteEncodeTexture(PvrTexEncoder *pte) {
 	    pte->perfect_mips || pte->rgb_gamma != 1 || pte->alpha_gamma != 1))
 		return -EINVAL;
 	if (pte->legacy_training && (!pteIsCompressed(pte) || pte->stride ||
-	    (unsigned)pte->pixel_format > PT_YUV || pte->group_texels || pte->alternate_trainer ||
+	    (unsigned)pte->pixel_format > PT_YUV || pte->alternate_trainer ||
 	    pte->perfect_mips || pte->high_weight_mips ||
 	    (pte->dither != 0 && pte->dither != .5 && pte->dither != 1) ||
 	    pte->rgb_gamma != 1 || pte->alpha_gamma != 1))

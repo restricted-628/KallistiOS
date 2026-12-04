@@ -268,6 +268,8 @@ static void legacy_direct_color_corpus(void) {
         unsigned mips;
         bool invert;
         float dither;
+        vq_groups_t groups;
+        uint16_t group_counts[3];
     } cases[] = {
         {32,16,0,VQ_RGB565,VQ_METRIC_DEFAULT,43.40385,UINT64_C(0xa0d47538f27f88e8)},
         {32,16,0,VQ_RGB565,VQ_METRIC_WEIGHTED,45.40768,UINT64_C(0x22d2125a2c138f46)},
@@ -289,10 +291,18 @@ static void legacy_direct_color_corpus(void) {
         {16,16,2,VQ_YUV422,VQ_METRIC_DEFAULT,18.694363,UINT64_C(0x1f971c7b9cc08f3e),0,false,1},
         {32,16,4,VQ_YUV422,VQ_METRIC_DEFAULT,22.001461,UINT64_C(0xe4c33fd56638e4a6),1,false,.5},
         {32,16,1,VQ_YUV422,VQ_METRIC_WEIGHTED_FREQUENCY,24.05689,UINT64_C(0x6377c582056dd380)},
+        {16,16,0,VQ_RGB565,VQ_METRIC_DEFAULT,49.16323,UINT64_C(0xff08bcbd6fbe3c9f),0,false,0,VQ_GROUP_MAJORITY,{8,4,4}},
+        {16,16,0,VQ_YUV422,VQ_METRIC_DEFAULT,24.526636,UINT64_C(0xbdcbdcbc36070c0e),2,false,0,VQ_GROUP_MIXED,{3,2,10}},
+        {32,32,5,VQ_RGB565,VQ_METRIC_WEIGHTED_FREQUENCY,57.561993,UINT64_C(0xfe2db2d522e5d172),0,false,0,VQ_GROUP_MAJORITY,{19,13,0}},
+        {32,16,1,VQ_RGB565,VQ_METRIC_DEFAULT,46.44236,UINT64_C(0xa356f5f5b7452f12),1,false,0,VQ_GROUP_MIXED,{0,0,16}},
+        {16,16,2,VQ_ARGB1555,VQ_METRIC_DEFAULT,54.574512,UINT64_C(0x48215073488e2a51),0,false,0,VQ_GROUP_MAJORITY,{9,3,4}},
+        {16,16,4,VQ_ARGB4444,VQ_METRIC_WEIGHTED,53.19701,UINT64_C(0xf474c4872ae19352),0,false,0,VQ_GROUP_MIXED,{1,1,14}},
+        {16,16,5,VQ_YUV422,VQ_METRIC_DEFAULT,25.906147,UINT64_C(0x474d492c3bae57b5),1,false,0,VQ_GROUP_MAJORITY,{7,4,4}},
     };
     for (unsigned c = 0; c < sizeof(cases)/sizeof(cases[0]); ++c) {
         unsigned w=cases[c].width, salt=cases[c].salt;
-        bool alpha=cases[c].format==VQ_ARGB1555 || cases[c].format==VQ_ARGB4444;
+        bool alpha=!cases[c].groups &&
+            (cases[c].format==VQ_ARGB1555 || cases[c].format==VQ_ARGB4444);
         vq_image_t images[11];
         unsigned levels=0;
         size_t n=0;
@@ -301,7 +311,8 @@ static void legacy_direct_color_corpus(void) {
             n+=(size_t)side*side;
         }
         uint8_t *pix=malloc(4*n);
-        assert(pix);
+        uint8_t *group=cases[c].groups?malloc(n):NULL;
+        assert(pix && (!cases[c].groups || group));
         for (size_t i=0; i<n; ++i) {
             uint8_t r=19*i+13*(i/8), g=43*i+165, b=7*i+i/13;
             if (salt) {
@@ -311,10 +322,16 @@ static void legacy_direct_color_corpus(void) {
             }
             pix[4*i]=r; pix[4*i+1]=g; pix[4*i+2]=b;
             pix[4*i+3]=alpha?19*i:255;
+            if (group)
+                group[i]=(uint8_t[]){1,8,255}[(i/4+i/11)%3];
         }
         size_t offset=0;
         for (unsigned l=0;l<levels;++l) {
             images[l].rgba=pix+offset;
+            if (group) {
+                images[l].groups=group+offset/4;
+                images[l].group_bytes=images[l].bytes/4;
+            }
             offset+=images[l].bytes;
         }
         vq_encode_options_t opt;
@@ -325,10 +342,17 @@ static void legacy_direct_color_corpus(void) {
             cases[c].mips?VQ_MIP_LEGACY:VQ_MIP_NONE;
         opt.invert_alpha=cases[c].invert;
         opt.dither=cases[c].dither;
+        opt.groups=cases[c].groups;
         vq_texture_t tex={0};
         assert(vq_encode_texture(images,levels,&opt,&tex)==0);
         assert(tex.legacy_used_entries==opt.entries);
         assert(fabs(tex.legacy_fit_rms-cases[c].fit)<0.00001);
+        if (group)
+            for (unsigned g=0;g<256;++g) {
+                unsigned expected=g==1?cases[c].group_counts[0]:
+                    g==8?cases[c].group_counts[1]:g==255?cases[c].group_counts[2]:0;
+                assert(tex.group_counts[g]==expected);
+            }
         size_t bytes;
         unsigned rounded;
         assert(vq_vqf_size(w,opt.format,cases[c].mips,opt.entries,&bytes,&rounded)==0);
@@ -341,6 +365,7 @@ static void legacy_direct_color_corpus(void) {
         assert(hash==cases[c].digest);
         vq_texture_free(&tex);
         free(file);
+        free(group);
         free(pix);
     }
 }

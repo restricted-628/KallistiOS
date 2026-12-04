@@ -123,6 +123,14 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned blocks_w,
                           vq_format_t format, vq_metric_t metric, unsigned dither,
                           uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats);
 
+/* Same layout as vq_train_legacy_chain, with group IDs replacing
+ * per-pixel alpha. Counts exclude the dedicated YUV RGB565 mip tail. */
+int vq_train_legacy_grouped_chain(const uint8_t *points, unsigned blocks_w,
+                                  unsigned blocks_h, unsigned levels, unsigned entries,
+                                  vq_format_t format, vq_metric_t metric, unsigned dither,
+                                  uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats,
+                                  vq_groups_t groups, uint16_t counts[256]);
+
 /* Joseph's private-palette layout: an indexed logical image and a
  * caller-packed 16-bit TLUT. Repeats each color four times in its entry,
  * twiddles indices, and reports doubled hardware dimensions. No global
