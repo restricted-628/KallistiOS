@@ -138,6 +138,18 @@ void pvr_mem_free(pvr_ptr_t chunk);
 */
 size_t pvr_mem_available(void);
 
+/** Free space at one instant in the default texture heap. */
+typedef struct pvr_mem_pressure {
+    size_t available;       /**< Aggregate free bytes, including the unclaimed tail. */
+    size_t largest_payload; /**< Largest request pvr_mem_malloc() can admit. */
+} pvr_mem_pressure_t;
+
+/** Query the 32-byte-aligned allocator without modifying the heap.
+    This diagnostic walks the heap under its allocator lock. The result does
+    not reserve space. A custom allocator should override this function too.
+    Returns zero on success, or -1 with errno set (EINVAL, ENODEV or EBUSY). */
+int pvr_mem_get_pressure(pvr_mem_pressure_t *out);
+
 /** \brief   Reset the PVR RAM pool.
     \ingroup pvr_mem_mgmt
 

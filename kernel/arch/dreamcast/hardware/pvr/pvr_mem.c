@@ -6,6 +6,7 @@
  */
 
 #include <assert.h>
+#include <errno.h>
 #include <dc/pvr.h>
 #include <stdio.h>
 
@@ -36,6 +37,7 @@ extern void * pvr_int_malloc(size_t bytes);
 extern void pvr_int_free(void *ptr);
 extern struct mallinfo pvr_int_mallinfo(void);
 extern void pvr_int_mem_reset(void);
+extern int pvr_int_pressure(void *base, size_t limit, size_t *available, size_t *largest);
 extern void pvr_int_malloc_stats(void);
 
 
@@ -184,6 +186,19 @@ size_t __weak_symbol pvr_mem_available(void) {
 
     return pvr_mem_available_int() + 
         (PVR_RAM_INT_TOP - (size_t)pvr_mem_sbrk);
+}
+
+int __weak_symbol pvr_mem_get_pressure(pvr_mem_pressure_t *out) {
+    if(!out || !pvr_mem_sbrk) {
+        errno = out ? ENODEV : EINVAL;
+        return -1;
+    }
+    if(pvr_int_pressure(pvr_mem_base, PVR_RAM_INT_TOP, &out->available,
+                        &out->largest_payload) < 0) {
+        errno = EBUSY;
+        return -1;
+    }
+    return 0;
 }
 
 /* Reset the memory pool, equivalent to freeing all textures currently

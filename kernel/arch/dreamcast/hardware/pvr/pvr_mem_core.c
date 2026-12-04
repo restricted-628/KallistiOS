@@ -3231,6 +3231,83 @@ size_t mUSABLe(mem) Void_t* mem;
   ------------------------------ mallinfo ------------------------------
 */
 
+/* Fastbin frees retain their physical in-use bit until malloc consolidates
+   them. Mark their starts one window at a time without changing any chunk. */
+#define PRESSURE_WINDOW (64u * 1024u)
+static void pressure_fastbins(mstate av, size_t window, unsigned char *bits) {
+    memset(bits, 0, PRESSURE_WINDOW / MALLOC_ALIGNMENT / 8);
+    if(!have_fastchunks(av))
+        return;
+    for(unsigned i = 0; i < NFASTBINS; ++i) {
+        for(mchunkptr p = av->fastbins[i]; p; p = p->fd) {
+            size_t offset = (size_t)p - window;
+            if(offset < PRESSURE_WINDOW) {
+                size_t index = offset / MALLOC_ALIGNMENT;
+                bits[index / 8] |= 1u << (index % 8);
+            }
+        }
+    }
+}
+
+/* KOS uses a dedicated contiguous MORECORE, no mmap, and 32-byte chunks.
+   The queried break and allocator metadata must belong to the same snapshot. */
+int pvr_int_pressure(void *base, size_t limit, size_t *available, size_t *largest) {
+    unsigned char fast[PRESSURE_WINDOW / MALLOC_ALIGNMENT / 8];
+    size_t run = 0, best = 0, window = (size_t)-1;
+    mstate av = get_malloc_state();
+
+    if(MALLOC_PREACTION != 0)
+        return -1;
+    size_t brk = (size_t)MORECORE(0);
+    size_t tail = limit - brk;
+    size_t page = av->pagesize ? av->pagesize : malloc_getpagesize;
+    size_t growth = tail & ~(page - 1);
+    size_t front = -(size_t)chunk2mem(base) & MALLOC_ALIGN_MASK;
+    size_t top = 0;
+    *available = tail;
+    if(av->sbrked_mem) {
+        mchunkptr p = chunk_at_offset(base, front);
+        while(p != av->top) {
+            size_t addr = (size_t)p;
+            size_t index = (addr % PRESSURE_WINDOW) / MALLOC_ALIGNMENT;
+            if(addr - addr % PRESSURE_WINDOW != window) {
+                window = addr - addr % PRESSURE_WINDOW;
+                pressure_fastbins(av, window, fast);
+            }
+            size_t n = chunksize(p);
+            if(!inuse(p) || (fast[index / 8] & (1u << (index % 8)))) {
+                run += n;
+                *available += n;
+            }
+            else {
+                if(run > best)
+                    best = run;
+                run = 0;
+            }
+            p = chunk_at_offset(p, n);
+        }
+        top = chunksize(av->top);
+        *available += top;
+        top += run;
+    }
+    else if(growth) {
+        /* First sYSMALLOc may skip a prefix and request a second sbrk
+           to end on a page. When that fails, only the prefix is lost. */
+        size_t correction = front + (-(brk + front) & (page - 1));
+        if(correction > tail - growth)
+            growth -= front;
+    }
+
+    size_t growable = growth > av->top_pad ? growth - av->top_pad : 0;
+    size_t top_space = top + growable;
+    if(top_space >= MINSIZE && top_space - MINSIZE > best)
+        best = top_space - MINSIZE;
+    best &= ~MALLOC_ALIGN_MASK;
+    *largest = best >= MINSIZE ? best - SIZE_SZ : 0;
+    (void)MALLOC_POSTACTION;
+    return 0;
+}
+
 struct mallinfo mALLINFo(void) {
     mstate av = get_malloc_state();
     struct mallinfo mi;

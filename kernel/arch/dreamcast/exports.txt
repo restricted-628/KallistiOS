@@ -990,6 +990,7 @@ pvr_mem_reservation_release
 pvr_mem_free
 pvr_mem_print_list
 pvr_mem_available
+pvr_mem_get_pressure
 pvr_mem_reset
 pvr_mem_stats
 pvr_set_bg_color
