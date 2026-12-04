@@ -73,12 +73,22 @@ modes and their blend and depth state. This library does not submit either pass.
 `vq_shared.h` contains an experimental, lossless RGB565 packer. It merges
 only referenced, identical eight-byte vectors; it reuses one book across
 independent nonmipmapped index streams and emits already-biased view
-descriptors. Keep one immutable owning allocation, upload the combined
-payload, and use views only for sampling. A view's nominal book can include
-another view's index data: do not upload through a view. `min_vram_offset`
-is an address placement requirement, not included in the allocated byte
-count. The host tests establish byte equivalence; physical rendering and
-cache behavior are unverified.
+descriptors. A view's nominal book can include another view's index data:
+do not upload through a view. `min_vram_offset` is a placement requirement,
+not stored payload.
+
+On Dreamcast, compile `vq_shared.c` and `vq_shared_dc.c` into the
+application. `vq_shared_dc_open` validates all ranges and indices, makes
+one synchronous copy into one VRAM allocation, and falls back to reserving
+the prefix only when the actual address needs it. The source asset may
+then be released. In each scene, obtain read-only header bindings with
+`vq_shared_dc_sample`, submit all sampled groups together with
+`vq_shared_dc_finish`, and retire them on the matching COMPLETE ticket.
+Do not cache those addresses across scenes or edit a live book. This
+first owner allows one outstanding render per group; uncertain submission
+keeps the allocation pinned. The comparison test is
+[vq_shared](../../examples/dreamcast/pvr/vq_shared). Physical rendering and
+cache behavior need a retail test.
 
 Both `pvrtex` and `pvrtex-libvq` link the library in a configured KOS
 environment. The CLIs own file ingest and containers; `pvrtex-libvq` selects

@@ -29,15 +29,18 @@ mip_filter.o: mip_filter.c mip_filter.h pvr_texture_encoder.h
 $(PVR_OBJS): %.o: $(PVR_DIR)/%.c
 	$(CC) $(CPPFLAGS) $(PRIVATE_FLAGS) $(CFLAGS) -std=gnu17 -MMD -MP -c $< -o $@
 -include $(OBJS:.o=.d)
-test: test-vq test-encode test-shared
+test: test-vq test-encode test-shared test-shared-dc
 	./test-vq
 	./test-encode
 	./test-shared
+	./test-shared-dc
 test-vq: test.c vq.c vq.h vq_metric.h vq_encode.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 test.c vq.c -lm -o $@
 test-encode: test_encode.c vq_encode.h vq_metric.h libvq.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 test_encode.c libvq.a -lm -o $@
 test-shared: test_shared.c vq_shared.h vq_encode.h libvq.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 test_shared.c libvq.a -lm -o $@
+test-shared-dc: test_shared_dc.c vq_shared_dc.c vq_shared_dc.h tests/shared-dc/dc/pvr.h vq_shared.c vq_shared.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Itests/shared-dc -std=c11 test_shared_dc.c vq_shared_dc.c vq_shared.c -o $@
 clean:
-	$(RM) $(OBJS) $(OBJS:.o=.d) libvq.a test-vq test-encode test-shared
+	$(RM) $(OBJS) $(OBJS:.o=.d) libvq.a test-vq test-encode test-shared test-shared-dc

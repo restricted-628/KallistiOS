@@ -35,6 +35,8 @@ typedef struct {
  * Returns -ENOSPC when the union/placement cannot be represented. */
 int vq_shared_pack_exact(const vq_texture_t *const *textures, size_t count,
                          vq_shared_t *out);
+/* Validate the packed view ranges and every live index before binding. */
+int vq_shared_validate(const vq_shared_t *group);
 void vq_shared_free(vq_shared_t *group);
 
 #ifdef __cplusplus

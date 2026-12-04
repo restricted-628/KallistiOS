@@ -30,6 +30,7 @@ static vq_texture_t make_texture(unsigned width, unsigned height, unsigned k,
 }
 
 static void check_views(const vq_texture_t *const *inputs, const vq_shared_t *g) {
+    assert(vq_shared_validate(g) == 0);
     for (size_t i = 0; i < g->count; ++i) {
         const vq_texture_t *t = inputs[i];
         const vq_shared_view_t *v = &g->views[i];
@@ -60,6 +61,22 @@ int main(void) {
     assert(g.views[0].declared_entries == 64 && g.views[0].index_base == 192);
     assert(g.views[1].declared_entries == 96 && g.views[1].index_base == 160);
     check_views(pair, &g);
+    vq_shared_view_t view = g.views[1];
+    g.views[1] = g.views[0];
+    assert(vq_shared_validate(&g) == -EINVAL);
+    g.views[1] = view;
+    --g.views[1].declared_entries;
+    assert(vq_shared_validate(&g) == -EINVAL);
+    g.views[1] = view;
+    g.bytes -= 32;
+    assert(vq_shared_validate(&g) == -EINVAL);
+    g.bytes += 32;
+    uint8_t code = g.data[view.index_offset];
+    /* B's nominal book window reaches A's indices, but must not select them. */
+    g.data[view.index_offset] = view.index_base + g.entries;
+    assert(vq_shared_validate(&g) == -EINVAL);
+    g.data[view.index_offset] = code;
+    assert(vq_shared_validate(&g) == 0);
     vq_shared_free(&g);
     const vq_texture_t *many[] = {&big,&a,&b,&a,&b,&a,&b,&a};
     assert(vq_shared_pack_exact(many, 7, &g) == 0);

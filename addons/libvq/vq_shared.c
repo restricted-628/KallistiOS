@@ -33,6 +33,40 @@ void vq_shared_free(vq_shared_t *group) {
     }
 }
 
+int vq_shared_validate(const vq_shared_t *g) {
+    if (!g || !g->data || !g->views || !g->entries || g->entries > 256 ||
+        g->count < 2 || g->count > MAX_VIEWS || g->bytes % ALIGN)
+        return -EINVAL;
+    size_t book = align_slot(g->entries * RECORD), used = book;
+    size_t useful = g->entries * RECORD;
+    if (g->bytes < book || g->min_vram_offset != WINDOW - book)
+        return -EINVAL;
+    for (size_t i = 0; i < g->count; ++i) {
+        const vq_shared_view_t *v = &g->views[i];
+        if (!valid_dim(v->width) || !valid_dim(v->height) ||
+            v->index_bytes != v->width * v->height / 4 ||
+            v->index_offset < book || v->index_offset > WINDOW ||
+            v->index_offset % ALIGN || v->index_offset > g->bytes ||
+            align_slot(v->index_bytes) > g->bytes - v->index_offset ||
+            v->declared_entries != v->index_offset / RECORD ||
+            v->index_base != 256 - v->declared_entries)
+            return -EINVAL;
+        for (size_t j = 0; j < i; ++j) {
+            const vq_shared_view_t *b = &g->views[j];
+            if (v->index_offset < b->index_offset + align_slot(b->index_bytes) &&
+                b->index_offset < v->index_offset + align_slot(v->index_bytes))
+                return -EINVAL;
+        }
+        const uint8_t *map = g->data + v->index_offset;
+        for (size_t j = 0; j < v->index_bytes; ++j)
+            if (map[j] < v->index_base || map[j] >= v->index_base + g->entries)
+                return -EINVAL;
+        used += align_slot(v->index_bytes);
+        useful += v->index_bytes;
+    }
+    return used == g->bytes && useful == g->useful_bytes ? 0 : -EINVAL;
+}
+
 int vq_shared_pack_exact(const vq_texture_t *const *textures, size_t count,
                          vq_shared_t *out) {
     if (!out || !textures || count < 2)
