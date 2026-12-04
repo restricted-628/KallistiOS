@@ -252,6 +252,7 @@ static void legacy_rounding(void) {
     }
     vq_texture_free(&t);
     opt.mips=VQ_MIP_LEGACY;
+    opt.dither=.5;
     assert(vq_encode_texture(&img,1,&opt,&t)==-EINVAL && !t.data);
 }
 
@@ -264,6 +265,8 @@ static void legacy_direct_color_corpus(void) {
         vq_metric_t metric;
         double fit;
         uint64_t digest;
+        unsigned mips;
+        bool invert;
     } cases[] = {
         {32,16,0,VQ_RGB565,VQ_METRIC_DEFAULT,43.40385,UINT64_C(0xa0d47538f27f88e8)},
         {32,16,0,VQ_RGB565,VQ_METRIC_WEIGHTED,45.40768,UINT64_C(0x22d2125a2c138f46)},
@@ -274,11 +277,20 @@ static void legacy_direct_color_corpus(void) {
         {64,64,3,VQ_RGB565,VQ_METRIC_WEIGHTED_FREQUENCY,44.41582,UINT64_C(0x22ed8e8eca1b8aa0)},
         {32,32,2,VQ_ARGB1555,VQ_METRIC_WEIGHTED_FREQUENCY,68.13355,UINT64_C(0x8deb994ab98ac683)},
         {32,32,6,VQ_ARGB4444,VQ_METRIC_WEIGHTED,51.3307,UINT64_C(0x1e6087e77feb2b4a)},
+        {32,16,1,VQ_RGB565,VQ_METRIC_DEFAULT,46.44236,UINT64_C(0x1d3d8997fe0df3c2),true,false},
+        {16,16,0,VQ_ARGB4444,VQ_METRIC_DEFAULT,45.153236,UINT64_C(0xd477f75cc9b14d60),true,true},
+        {16,16,3,VQ_RGB565,VQ_METRIC_WEIGHTED_FREQUENCY,54.322582,UINT64_C(0x14f3d9b20ff2970b),2,false},
     };
     for (unsigned c = 0; c < sizeof(cases)/sizeof(cases[0]); ++c) {
         unsigned w=cases[c].width, salt=cases[c].salt;
         bool alpha=cases[c].format!=VQ_RGB565;
-        size_t n=(size_t)w*w;
+        vq_image_t images[11];
+        unsigned levels=0;
+        size_t n=0;
+        for (unsigned side=w;side;side=cases[c].mips==2?side/2:0) {
+            images[levels++]=(vq_image_t){.bytes=4u*side*side,.width=side,.height=side};
+            n+=(size_t)side*side;
+        }
         uint8_t *pix=malloc(4*n);
         assert(pix);
         for (size_t i=0; i<n; ++i) {
@@ -291,18 +303,25 @@ static void legacy_direct_color_corpus(void) {
             pix[4*i]=r; pix[4*i+1]=g; pix[4*i+2]=b;
             pix[4*i+3]=alpha?19*i:255;
         }
-        vq_image_t img={.rgba=pix,.bytes=4*n,.width=w,.height=w};
+        size_t offset=0;
+        for (unsigned l=0;l<levels;++l) {
+            images[l].rgba=pix+offset;
+            offset+=images[l].bytes;
+        }
         vq_encode_options_t opt;
         vq_encode_options_init(&opt);
         opt.format=cases[c].format; opt.metric=cases[c].metric;
         opt.entries=cases[c].entries; opt.compact=true; opt.legacy_training=true;
+        opt.mips=cases[c].mips==2?VQ_MIP_SUPPLIED:
+            cases[c].mips?VQ_MIP_LEGACY:VQ_MIP_NONE;
+        opt.invert_alpha=cases[c].invert;
         vq_texture_t tex={0};
-        assert(vq_encode_texture(&img,1,&opt,&tex)==0);
+        assert(vq_encode_texture(images,levels,&opt,&tex)==0);
         assert(tex.legacy_used_entries==opt.entries);
         assert(fabs(tex.legacy_fit_rms-cases[c].fit)<0.00001);
         size_t bytes;
         unsigned rounded;
-        assert(vq_vqf_size(w,opt.format,false,opt.entries,&bytes,&rounded)==0);
+        assert(vq_vqf_size(w,opt.format,cases[c].mips,opt.entries,&bytes,&rounded)==0);
         assert(rounded==opt.entries);
         uint8_t *file=malloc(bytes);
         assert(file && vq_vqf_write(&tex,alpha,file,bytes)==0);

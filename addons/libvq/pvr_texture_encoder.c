@@ -430,7 +430,12 @@ static unsigned block_address(unsigned x, unsigned y, unsigned w, unsigned h);
 
 static int pteCompressLegacy(PvrTexEncoder *pte) {
 	unsigned w=pte->w/2, h=pte->h/2;
-	size_t n=(size_t)w*h;
+	unsigned levels=pteHasMips(pte)?pte->mip_cnt:1;
+	size_t n=0;
+	for (unsigned l=0,bw=w,bh=h;l<levels;++l) {
+		n+=(size_t)bw*bh;
+		bw=bw>1?bw/2:1; bh=bh>1?bh/2:1;
+	}
 	unsigned k=pte->codebook_size, base=pte->pvr_idx_offset;
 	uint8_t *raster=malloc(n*16), *labels=malloc(n), book[256*16];
 	SMART_ALLOC(&pte->pvr_codebook, PVR_CODEBOOK_SIZE_BYTES);
@@ -440,12 +445,18 @@ static int pteCompressLegacy(PvrTexEncoder *pte) {
 		return -ENOMEM;
 	}
 	static const unsigned order[] = {0,2,1,3};
-	for (unsigned y=0;y<h;++y) for(unsigned x=0;x<w;++x) {
-		const pxlABGR8888 *v=pte->pvr_tex32+4*block_address(x,y,w,h);
-		for (unsigned t=0;t<4;++t)
-			memcpy(raster+16*(y*w+x)+t*4,v+order[t],4);
+	size_t at=0;
+	for (unsigned l=levels,bw=w,bh=h;l;--l) {
+		size_t first=levels>1 && l>1?MipMapOffset(PT_PIXEL_OFFSET,0,l-1):0;
+		for (unsigned y=0;y<bh;++y) for(unsigned x=0;x<bw;++x) {
+			const pxlABGR8888 *v=pte->pvr_tex32+first+4*block_address(x,y,bw,bh);
+			for (unsigned t=0;t<4;++t)
+				memcpy(raster+16*at+t*4,v+order[t],4);
+			++at;
+		}
+		bw=bw>1?bw/2:1; bh=bh>1?bh/2:1;
 	}
-	int rc=vq_train_legacy_rgba(raster,w,h,k,(vq_format_t)pte->pixel_format,
+	int rc=vq_train_legacy_chain(raster,w,h,levels,k,(vq_format_t)pte->pixel_format,
 		pte->metric,book,labels,&pte->legacy_stats);
 	if (!rc) {
 		pxlABGR8888 colors[256*4];
@@ -454,8 +465,13 @@ static int pteCompressLegacy(PvrTexEncoder *pte) {
 				memcpy(colors+c*4+order[t],book+16*c+4*t,4);
 		ptConvertToTargetFormat(colors,k,4,NULL,0,
 			(uint8_t *)pte->pvr_codebook+8*base,pte->pixel_format);
-		for (unsigned y=0;y<h;++y) for(unsigned x=0;x<w;++x)
-			((uint8_t *)pte->pvr_tex)[block_address(x,y,w,h)]=base+labels[y*w+x];
+		at=0;
+		for (unsigned l=levels,bw=w,bh=h;l;--l) {
+			size_t first=levels>1?MipMapOffset(PT_RGB565,1,l-1):0;
+			for (unsigned y=0;y<bh;++y) for(unsigned x=0;x<bw;++x)
+				((uint8_t *)pte->pvr_tex)[first+block_address(x,y,bw,bh)]=base+labels[at++];
+			bw=bw>1?bw/2:1; bh=bh>1?bh/2:1;
+		}
 	}
 	free(labels); free(raster);
 	return rc;
@@ -1193,7 +1209,7 @@ int pteEncodeTexture(PvrTexEncoder *pte) {
 	    (unsigned)pte->pixel_format > PT_ARGB4444 || pte->group_texels ||
 	    pte->perfect_mips || pte->rgb_gamma != 1 || pte->alpha_gamma != 1))
 		return -EINVAL;
-	if (pte->legacy_training && (!pteIsCompressed(pte) || pteHasMips(pte) || pte->stride ||
+	if (pte->legacy_training && (!pteIsCompressed(pte) || pte->stride ||
 	    (unsigned)pte->pixel_format > PT_ARGB4444 || pte->group_texels || pte->alternate_trainer ||
 	    pte->perfect_mips || pte->high_weight_mips || pte->dither ||
 	    pte->rgb_gamma != 1 || pte->alpha_gamma != 1))

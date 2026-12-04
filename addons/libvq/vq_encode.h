@@ -52,7 +52,7 @@ typedef struct {
     bool alternate_trainer;
     bool invert_alpha, measure_rms, locality_order;
     bool legacy_vector_quantization; /* ARGB1555, RGB565 and ARGB4444 VQ. */
-    bool legacy_training; /* Experimental nonmipmapped direct-color trainer. */
+    bool legacy_training; /* Experimental direct-color trainer. */
     bool strided, flip_v, mip_shift, texconv_normals;
     unsigned perfect_mips, high_weight_mips;
     float dither, rgb_gamma, alpha_gamma;
@@ -113,6 +113,12 @@ int vq_train_legacy_rgba(const uint8_t *points, unsigned blocks_w,
                          unsigned blocks_h, unsigned entries,
                          vq_format_t format, vq_metric_t metric,
                          uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats);
+/* Concatenated raster block grids, largest first; the final 1x1
+ * texel is replicated to fill one block. */
+int vq_train_legacy_chain(const uint8_t *points, unsigned blocks_w,
+                          unsigned blocks_h, unsigned levels, unsigned entries,
+                          vq_format_t format, vq_metric_t metric,
+                          uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats);
 
 /* Joseph's private-palette layout: an indexed logical image and a
  * caller-packed 16-bit TLUT. Repeats each color four times in its entry,

@@ -70,20 +70,24 @@ static void principal_axis(double a[16][16], unsigned dim, double axis[16]) {
         axis[i]=v[i][best];
 }
 
-static size_t split(const float *features, projection_t *p, size_t n,
-                    unsigned dim, double errors[2]) {
+static size_t split(const float *features, const uint16_t *weights,
+                    projection_t *p, size_t n, unsigned dim, double errors[2]) {
     double all[16]={0}, cov[16][16]={{0}}, axis[16], ss=0.;
+    unsigned population=0;
     for (size_t i=0;i<n;++i) {
         const float *v=features+16*p[i].id;
+        unsigned weight=weights[p[i].id];
+        population+=weight;
         for (unsigned c=0;c<dim;++c) {
-            all[c]+=v[c];
-            ss+=(double)v[c]*v[c];
-            for (unsigned j=c;j<dim;++j) cov[c][j]+=(double)v[c]*v[j];
+            all[c]+=(double)v[c]*weight;
+            ss+=(double)v[c]*v[c]*weight;
+            for (unsigned j=c;j<dim;++j)
+                cov[c][j]+=(double)v[c]*v[j]*weight;
         }
     }
     for (unsigned c=0;c<dim;++c)
         for (unsigned j=c;j<dim;++j)
-            cov[j][c]=cov[c][j]=cov[c][j]-all[c]*all[j]/n;
+            cov[j][c]=cov[c][j]=cov[c][j]-all[c]*all[j]/population;
     principal_axis(cov,dim,axis);
     for (size_t i=0;i<n;++i) {
         const float *v=features+16*p[i].id;
@@ -93,17 +97,21 @@ static size_t split(const float *features, projection_t *p, size_t n,
     }
     sort_projection(p,n);
     size_t best=1;
+    unsigned left_pop=0;
     double left[16]={0}, left_ss=0., best_error=HUGE_VAL;
     for (size_t cut=1;cut<n;++cut) {
         const float *v=features+16*p[cut-1].id;
+        unsigned weight=weights[p[cut-1].id];
+        left_pop+=weight;
         double l2=0.,r2=0.;
         for (unsigned j=0;j<dim;++j) {
-            left[j]+=v[j]; left_ss+=(double)v[j]*v[j];
+            left[j]+=(double)v[j]*weight; left_ss+=(double)v[j]*v[j]*weight;
             l2+=left[j]*left[j];
             double r=all[j]-left[j];
             r2+=r*r;
         }
-        double l=fmax(0.,left_ss-l2/cut), r=fmax(0.,ss-left_ss-r2/(n-cut));
+        double l=fmax(0.,left_ss-l2/left_pop);
+        double r=fmax(0.,ss-left_ss-r2/(population-left_pop));
         if (l+r<best_error) {
             best=cut; best_error=l+r;
             errors[0]=l; errors[1]=r;
@@ -113,18 +121,23 @@ static size_t split(const float *features, projection_t *p, size_t n,
 }
 
 static int order_book(uint8_t *book, uint8_t *indices, unsigned w,
-                      unsigned h, unsigned k) {
+                      unsigned h, unsigned levels, size_t n, unsigned k) {
     if (k<2) return 0;
     uint32_t (*edge)[256]=calloc(k,sizeof(*edge));
     if (!edge) return -ENOMEM;
-    for (unsigned y=1;y+1<h;++y) for (unsigned x=1;x+1<w;++x) {
-        size_t i=(size_t)y*w+x;
-        unsigned a=indices[i];
-        const unsigned next[]={indices[i-1],indices[i+1],indices[i-w],indices[i+w]};
-        for(unsigned j=0;j<4;++j) if (next[j]!=a) {
-            ++edge[a][next[j]];
-            ++edge[next[j]][a];
+    for (size_t at=0;levels;--levels) {
+        const uint8_t *map=indices+at;
+        for (unsigned y=1;y+1<h;++y) for (unsigned x=1;x+1<w;++x) {
+            size_t i=(size_t)y*w+x;
+            unsigned a=map[i];
+            const unsigned next[]={map[i-1],map[i+1],map[i-w],map[i+w]};
+            for(unsigned j=0;j<4;++j) if (next[j]!=a) {
+                ++edge[a][next[j]];
+                ++edge[next[j]][a];
+            }
         }
+        at+=(size_t)w*h;
+        w=w>1?w/2:1; h=h>1?h/2:1;
     }
     unsigned a=0,b=1;
     for (unsigned i=0;i<k;++i) for(unsigned j=i+1;j<k;++j)
@@ -146,27 +159,39 @@ static int order_book(uint8_t *book, uint8_t *indices, unsigned w,
         memcpy(copy+16*i,book+16*winner,16);
     }
     memcpy(book,copy,16*k);
-    for (size_t i=0;i<(size_t)w*h;++i) indices[i]=remap[indices[i]];
+    for (size_t i=0;i<n;++i) indices[i]=remap[indices[i]];
     free(edge);
     return 0;
 }
 
-int vq_train_legacy_rgba(const uint8_t *points, unsigned w, unsigned h, unsigned entries,
-                         vq_format_t format, vq_metric_t metric,
-                         uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats) {
+int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
+                          unsigned levels, unsigned entries, vq_format_t format,
+                          vq_metric_t metric, uint8_t *book, uint8_t *indices,
+                          vq_legacy_stats_t *stats) {
     if (!points || !book || !indices || !w || !h || w>1024 || h>1024 || !entries ||
         entries>256 || (unsigned)format>VQ_ARGB4444 ||
-        (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY)
+        (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY || !levels || levels>11 ||
+        (levels>1 && (w!=h || w!=(1u<<(levels-2)))))
         return -EINVAL;
-    const size_t n=(size_t)w*h;
+    size_t n=0, counts[11];
+    for (unsigned l=0, bw=w, bh=h;l<levels;++l) {
+        counts[l]=(size_t)bw*bh;
+        n+=counts[l];
+        bw=bw>1?bw/2:1; bh=bh>1?bh/2:1;
+    }
     const unsigned dim=format==VQ_RGB565 ? 12 : 16;
     float *features=malloc(n*16*sizeof(*features));
     projection_t *order=malloc(n*sizeof(*order));
+    uint16_t *weights=malloc(n*sizeof(*weights));
     uint32_t (*sums)[16]=calloc(entries,sizeof(*sums));
-    if (!features || !order || !sums) {
-        free(features); free(order); free(sums);
+    if (!features || !order || !sums || !weights) {
+        free(features); free(order); free(sums); free(weights);
         return -ENOMEM;
     }
+    /* The first two levels have unit weight; the smaller maps double
+     * successively for partition statistics only. */
+    for (size_t at=0,l=0;l<levels;++l)
+        for (size_t j=0;j<counts[l];++j) weights[at++]=l?1u<<(l-1):1u;
     for (size_t i=0;i<n;++i) {
         order[i]=(projection_t){.id=i};
         const uint8_t *p=points+16*i;
@@ -188,7 +213,7 @@ int vq_train_legacy_rgba(const uint8_t *points, unsigned w, unsigned h, unsigned
             if (region[i].n>=2 && region[i].error>region[r].error) r=i;
         if (region[r].error==0.) break;
         double error[2];
-        size_t cut=split(features,order+region[r].start,region[r].n,dim,error);
+        size_t cut=split(features,weights,order+region[r].start,region[r].n,dim,error);
         region[active]=(partition_t){region[r].start+cut,region[r].n-cut,error[1]};
         region[r].n=cut; region[r].error=error[0];
     }
@@ -206,11 +231,12 @@ int vq_train_legacy_rgba(const uint8_t *points, unsigned w, unsigned h, unsigned
     unsigned channels=dim/4;
     float assignment_error=0.f;
     for (size_t i=0;i<n;++i) {
+        bool tail=levels>1 && i==n-1;
         unsigned best=~0u, winner=0;
         for (unsigned c=0;c<active;++c) {
             unsigned error=0;
-            for (unsigned t=0;t<4;++t)
-                for (unsigned k=0;k<channels;++k) {
+            for (unsigned t=0;t<(tail?1u:4u);++t)
+                for (unsigned k=0;k<(tail?4u:channels);++k) {
                     unsigned j=t*4+k;
                     int d=(int)points[i*16+j]-book[c*16+j];
                     error+=d*d;
@@ -218,16 +244,22 @@ int vq_train_legacy_rgba(const uint8_t *points, unsigned w, unsigned h, unsigned
             if (error<best) { best=error; winner=c; }
         }
         indices[i]=winner; ++hits[winner];
-        assignment_error+=(float)best;
+        if (!tail) assignment_error+=(float)best;
         for (unsigned j=0;j<16;++j) sums[winner][j]+=points[i*16+j];
     }
     for (unsigned c=0;c<active;++c)
         if (hits[c])
             vq_quantize_legacy_vector(sums[c],hits[c],format,book+16*c);
-    free(sums); free(order); free(features);
-    int rc=order_book(book,indices,w,h,active);
+    free(sums); free(order); free(features); free(weights);
+    int rc=order_book(book,indices,w,h,levels,n,active);
     if (!rc && stats)
         *stats=(vq_legacy_stats_t){.used_entries=active,
             .fit_rms=sqrt((double)assignment_error/(4*channels*n))};
     return rc;
+}
+
+int vq_train_legacy_rgba(const uint8_t *points, unsigned w, unsigned h, unsigned entries,
+                         vq_format_t format, vq_metric_t metric,
+                         uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats) {
+    return vq_train_legacy_chain(points,w,h,1,entries,format,metric,book,indices,stats);
 }
