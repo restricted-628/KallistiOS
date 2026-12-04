@@ -196,7 +196,7 @@ Command Line Options:
 	Uses legacy vector-local rounding for RGB565, ARGB1555 or ARGB4444 VQ representatives. This preserves color averages across each 2x2 vector; it does not select a different clustering algorithm or guarantee the same file as a historical encoder.
 
 --vq-legacy-train
-	Uses an experimental covariance-split trainer for direct-color VQ without image dithering. Smaller mip levels are weighted in partitioning. Select --mipmap=legacy for matching mip preprocessing. Default training is unchanged.
+	Uses an experimental covariance-split trainer for direct-color VQ. Smaller mip levels are weighted in partitioning. Dither strengths 0, 0.5 and 1 select final block error diffusion. Select --mipmap=legacy for matching mip preprocessing. Default training is unchanged.
 
 --dither [amount], -d [amount]
 	Enables dithering. Currently, Floyd-Steinberg is used.

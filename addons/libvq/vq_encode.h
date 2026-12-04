@@ -114,10 +114,11 @@ int vq_train_legacy_rgba(const uint8_t *points, unsigned blocks_w,
                          vq_format_t format, vq_metric_t metric,
                          uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats);
 /* Concatenated raster block grids, largest first; the final 1x1
- * texel is replicated to fill one block. */
+ * texel is replicated to fill one block. Dither is 0 (off), 1 (half)
+ * or 2 (full) and applies during final assignment only. */
 int vq_train_legacy_chain(const uint8_t *points, unsigned blocks_w,
                           unsigned blocks_h, unsigned levels, unsigned entries,
-                          vq_format_t format, vq_metric_t metric,
+                          vq_format_t format, vq_metric_t metric, unsigned dither,
                           uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats);
 
 /* Joseph's private-palette layout: an indexed logical image and a

@@ -164,13 +164,36 @@ static int order_book(uint8_t *book, uint8_t *indices, unsigned w,
     return 0;
 }
 
+typedef struct { int left[4], right[4]; } row_error_t;
+
+static int clip(int v, int lo, int hi) {
+    return v<lo?lo:v>hi?hi:v;
+}
+
+static void diffuse(const uint8_t sample[16], const uint8_t center[16],
+                    unsigned strength, int from_left[2][4],
+                    row_error_t *down, row_error_t *diagonal) {
+    for (unsigned c=0;c<4;++c) {
+        int tr=clip(sample[4+c]-center[4+c],-16,16);
+        int bl=clip(sample[8+c]-center[8+c],-16,16);
+        int br=clip(sample[12+c]-center[12+c],-16,16);
+        if (strength==1) { tr/=2; bl/=2; br/=2; }
+        int across=3*tr/4, vertical=3*bl/4, corner=3*br/8;
+        from_left[0][c]=across;
+        from_left[1][c]=tr-across+corner;
+        down->left[c]+=vertical;
+        down->right[c]=bl-vertical+corner;
+        diagonal->left[c]=br-2*corner;
+    }
+}
+
 int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
                           unsigned levels, unsigned entries, vq_format_t format,
-                          vq_metric_t metric, uint8_t *book, uint8_t *indices,
+                          vq_metric_t metric, unsigned dither, uint8_t *book, uint8_t *indices,
                           vq_legacy_stats_t *stats) {
     if (!points || !book || !indices || !w || !h || w>1024 || h>1024 || !entries ||
         entries>256 || (unsigned)format>VQ_ARGB4444 ||
-        (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY || !levels || levels>11 ||
+        (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY || dither>2 || !levels || levels>11 ||
         (levels>1 && (w!=h || w!=(1u<<(levels-2)))))
         return -EINVAL;
     size_t n=0, counts[11];
@@ -184,8 +207,9 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
     projection_t *order=malloc(n*sizeof(*order));
     uint16_t *weights=malloc(n*sizeof(*weights));
     uint32_t (*sums)[16]=calloc(entries,sizeof(*sums));
-    if (!features || !order || !sums || !weights) {
-        free(features); free(order); free(sums); free(weights);
+    row_error_t *rows=dither?calloc(2*(w+1),sizeof(*rows)):NULL;
+    if (!features || !order || !sums || !weights || (dither && !rows)) {
+        free(features); free(order); free(sums); free(weights); free(rows);
         return -ENOMEM;
     }
     /* The first two levels have unit weight; the smaller maps double
@@ -230,27 +254,48 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
     unsigned hits[256]={0};
     unsigned channels=dim/4;
     float assignment_error=0.f;
-    for (size_t i=0;i<n;++i) {
-        bool tail=levels>1 && i==n-1;
-        unsigned best=~0u, winner=0;
-        for (unsigned c=0;c<active;++c) {
-            unsigned error=0;
-            for (unsigned t=0;t<(tail?1u:4u);++t)
-                for (unsigned k=0;k<(tail?4u:channels);++k) {
-                    unsigned j=t*4+k;
-                    int d=(int)points[i*16+j]-book[c*16+j];
-                    error+=d*d;
+    size_t i=0;
+    for (unsigned l=0,bw=w,bh=h;l<levels;++l) {
+        bool tail=levels>1 && l+1==levels;
+        row_error_t *above=rows, *below=dither?rows+(w+1):NULL;
+        if (dither) memset(above,0,(bw+1)*sizeof(*above));
+        for (unsigned y=0;y<bh;++y) {
+            int from_left[2][4]={{0}};
+            if (dither) memset(below,0,(bw+1)*sizeof(*below));
+            for (unsigned x=0;x<bw;++x,++i) {
+                uint8_t sample[16];
+                memcpy(sample,points+16*i,sizeof(sample));
+                if (dither && !tail)
+                    for (unsigned c=0;c<channels;++c) {
+                        sample[c]=clip(sample[c]+from_left[0][c]+above[x].left[c],0,255);
+                        sample[4+c]=clip(sample[4+c]+above[x].right[c],0,255);
+                        sample[8+c]=clip(sample[8+c]+from_left[1][c],0,255);
+                    }
+                unsigned best=~0u, winner=0;
+                for (unsigned c=0;c<active;++c) {
+                    unsigned error=0;
+                    for (unsigned t=0;t<(tail?1u:4u);++t)
+                        for (unsigned k=0;k<(tail?4u:channels);++k) {
+                            unsigned j=t*4+k;
+                            int d=(int)sample[j]-book[c*16+j];
+                            error+=d*d;
+                        }
+                    if (error<best) { best=error; winner=c; }
                 }
-            if (error<best) { best=error; winner=c; }
+                indices[i]=winner; ++hits[winner];
+                if (!tail) assignment_error+=(float)best;
+                for (unsigned j=0;j<16;++j) sums[winner][j]+=sample[j];
+                if (dither && !tail)
+                    diffuse(sample,book+16*winner,dither,from_left,&below[x],&below[x+1]);
+            }
+            row_error_t *tmp=above; above=below; below=tmp;
         }
-        indices[i]=winner; ++hits[winner];
-        if (!tail) assignment_error+=(float)best;
-        for (unsigned j=0;j<16;++j) sums[winner][j]+=points[i*16+j];
+        bw=bw>1?bw/2:1; bh=bh>1?bh/2:1;
     }
     for (unsigned c=0;c<active;++c)
         if (hits[c])
             vq_quantize_legacy_vector(sums[c],hits[c],format,book+16*c);
-    free(sums); free(order); free(features); free(weights);
+    free(sums); free(order); free(features); free(weights); free(rows);
     int rc=order_book(book,indices,w,h,levels,n,active);
     if (!rc && stats)
         *stats=(vq_legacy_stats_t){.used_entries=active,
@@ -261,5 +306,5 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
 int vq_train_legacy_rgba(const uint8_t *points, unsigned w, unsigned h, unsigned entries,
                          vq_format_t format, vq_metric_t metric,
                          uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats) {
-    return vq_train_legacy_chain(points,w,h,1,entries,format,metric,book,indices,stats);
+    return vq_train_legacy_chain(points,w,h,1,entries,format,metric,0,book,indices,stats);
 }

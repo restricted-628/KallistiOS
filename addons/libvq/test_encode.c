@@ -252,7 +252,7 @@ static void legacy_rounding(void) {
     }
     vq_texture_free(&t);
     opt.mips=VQ_MIP_LEGACY;
-    opt.dither=.5;
+    opt.dither=.25;
     assert(vq_encode_texture(&img,1,&opt,&t)==-EINVAL && !t.data);
 }
 
@@ -267,6 +267,7 @@ static void legacy_direct_color_corpus(void) {
         uint64_t digest;
         unsigned mips;
         bool invert;
+        float dither;
     } cases[] = {
         {32,16,0,VQ_RGB565,VQ_METRIC_DEFAULT,43.40385,UINT64_C(0xa0d47538f27f88e8)},
         {32,16,0,VQ_RGB565,VQ_METRIC_WEIGHTED,45.40768,UINT64_C(0x22d2125a2c138f46)},
@@ -280,6 +281,9 @@ static void legacy_direct_color_corpus(void) {
         {32,16,1,VQ_RGB565,VQ_METRIC_DEFAULT,46.44236,UINT64_C(0x1d3d8997fe0df3c2),true,false},
         {16,16,0,VQ_ARGB4444,VQ_METRIC_DEFAULT,45.153236,UINT64_C(0xd477f75cc9b14d60),true,true},
         {16,16,3,VQ_RGB565,VQ_METRIC_WEIGHTED_FREQUENCY,54.322582,UINT64_C(0x14f3d9b20ff2970b),2,false},
+        {32,16,3,VQ_RGB565,VQ_METRIC_WEIGHTED_FREQUENCY,56.595974,UINT64_C(0xcd522114c32f57d1),0,false,1},
+        {16,16,5,VQ_ARGB1555,VQ_METRIC_DEFAULT,72.77121,UINT64_C(0xce2bd851e02a953a),0,false,.5},
+        {16,16,0,VQ_ARGB4444,VQ_METRIC_DEFAULT,45.108356,UINT64_C(0x69dbdabb991c86b1),1,true,.5},
     };
     for (unsigned c = 0; c < sizeof(cases)/sizeof(cases[0]); ++c) {
         unsigned w=cases[c].width, salt=cases[c].salt;
@@ -315,6 +319,7 @@ static void legacy_direct_color_corpus(void) {
         opt.mips=cases[c].mips==2?VQ_MIP_SUPPLIED:
             cases[c].mips?VQ_MIP_LEGACY:VQ_MIP_NONE;
         opt.invert_alpha=cases[c].invert;
+        opt.dither=cases[c].dither;
         vq_texture_t tex={0};
         assert(vq_encode_texture(images,levels,&opt,&tex)==0);
         assert(tex.legacy_used_entries==opt.entries);

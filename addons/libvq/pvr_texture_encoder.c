@@ -457,7 +457,7 @@ static int pteCompressLegacy(PvrTexEncoder *pte) {
 		bw=bw>1?bw/2:1; bh=bh>1?bh/2:1;
 	}
 	int rc=vq_train_legacy_chain(raster,w,h,levels,k,(vq_format_t)pte->pixel_format,
-		pte->metric,book,labels,&pte->legacy_stats);
+		pte->metric,(unsigned)(2*pte->dither),book,labels,&pte->legacy_stats);
 	if (!rc) {
 		pxlABGR8888 colors[256*4];
 		for (unsigned c=0;c<k;++c)
@@ -1176,7 +1176,7 @@ int pteEncodeTexture(PvrTexEncoder *pte) {
 	}
 
 	//Do dithering
-	if (pte->dither && pte->pixel_format != PT_YUV) {
+	if (pte->dither && !pte->legacy_training && pte->pixel_format != PT_YUV) {
 		pteLog(LOG_PROGRESS, "Dithering...\n");
 		if ((error = pteDitherRaws(pte, pte->dither)))
 			return error;
@@ -1211,7 +1211,8 @@ int pteEncodeTexture(PvrTexEncoder *pte) {
 		return -EINVAL;
 	if (pte->legacy_training && (!pteIsCompressed(pte) || pte->stride ||
 	    (unsigned)pte->pixel_format > PT_ARGB4444 || pte->group_texels || pte->alternate_trainer ||
-	    pte->perfect_mips || pte->high_weight_mips || pte->dither ||
+	    pte->perfect_mips || pte->high_weight_mips ||
+	    (pte->dither != 0 && pte->dither != .5 && pte->dither != 1) ||
 	    pte->rgb_gamma != 1 || pte->alpha_gamma != 1))
 		return -EINVAL;
 	if (pteIsCompressed(pte)) {
