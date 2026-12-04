@@ -5,6 +5,7 @@ include dc/sound/adx_pipe.h
 include dc/sound/adx_input.h
 include dc/maple/mie.h
 include dc/expansion.h
+include dc/pvr/pvr_texture_heap.h
 include dc/pvr_skin_prepared.h
 include dc/pvr_chunk_skeleton_affine.h
 
@@ -1052,6 +1053,16 @@ pvr_txr_surface_bind
 pvr_txr_surface_bind_vq
 pvr_txr_surface_plan_reservation
 pvr_txr_surface_bind_reservation
+pvr_texture_heap_open
+pvr_texture_heap_close
+pvr_texture_heap_alloc
+pvr_texture_heap_free
+pvr_texture_heap_upload
+pvr_texture_heap_pin
+pvr_texture_heap_track
+pvr_texture_heap_discard
+pvr_texture_heap_retire
+pvr_texture_heap_compact_step
 pvr_txr_surface_release
 pvr_txr_residency_init
 pvr_txr_residency_acquire
