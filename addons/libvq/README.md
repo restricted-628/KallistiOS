@@ -32,13 +32,14 @@ Include `vq_encode.h` and link with `libvq.a` and the math library.
   or 4444. These are individual stages, not a full compatibility preset.
 - `legacy_training` (`--vq-legacy-train`) is an experimental initializer
   using legacy feature coordinates, covariance-axis splits and one packed
-  representative update. It accepts direct-color VQ with no, half, or
-  full block error diffusion, and weights smaller mips during partitioning. Pair
-  it with `--mipmap=legacy` to generate mips with the original box filter.
-  Regression tests cover fifteen complete files from synthetic R11b
-  VqCalc2 inputs, including generated and supplied mips and both dither
-  strengths. This is not general byte parity: degenerate padding,
-  grouped and YUV inputs are outside that result. With `--vq-rms`,
+  representative update. It accepts direct-color or YUV422 VQ with no,
+  half, or full block error diffusion and weights smaller mips during
+  partitioning. Pair it with `--mipmap=legacy` for the original box filter.
+  Regression tests cover twenty complete files from synthetic R11b
+  VqCalc2 inputs, including generated and supplied mips, both dither
+  strengths, and the dedicated RGB565 YUV mip tail. This is not general
+  byte parity: degenerate padding and grouped inputs are outside that
+  result. With `--vq-rms`,
   legacy training also reports the pre-update fit RMS separately.
 - Grouped VQ accepts an RGB group map with the color image. For mipmapped
   YUV, the final RGB565 word for the 1x1 level uses a dedicated last book slot,

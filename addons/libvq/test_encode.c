@@ -284,10 +284,15 @@ static void legacy_direct_color_corpus(void) {
         {32,16,3,VQ_RGB565,VQ_METRIC_WEIGHTED_FREQUENCY,56.595974,UINT64_C(0xcd522114c32f57d1),0,false,1},
         {16,16,5,VQ_ARGB1555,VQ_METRIC_DEFAULT,72.77121,UINT64_C(0xce2bd851e02a953a),0,false,.5},
         {16,16,0,VQ_ARGB4444,VQ_METRIC_DEFAULT,45.108356,UINT64_C(0x69dbdabb991c86b1),1,true,.5},
+        {16,16,0,VQ_YUV422,VQ_METRIC_DEFAULT,20.648006,UINT64_C(0x41800d57a75eee4f),2,false,1},
+        {16,16,2,VQ_YUV422,VQ_METRIC_DEFAULT,18.274242,UINT64_C(0x72073872c4ebdc03)},
+        {16,16,2,VQ_YUV422,VQ_METRIC_DEFAULT,18.694363,UINT64_C(0x1f971c7b9cc08f3e),0,false,1},
+        {32,16,4,VQ_YUV422,VQ_METRIC_DEFAULT,22.001461,UINT64_C(0xe4c33fd56638e4a6),1,false,.5},
+        {32,16,1,VQ_YUV422,VQ_METRIC_WEIGHTED_FREQUENCY,24.05689,UINT64_C(0x6377c582056dd380)},
     };
     for (unsigned c = 0; c < sizeof(cases)/sizeof(cases[0]); ++c) {
         unsigned w=cases[c].width, salt=cases[c].salt;
-        bool alpha=cases[c].format!=VQ_RGB565;
+        bool alpha=cases[c].format==VQ_ARGB1555 || cases[c].format==VQ_ARGB4444;
         vq_image_t images[11];
         unsigned levels=0;
         size_t n=0;

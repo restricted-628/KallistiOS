@@ -170,6 +170,40 @@ static int clip(int v, int lo, int hi) {
     return v<lo?lo:v>hi?hi:v;
 }
 
+/* Convert a raster color vector into two independent YUV422 pairs.
+ * Component 0 carries per-pixel luminance, component 1 shared
+ * chroma (U on the left, V on the right). */
+static void legacy_yuv422(uint8_t v[16]) {
+    const double inv=1.f/187.f;
+    for (unsigned at=0;at<16;at+=8) {
+        uint8_t *left=v+at, *right=left+4;
+        int r[2]={left[0],right[0]}, g[2]={left[1],right[1]}, b[2]={left[2],right[2]};
+        float u[2], cr[2];
+        for (unsigned i=0;i<2;++i) {
+            u[i]=(float)(32*(3*b[i]-r[i]-2*g[i])*inv);
+            cr[i]=(float)(16*(6*r[i]-5*g[i]-b[i])*inv);
+        }
+        left[1]=clip((int)(128.+.5*((double)u[0]+u[1])),0,255);
+        right[1]=clip((int)(128.+.5*((double)cr[0]+cr[1])),0,255);
+        for (unsigned i=0;i<2;++i) {
+            v[at+4*i]=(uint8_t)((55*r[i]+110*g[i]+22*b[i])*inv+.5);
+            v[at+4*i+2]=0;
+            v[at+4*i+3]=255;
+        }
+    }
+}
+
+static void quantize(const uint32_t sums[16], unsigned n, vq_format_t format,
+                     uint8_t out[16]) {
+    if (format != VQ_YUV422) {
+        vq_quantize_legacy_vector(sums,n,format,out);
+        return;
+    }
+    const float inv=1.f/n;
+    for (unsigned i=0;i<16;++i)
+        out[i]=(uint8_t)((double)sums[i]*inv+.5);
+}
+
 static void diffuse(const uint8_t sample[16], const uint8_t center[16],
                     unsigned strength, int from_left[2][4],
                     row_error_t *down, row_error_t *diagonal) {
@@ -192,7 +226,7 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
                           vq_metric_t metric, unsigned dither, uint8_t *book, uint8_t *indices,
                           vq_legacy_stats_t *stats) {
     if (!points || !book || !indices || !w || !h || w>1024 || h>1024 || !entries ||
-        entries>256 || (unsigned)format>VQ_ARGB4444 ||
+        entries>256 || (unsigned)format>VQ_YUV422 ||
         (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY || dither>2 || !levels || levels>11 ||
         (levels>1 && (w!=h || w!=(1u<<(levels-2)))))
         return -EINVAL;
@@ -202,24 +236,40 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
         n+=counts[l];
         bw=bw>1?bw/2:1; bh=bh>1?bh/2:1;
     }
-    const unsigned dim=format==VQ_RGB565 ? 12 : 16;
+    const bool yuv=format==VQ_YUV422, reserved=yuv && levels>1;
+    if (reserved && entries<2)
+        return -EINVAL;
+    if (reserved)
+        --entries;
+    const size_t nfit=n-reserved;
+    const unsigned dim=yuv?8:format==VQ_RGB565?12:16;
     float *features=malloc(n*16*sizeof(*features));
     projection_t *order=malloc(n*sizeof(*order));
     uint16_t *weights=malloc(n*sizeof(*weights));
     uint32_t (*sums)[16]=calloc(entries,sizeof(*sums));
     row_error_t *rows=dither?calloc(2*(w+1),sizeof(*rows)):NULL;
-    if (!features || !order || !sums || !weights || (dither && !rows)) {
-        free(features); free(order); free(sums); free(weights); free(rows);
+    uint8_t *converted=yuv?malloc(nfit*16):NULL;
+    if (!features || !order || !sums || !weights || (dither && !rows) ||
+        (yuv && !converted)) {
+        free(features); free(order); free(sums); free(weights); free(rows); free(converted);
         return -ENOMEM;
     }
     /* The first two levels have unit weight; the smaller maps double
      * successively for partition statistics only. */
     for (size_t at=0,l=0;l<levels;++l)
         for (size_t j=0;j<counts[l];++j) weights[at++]=l?1u<<(l-1):1u;
-    for (size_t i=0;i<n;++i) {
+    const uint8_t *fit_points=yuv?converted:points;
+    for (size_t i=0;i<nfit;++i) {
         order[i]=(projection_t){.id=i};
         const uint8_t *p=points+16*i;
-        if (dim==12) {
+        if (yuv) {
+            uint8_t *v=converted+16*i;
+            memcpy(v,p,16);
+            legacy_yuv422(v);
+            vq_legacy_metric_coordinates(v,metric & VQ_METRIC_FREQUENCY,features+16*i);
+            for (unsigned t=0;t<4;++t)
+                features[16*i+4+t]=v[4*t+1]*(metric & VQ_METRIC_WEIGHTED?.75f:1.f);
+        } else if (dim==12) {
             uint8_t opaque[16];
             memcpy(opaque,p,16);
             for (unsigned j=3;j<16;j+=4) opaque[j]=255;
@@ -227,7 +277,7 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
         } else
             vq_legacy_metric_coordinates(p,metric,features+16*i);
     }
-    partition_t region[256]={{0,n,1.}};
+    partition_t region[256]={{0,nfit,1.}};
     unsigned active=1;
     for (;active<entries;++active) {
         unsigned r=0;
@@ -246,8 +296,8 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
         partition_t r=region[c];
         uint32_t sum[16]={0};
         for (size_t i=r.start;i<r.start+r.n;++i)
-            for (unsigned j=0;j<16;++j) sum[j]+=points[16*order[i].id+j];
-        vq_quantize_legacy_vector(sum,r.n,format,book+16*c);
+            for (unsigned j=0;j<16;++j) sum[j]+=fit_points[16*order[i].id+j];
+        quantize(sum,r.n,format,book+16*c);
     }
     /* One assignment against packed representatives, then update them.
      * Labels still name the clusters whose samples supplied the update. */
@@ -255,8 +305,10 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
     unsigned channels=dim/4;
     float assignment_error=0.f;
     size_t i=0;
-    for (unsigned l=0,bw=w,bh=h;l<levels;++l) {
-        bool tail=levels>1 && l+1==levels;
+    for (unsigned l=0,bw=w,bh=h;l<levels-reserved;++l) {
+        /* This is the final one-block map of the fit. YUV has reserved
+         * the RGB565 1x1, so the last map participating is its 2x2. */
+        bool tail=levels>1 && l+1==levels-reserved;
         row_error_t *above=rows, *below=dither?rows+(w+1):NULL;
         if (dither) memset(above,0,(bw+1)*sizeof(*above));
         for (unsigned y=0;y<bh;++y) {
@@ -264,9 +316,9 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
             if (dither) memset(below,0,(bw+1)*sizeof(*below));
             for (unsigned x=0;x<bw;++x,++i) {
                 uint8_t sample[16];
-                memcpy(sample,points+16*i,sizeof(sample));
+                memcpy(sample,fit_points+16*i,sizeof(sample));
                 if (dither && !tail)
-                    for (unsigned c=0;c<channels;++c) {
+                    for (unsigned c=0;c<(yuv?1u:channels);++c) {
                         sample[c]=clip(sample[c]+from_left[0][c]+above[x].left[c],0,255);
                         sample[4+c]=clip(sample[4+c]+above[x].right[c],0,255);
                         sample[8+c]=clip(sample[8+c]+from_left[1][c],0,255);
@@ -294,12 +346,18 @@ int vq_train_legacy_chain(const uint8_t *points, unsigned w, unsigned h,
     }
     for (unsigned c=0;c<active;++c)
         if (hits[c])
-            vq_quantize_legacy_vector(sums[c],hits[c],format,book+16*c);
-    free(sums); free(order); free(features); free(weights); free(rows);
-    int rc=order_book(book,indices,w,h,levels,n,active);
+            quantize(sums[c],hits[c],format,book+16*c);
+    if (reserved) {
+        uint32_t color[16];
+        for (unsigned j=0;j<16;++j) color[j]=points[16*nfit+j];
+        quantize(color,1,VQ_RGB565,book+16*entries);
+        indices[nfit]=entries;
+    }
+    free(sums); free(order); free(features); free(weights); free(rows); free(converted);
+    int rc=order_book(book,indices,w,h,levels-reserved,nfit,active);
     if (!rc && stats)
-        *stats=(vq_legacy_stats_t){.used_entries=active,
-            .fit_rms=sqrt((double)assignment_error/(4*channels*n))};
+        *stats=(vq_legacy_stats_t){.used_entries=active+reserved,
+            .fit_rms=sqrt((double)assignment_error/(4*(yuv?3u:channels)*nfit))};
     return rc;
 }
 

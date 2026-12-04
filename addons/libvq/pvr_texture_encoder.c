@@ -463,8 +463,19 @@ static int pteCompressLegacy(PvrTexEncoder *pte) {
 		for (unsigned c=0;c<k;++c)
 			for (unsigned t=0;t<4;++t)
 				memcpy(colors+c*4+order[t],book+16*c+4*t,4);
-		ptConvertToTargetFormat(colors,k,4,NULL,0,
-			(uint8_t *)pte->pvr_codebook+8*base,pte->pixel_format);
+		uint8_t *packed=(uint8_t *)pte->pvr_codebook+8*base;
+		if (pte->pixel_format==PT_YUV) {
+			unsigned tail=levels>1;
+			for (unsigned j=0;j<(k-tail)*4;++j) {
+				packed[2*j]=colors[j].g;
+				packed[2*j+1]=colors[j].r;
+			}
+			if (tail)
+				ptConvertToTargetFormat(colors+(k-1)*4,1,4,NULL,0,
+					packed+8*(k-1),PT_RGB565);
+		} else {
+			ptConvertToTargetFormat(colors,k,4,NULL,0,packed,pte->pixel_format);
+		}
 		at=0;
 		for (unsigned l=levels,bw=w,bh=h;l;--l) {
 			size_t first=levels>1?MipMapOffset(PT_RGB565,1,l-1):0;
@@ -1210,7 +1221,7 @@ int pteEncodeTexture(PvrTexEncoder *pte) {
 	    pte->perfect_mips || pte->rgb_gamma != 1 || pte->alpha_gamma != 1))
 		return -EINVAL;
 	if (pte->legacy_training && (!pteIsCompressed(pte) || pte->stride ||
-	    (unsigned)pte->pixel_format > PT_ARGB4444 || pte->group_texels || pte->alternate_trainer ||
+	    (unsigned)pte->pixel_format > PT_YUV || pte->group_texels || pte->alternate_trainer ||
 	    pte->perfect_mips || pte->high_weight_mips ||
 	    (pte->dither != 0 && pte->dither != .5 && pte->dither != 1) ||
 	    pte->rgb_gamma != 1 || pte->alpha_gamma != 1))

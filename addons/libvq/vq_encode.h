@@ -52,7 +52,7 @@ typedef struct {
     bool alternate_trainer;
     bool invert_alpha, measure_rms, locality_order;
     bool legacy_vector_quantization; /* ARGB1555, RGB565 and ARGB4444 VQ. */
-    bool legacy_training; /* Experimental direct-color trainer. */
+    bool legacy_training; /* Experimental direct-color and YUV422 trainer. */
     bool strided, flip_v, mip_shift, texconv_normals;
     unsigned perfect_mips, high_weight_mips;
     float dither, rgb_gamma, alpha_gamma;
@@ -115,7 +115,9 @@ int vq_train_legacy_rgba(const uint8_t *points, unsigned blocks_w,
                          uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats);
 /* Concatenated raster block grids, largest first; the final 1x1
  * texel is replicated to fill one block. Dither is 0 (off), 1 (half)
- * or 2 (full) and applies during final assignment only. */
+ * or 2 (full) and applies during final assignment only. YUV422
+ * returns luminance/chroma tuples, apart from its RGB565 mip-tail
+ * representative (the last requested entry). */
 int vq_train_legacy_chain(const uint8_t *points, unsigned blocks_w,
                           unsigned blocks_h, unsigned levels, unsigned entries,
                           vq_format_t format, vq_metric_t metric, unsigned dither,
