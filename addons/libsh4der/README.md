@@ -1,9 +1,21 @@
 # SH4DER-PVR for KOS Experimental
 
 Pinned dependency: [JiltedValkyrie/SH4DER-PVR](https://github.com/JiltedValkyrie/SH4DER-PVR)
-at `0a2f81752eab253aab19f64eabb2da5884e7866e`. The KOS adapter builds against
-KOS's SH4ZAM pin, not the demo suite's nested SH4ZAM or DCE sender. The upstream checkout is
-unmodified. Initialize it with `git submodule update --init --recursive`.
+at `593bbe30f972d0b153a6ae79eb67a2eec93a31f6`. Initialize these dependencies
+from the KOS root:
+
+```sh
+git submodule update --init -- addons/libsh4zam/upstream addons/libsh4der/upstream
+git -C addons/libsh4der/upstream submodule update --init -- third_party/kosmaths
+```
+
+The addon and its consumers use KOS's SH4ZAM pin. The public upstream colour,
+PSM raster, SQ sender and view-cull headers also use KOSMOS Maths at
+`1871c1773f1d297b650d0f539c52e72a2ef1e8ad`. Their five KOSMOS Maths headers
+and shared definitions resolve through the existing KOS addon include directory. The SQ sender exposes
+low-level device operations. Applications using the KOS renderer submit through
+KOS and retain its scene, list and DMA ownership.
+
 When upgrading a built checkout from `32912914`, clean this addon before
 rebuilding: old dependency files name sources under `sh4dow-dc/src/` that
 now live in `src/`. Recompile consumers of the inline headers as well.
@@ -37,7 +49,6 @@ shows the two KOS passes and their resource lifetimes. With the fork environment
 sourced, build `addons/libsh4der` and then the example with make.
 The upstream planar, spark, bolt, mote and PVRX submission or device backends
 are not linked. Use the fork's PVR interfaces for scene and device ownership.
-The vendored SH4ZAM-DCE is not installed as a second math provider.
 
 The accepted build profile is the fork's ordinary `-O2` without fast-math.
 Inline helpers also inherit their application's flags. The bundled foot-shadow
@@ -97,7 +108,8 @@ plugins or software packages. Their stated permission for incorporation in
 larger personal/commercial products does not remove those conditions.
 
 Preserve credits for Jilted Valkyrie (SH4DER-PVR and SH4DOW-DC),
-and Falco Girgis and contributors (SH4ZAM, separately MIT licensed). This
+Falco Girgis and contributors (SH4ZAM, MIT), and Jilted Valkyrie
+([KOSMOS Maths, MIT](upstream/third_party/kosmaths/LICENSE)). This
 adapter does not relicense any dependency under KOS's license.
 
 ## Cone spotlight for an ordinary Compact cache

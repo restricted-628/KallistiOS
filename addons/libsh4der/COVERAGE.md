@@ -1,6 +1,6 @@
 # SH4DER and SH4DOW integration coverage
 
-Pinned source: SH4DER `0a2f8175`, including SH4DOW in the main source tree.
+Pinned source: SH4DER `593bbe30`, including SH4DOW in the main source tree.
 The rows below cover the fork adapters, not every upstream demo or header.
 Availability of a math header alone does not establish renderer integration.
 

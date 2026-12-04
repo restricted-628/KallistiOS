@@ -5,7 +5,9 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBMODULE = "addons/libsh4der/upstream"
-PIN = "0a2f81752eab253aab19f64eabb2da5884e7866e"
+PIN = "593bbe30f972d0b153a6ae79eb67a2eec93a31f6"
+MATHS_PATH = "third_party/kosmaths"
+MATHS_PIN = "1871c1773f1d297b650d0f539c52e72a2ef1e8ad"
 URL = "https://github.com/JiltedValkyrie/SH4DER-PVR.git"
 
 
@@ -25,12 +27,22 @@ def verify():
         raise ValueError("vendor path is not its own repository")
     if git(vendor, "rev-parse", "HEAD") != PIN or git(vendor, "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("vendor checkout is not the clean reviewed pin")
-    for name, target in (("sh4der", "include"),
-                         ("sh4dow_dc.h", "include/sh4dow_dc.h")):
+    maths = vendor / MATHS_PATH
+    if not (maths / ".git").exists():
+        raise ValueError("initialize SH4DER's third_party/kosmaths submodule")
+    if git(vendor, "ls-tree", "HEAD", MATHS_PATH).split() != ["160000", "commit", MATHS_PIN, MATHS_PATH]:
+        raise ValueError("unexpected KOSMOS Maths gitlink")
+    if git(maths, "rev-parse", "HEAD") != MATHS_PIN or git(maths, "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("KOSMOS Maths checkout is not the clean reviewed pin")
+    links = [("sh4der", "include"), ("sh4dow_dc.h", "include/sh4dow_dc.h")]
+    for header in ("ksma_cdefs.h", "ksma_colour.h", "ksma_planes.h",
+                   "ksma_shadow.h", "ksma_sqsend.h", "ksma_tri_row.h"):
+        links.append((f"kosmaths/{header}", f"{MATHS_PATH}/include/kosmaths/{header}"))
+    for name, target in links:
         link = ROOT / "addons/include" / name
         if not link.is_symlink() or link.resolve(strict=True) != vendor / target:
             raise ValueError(f"unexpected public header link: {name}")
-    for license_path in (vendor / "LICENSE", ROOT / "addons/libsh4der/LICENSE.SH4DOW-DC"):
+    for license_path in (vendor / "LICENSE", maths / "LICENSE", ROOT / "addons/libsh4der/LICENSE.SH4DOW-DC"):
         if not license_path.is_file():
             raise ValueError(f"missing dependency license: {license_path}")
 

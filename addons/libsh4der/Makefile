@@ -9,7 +9,7 @@ OBJS = .build/sh4der_core.o .build/sh4der_blade.o \
 
 ifeq ($(wildcard upstream/include/sh4der_core.h),)
 ifneq ($(MAKECMDGOALS),clean)
-$(error SH4DER-PVR is missing. Run git submodule update --init --recursive)
+$(error SH4DER-PVR is missing. Initialize addons/libsh4der/upstream from the KOS root (see README.md))
 endif
 endif
 
