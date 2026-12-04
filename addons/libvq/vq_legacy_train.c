@@ -33,41 +33,66 @@ static void sort_projection(projection_t *p, size_t n) {
     }
 }
 
-/* Symmetric cyclic Jacobi diagonalization of a small covariance matrix. */
+/* Thresholded symmetric Jacobi rotations. The matrix and eigenvector
+ * state use binary32, with widened intermediates across each rotation. */
+static void rotate_pair(float *a, float *b, double s, double tau) {
+    double x=*a,y=*b;
+    *a=(float)(x-s*(y+x*tau));
+    *b=(float)(y+s*(x-y*tau));
+}
+
 static void principal_axis(double a[16][16], unsigned dim, double axis[16]) {
-    double v[16][16] = {{0}};
-    for (unsigned i=0; i<dim; ++i)
-        v[i][i]=1.;
-    for (unsigned pass=0; pass<16; ++pass) {
-        bool changed=false;
+    float m[16][16], v[16][16]={{0}}, base[16], eigen[16], delta[16]={0};
+    for (unsigned i=0;i<dim;++i) {
+        for (unsigned j=0;j<dim;++j) m[i][j]=(float)a[i][j];
+        v[i][i]=1.f;
+        base[i]=eigen[i]=m[i][i];
+    }
+    for (unsigned sweep=1;sweep<=50;++sweep) {
+        double off=0.;
+        for (unsigned i=0;i<dim;++i)
+            for (unsigned j=i+1;j<dim;++j) off+=fabsf(m[i][j]);
+        if ((float)off==0.f) break;
+        float threshold=sweep<=3?(float)((float)off*.2f/(dim*dim)):0.f;
         for (unsigned i=0;i<dim;++i) for (unsigned j=i+1;j<dim;++j) {
-            double cross=a[i][j];
-            if (fabs(cross)<=1.e-12*(fabs(a[i][i])+fabs(a[j][j])+1.))
+            float cross=m[i][j];
+            double amount=(float)(100.*fabsf(cross));
+            double ei=fabsf(eigen[i]),ej=fabsf(eigen[j]);
+            if (sweep>4 && ei+amount==ei && ej+amount==ej) {
+                m[i][j]=0.f;
                 continue;
-            double slope=(a[j][j]-a[i][i])/(2.*cross);
-            double t=copysign(1./(fabs(slope)+hypot(slope,1.)),slope);
-            double c=1./hypot(t,1.),s=t*c;
-            a[i][i]-=t*cross; a[j][j]+=t*cross;
-            a[i][j]=a[j][i]=0.;
-            for (unsigned m=0;m<dim;++m) {
-                if (m!=i && m!=j) {
-                    double u=a[m][i],w=a[m][j];
-                    a[m][i]=a[i][m]=c*u-s*w;
-                    a[m][j]=a[j][m]=s*u+c*w;
-                }
-                double u=v[m][i],w=v[m][j];
-                v[m][i]=c*u-s*w; v[m][j]=s*u+c*w;
             }
-            changed=true;
+            if (fabsf(cross)<=threshold) continue;
+            double gap=(double)eigen[j]-eigen[i];
+            float tangent;
+            if (fabs(gap)+amount==fabs(gap))
+                tangent=(float)(cross/(double)(float)gap);
+            else {
+                double slope=.5*(float)gap/cross;
+                tangent=(float)copysign(1./(fabs(slope)+sqrt(1.+slope*slope)),slope);
+            }
+            double cosine=1./sqrt(1.+(double)tangent*tangent);
+            float sine=(float)(tangent*cosine);
+            float tau=(float)(sine/(1.+cosine));
+            double shift=(double)tangent*cross;
+            delta[i]=(float)(delta[i]-shift); delta[j]=(float)(delta[j]+shift);
+            eigen[i]=(float)(eigen[i]-shift); eigen[j]=(float)(eigen[j]+shift);
+            m[i][j]=0.f;
+            for (unsigned k=0;k<i;++k) rotate_pair(&m[k][i],&m[k][j],sine,tau);
+            for (unsigned k=i+1;k<j;++k) rotate_pair(&m[i][k],&m[k][j],sine,tau);
+            for (unsigned k=j+1;k<dim;++k) rotate_pair(&m[i][k],&m[j][k],sine,tau);
+            for (unsigned k=0;k<dim;++k) rotate_pair(&v[k][i],&v[k][j],sine,tau);
         }
-        if (!changed)
-            break;
+        for (unsigned i=0;i<dim;++i) {
+            base[i]+=delta[i];
+            eigen[i]=base[i];
+            delta[i]=0.f;
+        }
     }
     unsigned best=0;
     for (unsigned i=1;i<dim;++i)
-        if (a[i][i]>a[best][best]) best=i;
-    for (unsigned i=0;i<dim;++i)
-        axis[i]=v[i][best];
+        if (eigen[i]>eigen[best]) best=i;
+    for (unsigned i=0;i<dim;++i) axis[i]=v[i][best];
 }
 
 static size_t split(const float *features, const uint16_t *weights,
@@ -87,7 +112,7 @@ static size_t split(const float *features, const uint16_t *weights,
     }
     for (unsigned c=0;c<dim;++c)
         for (unsigned j=c;j<dim;++j)
-            cov[j][c]=cov[c][j]=cov[c][j]-all[c]*all[j]/population;
+            cov[j][c]=cov[c][j]=(float)(cov[c][j]-all[c]*all[j]/population);
     principal_axis(cov,dim,axis);
     for (size_t i=0;i<n;++i) {
         const float *v=features+16*p[i].id;
@@ -300,9 +325,9 @@ static int compare_neighbors(const void *a, const void *b) {
     return (int)l->code-(int)r->code;
 }
 
-static unsigned search_grouped(const search_node_t *node, const uint8_t *sample,
-                               const uint8_t *book, const neighbor_t *links,
-                               unsigned count, unsigned *distance) {
+static unsigned search_book(const search_node_t *node, const uint8_t *sample,
+                            const uint8_t *book, const neighbor_t *links,
+                            unsigned count, unsigned *distance) {
     const search_node_t *tree=node;
     while (node->child[0]>=0) {
         int dot=0;
@@ -363,7 +388,7 @@ static int train_chain(const uint8_t *points, unsigned w, unsigned h,
     uint16_t *weights=malloc(n*sizeof(*weights));
     uint32_t (*sums)[16]=calloc(entries,sizeof(*sums));
     row_error_t *rows=dither?calloc(2*(w+1),sizeof(*rows)):NULL;
-    bool transform=yuv || groups;
+    bool transform=yuv || groups || format==VQ_RGB565;
     uint8_t *converted=transform?malloc(nfit*16):NULL;
     if (!features || !order || !sums || !weights || (dither && !rows) ||
         (transform && !converted)) {
@@ -393,11 +418,6 @@ static int train_chain(const uint8_t *points, unsigned w, unsigned h,
             }
             if (groups)
                 for (unsigned t=0;t<4;++t) features[16*i+dim-4+t]=256.f*g;
-        } else if (dim==12) {
-            uint8_t opaque[16];
-            memcpy(opaque,p,16);
-            for (unsigned j=3;j<16;j+=4) opaque[j]=255;
-            vq_legacy_metric_coordinates(opaque,metric,features+16*i);
         } else
             vq_legacy_metric_coordinates(p,metric,features+16*i);
     }
@@ -416,14 +436,12 @@ static int train_chain(const uint8_t *points, unsigned w, unsigned h,
         size_t cut=split(features,weights,order+region[r].start,region[r].n,dim,error);
         region[active]=(partition_t){region[r].start+cut,region[r].n-cut,error[1]};
         region[r].n=cut; region[r].error=error[0];
-        if (groups) {
-            unsigned left=2*active-1, right=2*active;
-            search_node_t *node=tree+pnode[r];
-            node->child[0]=right; node->child[1]=left;
-            tree[left]=(search_node_t){.child={-1,-1},.code=r};
-            tree[right]=(search_node_t){.child={-1,-1},.code=active};
-            pnode[r]=left; pnode[active]=right;
-        }
+        unsigned left=2*active-1, right=2*active;
+        search_node_t *node=tree+pnode[r];
+        node->child[0]=right; node->child[1]=left;
+        tree[left]=(search_node_t){.child={-1,-1},.code=r};
+        tree[right]=(search_node_t){.child={-1,-1},.code=active};
+        pnode[r]=left; pnode[active]=right;
     }
     memset(book,0,16*entries);
     uint8_t group_id[256]={0};
@@ -443,25 +461,22 @@ static int train_chain(const uint8_t *points, unsigned w, unsigned h,
      * Labels still name the clusters whose samples supplied the update. */
     unsigned hits[256]={0};
     unsigned channels=groups?4:colors/4;
-    neighbor_t *neighbors=NULL;
-    if (groups) {
-        neighbors=malloc(active*active*sizeof(*neighbors));
-        if (!neighbors) {
-            free(sums); free(order); free(features); free(weights); free(rows); free(converted);
-            return -ENOMEM;
-        }
-        uint8_t center[16];
-        prepare_search(tree,0,book,center);
-        for (unsigned i=0;i<active;++i) {
-            neighbor_t *row=neighbors+i*(active-1);
-            unsigned at=0;
-            for (unsigned j=0;j<active;++j)
-                if (j!=i) {
-                    unsigned sse=vector_sse(book+16*i,book+16*j,16);
-                    row[at++]=(neighbor_t){j,sse+(group_id[i]!=group_id[j]?0x40000u:0u)};
-                }
-            qsort(row,active-1,sizeof(*row),compare_neighbors);
-        }
+    neighbor_t *neighbors=malloc(active*active*sizeof(*neighbors));
+    if (!neighbors) {
+        free(sums); free(order); free(features); free(weights); free(rows); free(converted);
+        return -ENOMEM;
+    }
+    uint8_t center[16];
+    prepare_search(tree,0,book,center);
+    for (unsigned i=0;i<active;++i) {
+        neighbor_t *row=neighbors+i*(active-1);
+        unsigned at=0;
+        for (unsigned j=0;j<active;++j)
+            if (j!=i) {
+                unsigned sse=vector_sse(book+16*i,book+16*j,16);
+                row[at++]=(neighbor_t){j,sse+(group_id[i]!=group_id[j]?0x40000u:0u)};
+            }
+        qsort(row,active-1,sizeof(*row),compare_neighbors);
     }
     float assignment_error=0.f;
     size_t i=0;
@@ -484,8 +499,8 @@ static int train_chain(const uint8_t *points, unsigned w, unsigned h,
                         sample[8+c]=clip(sample[8+c]+from_left[1][c],0,255);
                     }
                 unsigned best=~0u, winner=0, fit_error=0;
-                if (groups && !tail)
-                    winner=search_grouped(tree,sample,book,neighbors,active,&fit_error);
+                if (!tail)
+                    winner=search_book(tree,sample,book,neighbors,active,&fit_error);
                 else {
                     for (unsigned c=0;c<active;++c) {
                         unsigned error=0;

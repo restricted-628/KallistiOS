@@ -35,9 +35,10 @@ Include `vq_encode.h` and link with `libvq.a` and the math library.
   representative update. It accepts direct-color or YUV422 VQ with no,
   half, or full block error diffusion and weights smaller mips during
   partitioning. Pair it with `--mipmap=legacy` for the original box filter.
-  Regression tests cover twenty-seven complete files from synthetic R11b
+  Regression tests cover twenty-nine complete files from synthetic R11b
   VqCalc2 and VqCalcGrouped inputs, including generated and supplied mips,
-  both dither strengths, both group modes, and the RGB565 YUV mip tail.
+  both dither strengths, both group modes, a full 256-entry codebook,
+  a 256x256 mip chain, and the RGB565 YUV mip tail.
   Degenerate output padding and untested inputs are not covered by that
   byte-parity claim. With `--vq-rms`,
   legacy training also reports the pre-update fit RMS separately.
