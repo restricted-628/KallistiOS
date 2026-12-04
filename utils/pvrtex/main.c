@@ -249,6 +249,8 @@ int main(int argc, char **argv) {
 		{"vq-metric", 3, OPTPARSE_REQUIRED},
 		{"vq-locality", 4, OPTPARSE_NONE},
 		{"vq-rms", 5, OPTPARSE_NONE},
+		{"vq-vector-rounding", 6, OPTPARSE_NONE},
+		{"vq-legacy-train", 7, OPTPARSE_NONE},
 		{0}
 	};
 
@@ -266,6 +268,13 @@ int main(int argc, char **argv) {
 	optparse_init(&options, argv);
 	while ((option = optparse_long(&options, longopts, NULL)) != -1) {
 		switch(option) {
+		case 7:
+			pte.legacy_training = true;
+			pte.alternate_trainer = false;
+			break;
+		case 6:
+			pte.legacy_vector_quantization = true;
+			break;
 		case 5:
 			show_vq_rms = true;
 			break;
@@ -391,6 +400,8 @@ int main(int argc, char **argv) {
 					pte.want_mips = PTE_MIP_FILTER4;
 				else if (!strcasecmp(options.optarg, "fourier"))
 					pte.want_mips = PTE_MIP_FOURIER;
+				else if (!strcasecmp(options.optarg, "legacy"))
+					pte.want_mips = PTE_MIP_LEGACY;
 				else if (!strcasecmp(options.optarg, "quality"))
 					;	//default
 				else
@@ -546,6 +557,9 @@ int main(int argc, char **argv) {
 		int rc = pteMeasureVqRms(&pte, &rms);
 		ErrorExitOn(rc, "Could not measure VQ RMS: %s\n", strerror(-rc));
 		pteLog(LOG_COMPLETION, "VQ RMS: %.6f\n", rms);
+		if (pte.legacy_training)
+			pteLog(LOG_COMPLETION, "Legacy fit RMS: %.6f\n",
+				pte.legacy_stats.fit_rms);
 	}
 
 	//Make preview

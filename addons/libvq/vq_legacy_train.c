@@ -1,0 +1,233 @@
+/* Experimental direct-color trainer: covariance splits and one Lloyd pass. */
+#include "vq_encode.h"
+
+#include <errno.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { uint32_t id; float key; } projection_t;
+typedef struct { size_t start, n; double error; } partition_t;
+
+static void sort_projection(projection_t *p, size_t n) {
+    /* Observed legacy ordering: negative keys precede positive keys but
+     * run toward larger magnitudes. Negative insertion also leaves the
+     * origin anchored. Both affect where the cut is evaluated. */
+    size_t gap=1;
+    while (gap<=n/9) gap=gap*3+1;
+    for (;gap;gap/=3) {
+        for (size_t i=gap;i<n;++i) {
+            projection_t v=p[i];
+            size_t j=i;
+            while (j>=gap) {
+                float prev=p[j-gap].key;
+                bool move=signbit(v.key) ?
+                    j!=gap && (!signbit(prev) || prev<v.key) : prev>v.key;
+                if (!move)
+                    break;
+                p[j]=p[j-gap];
+                j-=gap;
+            }
+            p[j]=v;
+        }
+    }
+}
+
+/* Symmetric cyclic Jacobi diagonalization of a small covariance matrix. */
+static void principal_axis(double a[16][16], unsigned dim, double axis[16]) {
+    double v[16][16] = {{0}};
+    for (unsigned i=0; i<dim; ++i)
+        v[i][i]=1.;
+    for (unsigned pass=0; pass<16; ++pass) {
+        bool changed=false;
+        for (unsigned i=0;i<dim;++i) for (unsigned j=i+1;j<dim;++j) {
+            double cross=a[i][j];
+            if (fabs(cross)<=1.e-12*(fabs(a[i][i])+fabs(a[j][j])+1.))
+                continue;
+            double slope=(a[j][j]-a[i][i])/(2.*cross);
+            double t=copysign(1./(fabs(slope)+hypot(slope,1.)),slope);
+            double c=1./hypot(t,1.),s=t*c;
+            a[i][i]-=t*cross; a[j][j]+=t*cross;
+            a[i][j]=a[j][i]=0.;
+            for (unsigned m=0;m<dim;++m) {
+                if (m!=i && m!=j) {
+                    double u=a[m][i],w=a[m][j];
+                    a[m][i]=a[i][m]=c*u-s*w;
+                    a[m][j]=a[j][m]=s*u+c*w;
+                }
+                double u=v[m][i],w=v[m][j];
+                v[m][i]=c*u-s*w; v[m][j]=s*u+c*w;
+            }
+            changed=true;
+        }
+        if (!changed)
+            break;
+    }
+    unsigned best=0;
+    for (unsigned i=1;i<dim;++i)
+        if (a[i][i]>a[best][best]) best=i;
+    for (unsigned i=0;i<dim;++i)
+        axis[i]=v[i][best];
+}
+
+static size_t split(const float *features, projection_t *p, size_t n,
+                    unsigned dim, double errors[2]) {
+    double all[16]={0}, cov[16][16]={{0}}, axis[16], ss=0.;
+    for (size_t i=0;i<n;++i) {
+        const float *v=features+16*p[i].id;
+        for (unsigned c=0;c<dim;++c) {
+            all[c]+=v[c];
+            ss+=(double)v[c]*v[c];
+            for (unsigned j=c;j<dim;++j) cov[c][j]+=(double)v[c]*v[j];
+        }
+    }
+    for (unsigned c=0;c<dim;++c)
+        for (unsigned j=c;j<dim;++j)
+            cov[j][c]=cov[c][j]=cov[c][j]-all[c]*all[j]/n;
+    principal_axis(cov,dim,axis);
+    for (size_t i=0;i<n;++i) {
+        const float *v=features+16*p[i].id;
+        double dot=0.;
+        for (unsigned j=0;j<dim;++j) dot+=(double)v[j]*(float)axis[j];
+        p[i].key=(float)dot;
+    }
+    sort_projection(p,n);
+    size_t best=1;
+    double left[16]={0}, left_ss=0., best_error=HUGE_VAL;
+    for (size_t cut=1;cut<n;++cut) {
+        const float *v=features+16*p[cut-1].id;
+        double l2=0.,r2=0.;
+        for (unsigned j=0;j<dim;++j) {
+            left[j]+=v[j]; left_ss+=(double)v[j]*v[j];
+            l2+=left[j]*left[j];
+            double r=all[j]-left[j];
+            r2+=r*r;
+        }
+        double l=fmax(0.,left_ss-l2/cut), r=fmax(0.,ss-left_ss-r2/(n-cut));
+        if (l+r<best_error) {
+            best=cut; best_error=l+r;
+            errors[0]=l; errors[1]=r;
+        }
+    }
+    return best;
+}
+
+static int order_book(uint8_t *book, uint8_t *indices, unsigned w,
+                      unsigned h, unsigned k) {
+    if (k<2) return 0;
+    uint32_t (*edge)[256]=calloc(k,sizeof(*edge));
+    if (!edge) return -ENOMEM;
+    for (unsigned y=1;y+1<h;++y) for (unsigned x=1;x+1<w;++x) {
+        size_t i=(size_t)y*w+x;
+        unsigned a=indices[i];
+        const unsigned next[]={indices[i-1],indices[i+1],indices[i-w],indices[i+w]};
+        for(unsigned j=0;j<4;++j) if (next[j]!=a) {
+            ++edge[a][next[j]];
+            ++edge[next[j]][a];
+        }
+    }
+    unsigned a=0,b=1;
+    for (unsigned i=0;i<k;++i) for(unsigned j=i+1;j<k;++j)
+        if (edge[i][j]>edge[a][b]) {a=i;b=j;}
+    uint8_t copy[256*16], remap[256];
+    bool used[256]={0};
+    used[a]=used[b]=true;
+    remap[a]=0; remap[b]=1;
+    memcpy(copy,book+16*a,16);
+    memcpy(copy+16,book+16*b,16);
+    for (unsigned i=2;i<k;++i) {
+        unsigned winner=k, best=0;
+        for (unsigned c=0;c<k;++c) if (!used[c]) {
+            unsigned total=0;
+            for (unsigned j=0;j<k;++j) if (used[j]) total+=edge[c][j];
+            if (winner==k || total>best) { winner=c;best=total; }
+        }
+        used[winner]=true; remap[winner]=i;
+        memcpy(copy+16*i,book+16*winner,16);
+    }
+    memcpy(book,copy,16*k);
+    for (size_t i=0;i<(size_t)w*h;++i) indices[i]=remap[indices[i]];
+    free(edge);
+    return 0;
+}
+
+int vq_train_legacy_rgba(const uint8_t *points, unsigned w, unsigned h, unsigned entries,
+                         vq_format_t format, vq_metric_t metric,
+                         uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats) {
+    if (!points || !book || !indices || !w || !h || w>1024 || h>1024 || !entries ||
+        entries>256 || (unsigned)format>VQ_ARGB4444 ||
+        (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY)
+        return -EINVAL;
+    const size_t n=(size_t)w*h;
+    const unsigned dim=format==VQ_RGB565 ? 12 : 16;
+    float *features=malloc(n*16*sizeof(*features));
+    projection_t *order=malloc(n*sizeof(*order));
+    uint32_t (*sums)[16]=calloc(entries,sizeof(*sums));
+    if (!features || !order || !sums) {
+        free(features); free(order); free(sums);
+        return -ENOMEM;
+    }
+    for (size_t i=0;i<n;++i) {
+        order[i]=(projection_t){.id=i};
+        const uint8_t *p=points+16*i;
+        if (dim==12) {
+            uint8_t opaque[16];
+            memcpy(opaque,p,16);
+            for (unsigned j=3;j<16;j+=4) opaque[j]=255;
+            vq_legacy_metric_coordinates(opaque,metric,features+16*i);
+        } else
+            vq_legacy_metric_coordinates(p,metric,features+16*i);
+    }
+    partition_t region[256]={{0,n,1.}};
+    unsigned active=1;
+    for (;active<entries;++active) {
+        unsigned r=0;
+        while (r<active && region[r].n<2) ++r;
+        if (r==active) break;
+        for (unsigned i=r+1;i<active;++i)
+            if (region[i].n>=2 && region[i].error>region[r].error) r=i;
+        if (region[r].error==0.) break;
+        double error[2];
+        size_t cut=split(features,order+region[r].start,region[r].n,dim,error);
+        region[active]=(partition_t){region[r].start+cut,region[r].n-cut,error[1]};
+        region[r].n=cut; region[r].error=error[0];
+    }
+    memset(book,0,16*entries);
+    for (unsigned c=0;c<active;++c) {
+        partition_t r=region[c];
+        uint32_t sum[16]={0};
+        for (size_t i=r.start;i<r.start+r.n;++i)
+            for (unsigned j=0;j<16;++j) sum[j]+=points[16*order[i].id+j];
+        vq_quantize_legacy_vector(sum,r.n,format,book+16*c);
+    }
+    /* One assignment against packed representatives, then update them.
+     * Labels still name the clusters whose samples supplied the update. */
+    unsigned hits[256]={0};
+    unsigned channels=dim/4;
+    float assignment_error=0.f;
+    for (size_t i=0;i<n;++i) {
+        unsigned best=~0u, winner=0;
+        for (unsigned c=0;c<active;++c) {
+            unsigned error=0;
+            for (unsigned t=0;t<4;++t)
+                for (unsigned k=0;k<channels;++k) {
+                    unsigned j=t*4+k;
+                    int d=(int)points[i*16+j]-book[c*16+j];
+                    error+=d*d;
+                }
+            if (error<best) { best=error; winner=c; }
+        }
+        indices[i]=winner; ++hits[winner];
+        assignment_error+=(float)best;
+        for (unsigned j=0;j<16;++j) sums[winner][j]+=points[i*16+j];
+    }
+    for (unsigned c=0;c<active;++c)
+        if (hits[c])
+            vq_quantize_legacy_vector(sums[c],hits[c],format,book+16*c);
+    free(sums); free(order); free(features);
+    int rc=order_book(book,indices,w,h,active);
+    if (!rc && stats)
+        *stats=(vq_legacy_stats_t){.used_entries=active,
+            .fit_rms=sqrt((double)assignment_error/(4*channels*n))};
+    return rc;
+}

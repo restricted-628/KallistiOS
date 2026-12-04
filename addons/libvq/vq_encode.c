@@ -106,7 +106,7 @@ int vq_encode_texture(const vq_image_t *images, size_t levels,
         STBIR_EDGE_WRAP, STBIR_EDGE_REFLECT, STBIR_EDGE_ZERO};
     if (!output || !o || !images || !levels || levels > PVR_MAX_MIPMAPS ||
         (unsigned)o->format >= sizeof(formats)/sizeof(formats[0]) ||
-        (unsigned)o->mips > VQ_MIP_FOURIER ||
+        (unsigned)o->mips > VQ_MIP_LEGACY ||
         (unsigned)o->groups > VQ_GROUP_MIXED ||
         (unsigned)o->input > VQ_BGR8 ||
         (unsigned)o->metric > VQ_METRIC_WEIGHTED_FREQUENCY ||
@@ -178,7 +178,7 @@ int vq_encode_texture(const vq_image_t *images, size_t levels,
     e.h = h;
     e.pixel_format = formats[o->format];
     static const pteMipGen mip_modes[] = {PTE_MIP_NONE, PTE_MIP_FAST, PTE_MIP_QUALITY,
-        PTE_MIP_QUALITY, PTE_MIP_BOX2, PTE_MIP_FILTER4, PTE_MIP_FOURIER};
+        PTE_MIP_QUALITY, PTE_MIP_BOX2, PTE_MIP_FILTER4, PTE_MIP_FOURIER, PTE_MIP_LEGACY};
     e.want_mips = mip_modes[o->mips];
     e.edge_method = o->edge ? edges[o->edge] :
         (e.want_mips ? STBIR_EDGE_WRAP : STBIR_EDGE_CLAMP);
@@ -190,6 +190,8 @@ int vq_encode_texture(const vq_image_t *images, size_t levels,
     e.pvr_idx_offset = o->compact ? 256 - o->entries : 0;
     e.alternate_trainer = o->alternate_trainer;
     e.locality_order = o->locality_order;
+    e.legacy_vector_quantization = o->legacy_vector_quantization;
+    e.legacy_training = o->legacy_training;
     e.metric = o->metric;
     e.perfect_mips = o->perfect_mips;
     e.high_weight_mips = o->high_weight_mips;
@@ -268,6 +270,8 @@ int vq_encode_texture(const vq_image_t *images, size_t levels,
         .width = w, .height = h, .levels = e.mip_cnt, .entries = o->entries,
         .index_base = e.pvr_idx_offset, .format = (vq_format_t)e.hw_pixel_format,
         .rms = rms,
+        .legacy_used_entries = e.legacy_stats.used_entries,
+        .legacy_fit_rms = e.legacy_stats.fit_rms,
         .strided = o->strided, .palette_rgba = (uint8_t *)e.palette, .palette_entries = e.palette_size};
     e.palette = NULL;
     memcpy(output->group_counts, e.group_counts, sizeof(e.group_counts));

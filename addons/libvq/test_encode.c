@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static unsigned word(const uint8_t *p) {
@@ -69,6 +70,10 @@ static void mip_filters(void) {
     vq_texture_t v = {0};
     assert(vq_encode_texture(&input, 1, &opt, &v) == 0);
     assert(word(v.data + offsets[2]) == 0x4f00);
+    vq_texture_free(&v);
+    opt.mips = VQ_MIP_LEGACY;
+    assert(vq_encode_texture(&input, 1, &opt, &v) == 0);
+    assert(word(v.data + offsets[2]) == 0x44b0);
     vq_texture_free(&v);
 
     /* Alternating columns are entirely above the half-resolution cutoff. */
@@ -203,6 +208,114 @@ static void locality(void) {
     vq_texture_free(&a); vq_texture_free(&b);
 }
 
+static void legacy_rounding(void) {
+    const uint32_t sums[16] = {253,0,0,255,253,0,0,255,
+                              253,0,0,255,253,0,0,255};
+    uint8_t expanded[16], pix[256];
+    assert(vq_quantize_legacy_vector(sums, 1, VQ_RGB565, expanded) == 0);
+    assert(!memcmp(expanded, (uint8_t[]){255,0,0,255,255,0,0,255,
+                                        247,0,0,255,255,0,0,255}, 16));
+    assert(vq_quantize_legacy_vector(sums, 0, VQ_RGB565, expanded) == -EINVAL);
+    assert(vq_quantize_legacy_vector(sums, 1, VQ_YUV422, expanded) == -EINVAL);
+    fill(pix,64,(uint8_t[]){253,0,0,255});
+    vq_image_t img={.rgba=pix,.bytes=sizeof(pix),.width=8,.height=8};
+    vq_encode_options_t opt;
+    vq_encode_options_init(&opt);
+    opt.format=VQ_RGB565; opt.entries=8; opt.compact=true;
+    opt.legacy_vector_quantization=true; opt.measure_rms=true;
+    vq_texture_t t={0};
+    assert(vq_encode_texture(&img,1,&opt,&t)==0);
+    assert(t.rms==2.0);
+    for (unsigned i=0;i<16;++i) {
+        const uint8_t *b=t.data+8*(t.data[64+i]-248);
+        assert(word(b)==0xf800 && word(b+2)==0xf000 &&
+               word(b+4)==0xf800 && word(b+6)==0xf800);
+    }
+    vq_texture_free(&t);
+
+    float coordinates[16];
+    assert(vq_legacy_metric_coordinates(expanded,VQ_METRIC_DEFAULT,coordinates)==0);
+    assert(coordinates[0]==255.f && coordinates[2]==247.f && coordinates[8]==0.f);
+    assert(vq_legacy_metric_coordinates((uint8_t[16]){0},VQ_METRIC_FREQUENCY,coordinates)==0);
+    for (unsigned i=0;i<16;++i)
+        assert(coordinates[i]==(i%4 ? 64.f : .5f));
+
+    /* Distinct exact colors separate into two representatives independent
+     * of partition orientation or the resulting codebook order. */
+    for (unsigned y=0;y<8;++y) for (unsigned x=0;x<8;++x)
+        memcpy(pix+4*(8*y+x),x<4?(uint8_t[]){255,0,0,255}:(uint8_t[]){0,0,255,255},4);
+    opt.entries=2; opt.legacy_training=true;
+    assert(vq_encode_texture(&img,1,&opt,&t)==0 && t.rms==0.0);
+    for (unsigned i=0;i<16;++i) {
+        const uint8_t *b=t.data+8*(t.data[16+i]-254);
+        assert(word(b)==(i<8 ? 0xf800 : 0x001f));
+    }
+    vq_texture_free(&t);
+    opt.mips=VQ_MIP_LEGACY;
+    assert(vq_encode_texture(&img,1,&opt,&t)==-EINVAL && !t.data);
+}
+
+/* File digests from the R11b VqCalc2 behavioral oracle, using only synthetic
+ * input. Fit RMS is taken before the final packed representative update. */
+static void legacy_direct_color_corpus(void) {
+    static const struct {
+        unsigned width, entries, salt;
+        vq_format_t format;
+        vq_metric_t metric;
+        double fit;
+        uint64_t digest;
+    } cases[] = {
+        {32,16,0,VQ_RGB565,VQ_METRIC_DEFAULT,43.40385,UINT64_C(0xa0d47538f27f88e8)},
+        {32,16,0,VQ_RGB565,VQ_METRIC_WEIGHTED,45.40768,UINT64_C(0x22d2125a2c138f46)},
+        {32,16,0,VQ_RGB565,VQ_METRIC_FREQUENCY,55.09924,UINT64_C(0xba4b9bc3c599d1b5)},
+        {32,16,0,VQ_RGB565,VQ_METRIC_WEIGHTED_FREQUENCY,51.60146,UINT64_C(0x046c4a1684f8e799)},
+        {8,8,1,VQ_RGB565,VQ_METRIC_DEFAULT,29.017506,UINT64_C(0x070522d42851d11b)},
+        {16,32,5,VQ_RGB565,VQ_METRIC_WEIGHTED,37.315903,UINT64_C(0x9e36d2b5b3816bd4)},
+        {64,64,3,VQ_RGB565,VQ_METRIC_WEIGHTED_FREQUENCY,44.41582,UINT64_C(0x22ed8e8eca1b8aa0)},
+        {32,32,2,VQ_ARGB1555,VQ_METRIC_WEIGHTED_FREQUENCY,68.13355,UINT64_C(0x8deb994ab98ac683)},
+        {32,32,6,VQ_ARGB4444,VQ_METRIC_WEIGHTED,51.3307,UINT64_C(0x1e6087e77feb2b4a)},
+    };
+    for (unsigned c = 0; c < sizeof(cases)/sizeof(cases[0]); ++c) {
+        unsigned w=cases[c].width, salt=cases[c].salt;
+        bool alpha=cases[c].format!=VQ_RGB565;
+        size_t n=(size_t)w*w;
+        uint8_t *pix=malloc(4*n);
+        assert(pix);
+        for (size_t i=0; i<n; ++i) {
+            uint8_t r=19*i+13*(i/8), g=43*i+165, b=7*i+i/13;
+            if (salt) {
+                r+=(i*i/11)*salt;
+                g^=(i/3)*salt+31;
+                b+=i*salt+i/17;
+            }
+            pix[4*i]=r; pix[4*i+1]=g; pix[4*i+2]=b;
+            pix[4*i+3]=alpha?19*i:255;
+        }
+        vq_image_t img={.rgba=pix,.bytes=4*n,.width=w,.height=w};
+        vq_encode_options_t opt;
+        vq_encode_options_init(&opt);
+        opt.format=cases[c].format; opt.metric=cases[c].metric;
+        opt.entries=cases[c].entries; opt.compact=true; opt.legacy_training=true;
+        vq_texture_t tex={0};
+        assert(vq_encode_texture(&img,1,&opt,&tex)==0);
+        assert(tex.legacy_used_entries==opt.entries);
+        assert(fabs(tex.legacy_fit_rms-cases[c].fit)<0.00001);
+        size_t bytes;
+        unsigned rounded;
+        assert(vq_vqf_size(w,opt.format,false,opt.entries,&bytes,&rounded)==0);
+        assert(rounded==opt.entries);
+        uint8_t *file=malloc(bytes);
+        assert(file && vq_vqf_write(&tex,alpha,file,bytes)==0);
+        uint64_t hash=UINT64_C(0xcbf29ce484222325);
+        for (size_t i=0;i<bytes;++i)
+            hash=(hash^file[i])*UINT64_C(0x100000001b3);
+        assert(hash==cases[c].digest);
+        vq_texture_free(&tex);
+        free(file);
+        free(pix);
+    }
+}
+
 int main(void) {
     supplied_mips();
     mip_filters();
@@ -210,5 +323,7 @@ int main(void) {
     metrics_and_vqf();
     private_palette();
     locality();
+    legacy_rounding();
+    legacy_direct_color_corpus();
     puts("libVQ: mip chains, grouped YUV, metrics/RMS, VQF, private VQ palette passed");
 }

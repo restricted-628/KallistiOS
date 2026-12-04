@@ -5,7 +5,7 @@ PVR_DIR = ../../utils/pvrtex
 PRIVATE_FLAGS = -I. -I$(PVR_DIR) -I$(PVR_DIR)/libavutil -DCONFIG_MEMORY_POISONING=0 -DHAVE_FAST_UNALIGNED=0
 PVR_OBJS = pvr_texture.o vqcompress.o tddither.o mycommon.o stb_image_resize_impl.o \
 	elbg.o mem.o log.o bprint.o avstring.o lfg.o crc.o md5.o
-OBJS = vq.o vq_encode.o vq_vqf.o vq_shared.o mip_filter.o pvr_texture_encoder.o $(PVR_OBJS)
+OBJS = vq.o vq_encode.o vq_vector.o vq_legacy_train.o vq_vqf.o vq_shared.o mip_filter.o pvr_texture_encoder.o $(PVR_OBJS)
 .PHONY: all test clean
 all: libvq.a
 libvq.a: $(OBJS)
@@ -17,6 +17,10 @@ pvr_texture_encoder.o: pvr_texture_encoder.c pvr_texture_encoder.h
 vq_encode.o: vq_encode.c vq_encode.h pvr_texture_encoder.h
 	$(CC) $(CPPFLAGS) $(PRIVATE_FLAGS) $(CFLAGS) -std=gnu17 -MMD -MP -c $< -o $@
 vq_vqf.o: vq_vqf.c vq_encode.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -c $< -o $@
+vq_vector.o: vq_vector.c vq_encode.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -c $< -o $@
+vq_legacy_train.o: vq_legacy_train.c vq_encode.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -c $< -o $@
 vq_shared.o: vq_shared.c vq_shared.h vq_encode.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -c $< -o $@

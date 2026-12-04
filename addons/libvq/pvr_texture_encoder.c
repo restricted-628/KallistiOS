@@ -426,6 +426,58 @@ static int pteCompressGrouped(PvrTexEncoder *pte) {
 	return 0;
 }
 
+static unsigned block_address(unsigned x, unsigned y, unsigned w, unsigned h);
+
+static int pteCompressLegacy(PvrTexEncoder *pte) {
+	unsigned w=pte->w/2, h=pte->h/2;
+	size_t n=(size_t)w*h;
+	unsigned k=pte->codebook_size, base=pte->pvr_idx_offset;
+	uint8_t *raster=malloc(n*16), *labels=malloc(n), book[256*16];
+	SMART_ALLOC(&pte->pvr_codebook, PVR_CODEBOOK_SIZE_BYTES);
+	SMART_ALLOC(&pte->pvr_tex, n);
+	if (!raster || !labels || !pte->pvr_codebook || !pte->pvr_tex) {
+		free(raster); free(labels);
+		return -ENOMEM;
+	}
+	static const unsigned order[] = {0,2,1,3};
+	for (unsigned y=0;y<h;++y) for(unsigned x=0;x<w;++x) {
+		const pxlABGR8888 *v=pte->pvr_tex32+4*block_address(x,y,w,h);
+		for (unsigned t=0;t<4;++t)
+			memcpy(raster+16*(y*w+x)+t*4,v+order[t],4);
+	}
+	int rc=vq_train_legacy_rgba(raster,w,h,k,(vq_format_t)pte->pixel_format,
+		pte->metric,book,labels,&pte->legacy_stats);
+	if (!rc) {
+		pxlABGR8888 colors[256*4];
+		for (unsigned c=0;c<k;++c)
+			for (unsigned t=0;t<4;++t)
+				memcpy(colors+c*4+order[t],book+16*c+4*t,4);
+		ptConvertToTargetFormat(colors,k,4,NULL,0,
+			(uint8_t *)pte->pvr_codebook+8*base,pte->pixel_format);
+		for (unsigned y=0;y<h;++y) for(unsigned x=0;x<w;++x)
+			((uint8_t *)pte->pvr_tex)[block_address(x,y,w,h)]=base+labels[y*w+x];
+	}
+	free(labels); free(raster);
+	return rc;
+}
+
+/* Raster input for the legacy reducer, Morton order for the PVR book. */
+static void pteRoundLegacyCenter(const uint64_t *sums, unsigned hits,
+                                 ptPixelFormat format, uint8_t out[16]) {
+	static const unsigned order[] = {0,2,1,3};
+	uint32_t raster[16];
+	uint8_t rounded[16];
+	for (unsigned t = 0; t < 4; ++t)
+		for (unsigned c = 0; c < 4; ++c)
+			raster[4*t+c] = sums[4*order[t]+c];
+	int rc = vq_quantize_legacy_vector(raster, hits, (vq_format_t)format, rounded);
+	assert(rc == 0);
+	if (rc)
+		return;
+	for (unsigned t = 0; t < 4; ++t)
+		memcpy(out + 4*order[t], rounded + 4*t, 4);
+}
+
 /* The default path does not run this step. For the opt-in metrics, seed
  * from the selected trainer, then assign against decoded hardware words,
  * not the higher precision centroids the hardware cannot sample. */
@@ -439,6 +491,14 @@ static void pteRefineMetric(PvrTexEncoder *pte, vqcResults *result,
 	unsigned format = pteGetConvertFormat(pte, 1);
 	unsigned channels = format == PT_ARGB1555 || format == PT_ARGB4444 ? 4 : 3;
 	uint8_t *centers = result->codebook;
+
+	if (pte->legacy_vector_quantization)
+		for (unsigned c = 0; c < count; ++c) {
+			uint64_t seed[16];
+			for (unsigned j = 0; j < 16; ++j)
+				seed[j] = centers[c*16+j];
+			pteRoundLegacyCenter(seed, 1, format, centers + c*16);
+		}
 
 	for (unsigned pass = 0; pass < 5; ++pass) {
 		for (unsigned c = 0; c < count; ++c) {
@@ -467,6 +527,13 @@ static void pteRefineMetric(PvrTexEncoder *pte, vqcResults *result,
 			break;
 		bool changed = false;
 		for (unsigned c = 0; c < count; ++c) if (hits[c]) {
+			if (pte->legacy_vector_quantization) {
+				uint8_t v[16] = {0};
+				pteRoundLegacyCenter(sums[c], hits[c], format, v);
+				changed |= memcmp(v, centers + c*16, sizeof(v)) != 0;
+				memcpy(centers + c*16, v, sizeof(v));
+				continue;
+			}
 			for (unsigned j = 0; j < 16; ++j) {
 				uint8_t v = (sums[c][j] + hits[c] / 2) / hits[c];
 				changed |= centers[c * 16 + j] != v;
@@ -486,6 +553,8 @@ static int pteCompress(PvrTexEncoder *pte) {
 	assert(pte->pvr_tex32 != NULL);
 	if (pte->group_texels)
 		return pteCompressGrouped(pte);
+	if (pte->legacy_training)
+		return pteCompressLegacy(pte);
 	if (!pteIsStrided(pte)) {
 		assert(IsPow2(pte->w));
 		assert(IsPow2(pte->h));
@@ -622,7 +691,7 @@ static int pteCompress(PvrTexEncoder *pte) {
 	pteLog(LOG_DEBUG, "Done!\n"); fflush(stdout);
 	if (!result.codebook)
 		return -ENOMEM;
-	if (pte->metric)
+	if (pte->metric || pte->legacy_vector_quantization)
 		pteRefineMetric(pte, &result, cbsize, pte->pvr_tex32 + perfect_mip_pixels,
 			inperfveccnt, double_prefix);
 
@@ -1119,6 +1188,15 @@ int pteEncodeTexture(PvrTexEncoder *pte) {
 		return -EINVAL;
 	if (pte->locality_order && (!pteIsCompressed(pte) || (unsigned)pte->pixel_format > PT_YUV ||
 	    pte->group_texels || pte->stride))
+		return -EINVAL;
+	if (pte->legacy_vector_quantization && (!pteIsCompressed(pte) ||
+	    (unsigned)pte->pixel_format > PT_ARGB4444 || pte->group_texels ||
+	    pte->perfect_mips || pte->rgb_gamma != 1 || pte->alpha_gamma != 1))
+		return -EINVAL;
+	if (pte->legacy_training && (!pteIsCompressed(pte) || pteHasMips(pte) || pte->stride ||
+	    (unsigned)pte->pixel_format > PT_ARGB4444 || pte->group_texels || pte->alternate_trainer ||
+	    pte->perfect_mips || pte->high_weight_mips || pte->dither ||
+	    pte->rgb_gamma != 1 || pte->alpha_gamma != 1))
 		return -EINVAL;
 	if (pteIsCompressed(pte)) {
 		pteLog(LOG_PROGRESS, "Compressing...\n");

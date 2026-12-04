@@ -15,6 +15,7 @@ typedef enum {
 	PTE_MIP_BOX2,
 	PTE_MIP_FILTER4,
 	PTE_MIP_FOURIER,
+	PTE_MIP_LEGACY,
 } pteMipGen;
 
 typedef enum {
@@ -56,6 +57,9 @@ typedef struct PvrTexEncoder {
 	void (*logger)(unsigned, const char *, unsigned, const char *, va_list);
 	bool alternate_trainer;
 	bool locality_order;
+	bool legacy_vector_quantization;
+	bool legacy_training;
+	vq_legacy_stats_t legacy_stats;
 	vq_metric_t metric;
 	const uint8_t *group_texels;
 	bool group_mixed;

@@ -17,7 +17,7 @@ typedef enum {
 
 typedef enum {
     VQ_MIP_NONE, VQ_MIP_FAST, VQ_MIP_QUALITY, VQ_MIP_SUPPLIED,
-    VQ_MIP_BOX2, VQ_MIP_FILTER4, VQ_MIP_FOURIER
+    VQ_MIP_BOX2, VQ_MIP_FILTER4, VQ_MIP_FOURIER, VQ_MIP_LEGACY
 } vq_mips_t;
 
 typedef enum { VQ_EDGE_DEFAULT, VQ_EDGE_CLAMP, VQ_EDGE_WRAP, VQ_EDGE_REFLECT,
@@ -51,6 +51,8 @@ typedef struct {
     bool compact;          /* Physically store only entries, with high-biased indices. */
     bool alternate_trainer;
     bool invert_alpha, measure_rms, locality_order;
+    bool legacy_vector_quantization; /* ARGB1555, RGB565 and ARGB4444 VQ. */
+    bool legacy_training; /* Experimental nonmipmapped direct-color trainer. */
     bool strided, flip_v, mip_shift, texconv_normals;
     unsigned perfect_mips, high_weight_mips;
     float dither, rgb_gamma, alpha_gamma;
@@ -67,6 +69,8 @@ typedef struct {
     vq_format_t format;     /* Resolved hardware format. */
     bool strided;
     double rms;           /* Decoded RMS in 8-bit channel units, if requested. */
+    unsigned legacy_used_entries; /* Valid for legacy_training. */
+    double legacy_fit_rms; /* Assignment error before final representative update. */
     uint16_t group_counts[256];
 } vq_texture_t;
 
@@ -87,6 +91,28 @@ int vq_encode_texture(const vq_image_t *images, size_t levels,
 int vq_vqf_size(unsigned width, vq_format_t format, bool mipmapped,
                 unsigned requested_entries, size_t *bytes, unsigned *entries);
 int vq_vqf_write(const vq_texture_t *texture, bool alpha, void *dst, size_t capacity);
+
+/* Legacy direct-color representative rounding. Each sum belongs to one
+ * RGBA8 component of a raster-ordered 2x2 vector; returns the expanded
+ * components, with residual quantization error carried within the vector.
+ * This operates on a chosen cluster, not on the clustering or indices. */
+int vq_quantize_legacy_vector(const uint32_t sums[16], unsigned count,
+                             vq_format_t format, uint8_t rgba[16]);
+/* Clustering coordinates for a raster-ordered RGBA8 2x2 vector.
+ * Returns four bands per channel in planar order. This is a feature
+ * transform, not the final representative or the reported RMS. */
+int vq_legacy_metric_coordinates(const uint8_t rgba[16], vq_metric_t metric,
+                                 float coordinates[16]);
+typedef struct { unsigned used_entries; double fit_rms; } vq_legacy_stats_t;
+
+/* Experimental covariance-split trainer for raster-ordered RGBA8 vectors.
+ * Dimensions count 2x2 vectors. Writes entries*16 expanded RGBA8 book
+ * bytes and blocks_w*blocks_h canonical indices.
+ * Exact historical clustering and tie behavior are not guaranteed. */
+int vq_train_legacy_rgba(const uint8_t *points, unsigned blocks_w,
+                         unsigned blocks_h, unsigned entries,
+                         vq_format_t format, vq_metric_t metric,
+                         uint8_t *book, uint8_t *indices, vq_legacy_stats_t *stats);
 
 /* Joseph's private-palette layout: an indexed logical image and a
  * caller-packed 16-bit TLUT. Repeats each color four times in its entry,

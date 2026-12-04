@@ -25,6 +25,19 @@ Include `vq_encode.h` and link with `libvq.a` and the math library.
   a generator: legacy fast/quality, alpha-weighted 2x2 or 4x4, or a Fourier
   low-pass with wrap or reflected edges. The latter filters are independent
   implementations, not byte-compatible SDK exports.
+- For the older straight-channel box filter, select `VQ_MIP_LEGACY`
+  (`--mipmap=legacy`). For legacy representative rounding, select
+  `legacy_vector_quantization` (`--vq-vector-rounding`). The latter
+  carries color error across each 2x2 vector before packing 1555, 565,
+  or 4444. These are individual stages, not a full compatibility preset.
+- `legacy_training` (`--vq-legacy-train`) is an experimental initializer
+  using legacy feature coordinates, covariance-axis splits and one packed
+  representative update. It only accepts direct-color, nonmipmapped VQ
+  without image dithering. Regression tests cover nine complete files
+  from synthetic R11b VqCalc2 inputs. This is not general byte parity:
+  degenerate padding, mipmapped training, grouped and YUV inputs, and
+  image dithering are outside that result. With `--vq-rms`, legacy
+  training also reports the pre-update fit RMS separately.
 - Grouped VQ accepts an RGB group map with the color image. For mipmapped
   YUV, the final RGB565 word for the 1x1 level uses a dedicated last book slot,
   outside the group counts.

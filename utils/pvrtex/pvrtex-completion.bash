@@ -9,7 +9,7 @@ _pvrtex_completions()
 	_init_completion || return
 	
 	case $prev in
-		--help|--version|--no-mip-shift|--max-color|--perfect-mip|--high-weight|--dither|--stride|--bilinear|--nearest|--vq-locality|--vq-rms|\
+		--help|--version|--no-mip-shift|--max-color|--perfect-mip|--high-weight|--dither|--stride|--bilinear|--nearest|--vq-locality|--vq-rms|--vq-vector-rounding|--vq-legacy-train|\
 		-!(-*)[hvCSMHdsbn])
 			return
 			;;
@@ -46,7 +46,7 @@ _pvrtex_completions()
 			return
 			;;
 		-m|--mipmap)
-			COMPREPLY=($(compgen -W "fast quality box2 filter4 fourier" "$cur"))
+			COMPREPLY=($(compgen -W "fast quality box2 filter4 fourier legacy" "$cur"))
 			return
 			;;
 		--vq-metric)
@@ -64,7 +64,7 @@ _pvrtex_completions()
 		*)
 			
 			#This is the suggestion if not suggesting for one of the above. It suggests supported options.
-			COMPREPLY=($(compgen -W "--in --out --preview --format --compress --mipmap --perfect-mip --max-color --no-mip-shift --high-weight --dither --stride --resize --mip-resize --edge --bilinear --nearest --normal-style --flip-v --vq-metric --vq-locality --vq-rms" -- "$cur"))
+			COMPREPLY=($(compgen -W "--in --out --preview --format --compress --mipmap --perfect-mip --max-color --no-mip-shift --high-weight --dither --stride --resize --mip-resize --edge --bilinear --nearest --normal-style --flip-v --vq-metric --vq-locality --vq-rms --vq-vector-rounding --vq-legacy-train" -- "$cur"))
 			return
 			;;
 		

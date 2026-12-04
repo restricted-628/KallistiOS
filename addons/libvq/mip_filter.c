@@ -140,6 +140,21 @@ int vq_mip_reduce(pteMipGen method, stbir_edge edge, const pxlABGR8888 *src,
                   unsigned n, pxlABGR8888 *dst) {
     if (method == PTE_MIP_FOURIER)
         return fourier(src, n, dst, edge);
+    if (method == PTE_MIP_LEGACY) {
+        /* Legacy cooker: box-average every channel independently, including
+         * RGB in transparent texels. The other box mode preserves coverage. */
+        for (unsigned y = 0; y < n; ++y)
+            for (unsigned x = 0; x < n; ++x) {
+                const unsigned a = 2*(y*2*n+x);
+                const unsigned b = a+2*n;
+                const uint8_t *row0 = (const uint8_t *)(src+a);
+                const uint8_t *row1 = (const uint8_t *)(src+b);
+                uint8_t *out = (uint8_t *)(dst+y*n+x);
+                for (unsigned c = 0; c < 4; ++c)
+                    out[c] = (row0[c]+row0[c+4]+row1[c]+row1[c+4]+2)/4;
+            }
+        return 0;
+    }
     spatial(src, n, dst, edge, method == PTE_MIP_FILTER4);
     return 0;
 }
