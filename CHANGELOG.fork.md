@@ -6,6 +6,19 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-03 — SH4DER scene and managed texture compaction
+
+- Update SH4DER from `0a2f8175` to `593bbe30` and expose the required
+  KOSMOS Maths headers from its `1871c177` pin. SH4ZAM stays at `4fb8aa07`.
+- Add a read-only PVR allocator pressure query for the largest allocatable
+  aligned payload, alongside aggregate free space. The opt-in texture heap
+  moves unpinned surfaces within its own reservation and invalidates cached
+  sampling addresses by generation. It does not move general allocations.
+- Exercise prepared Compact lighting, projected shadows, camera shake and
+  impact effects through KOS-owned submission. The Flycast example preserved
+  all 16,384 comparison pixels after moving the managed atlas and rebuilding
+  its headers. Physical timing and image checks remain open.
+
 ## 2026-12-03 — Upstream KOS example fixes
 
 - Merge official KOS through `869a1eec7`: retain frame pointers at the
