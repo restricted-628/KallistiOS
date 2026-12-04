@@ -6,6 +6,16 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-03 — Upstream KOS example fixes
+
+- Merge official KOS through `869a1eec7`: retain frame pointers at the
+  profiling example's link step and add the left-channel PCM16 playback
+  example.
+- Keep the fork's existing PCM16 splitter unchanged. It already fixes
+  stereo channel and sample-pair order and preserves a partial destination
+  cache line; upstream's store swap assumes a different register layout.
+  No dependency pins change.
+
 ## 2026-12-02 — KOSdec movie playback and standalone MP2
 
 - libSFD supports wider pictures, audio-track selection, checked stereo pan,
