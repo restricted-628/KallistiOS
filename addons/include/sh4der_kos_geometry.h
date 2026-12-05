@@ -34,6 +34,19 @@ int sh4der_kos_foot_vertices(const sh4dow_foot_t *foot,
    nonzero; output capacity is in texels. PVR size/layout admission and upload
    are caller responsibilities. Failure leaves output untouched. */
 int sh4der_kos_foot_alpha4444(uint16_t *out, size_t capacity, unsigned side);
+
+/* Build guarded strips between two rows of already clipped/projected PVR
+   vertices. Each row has columns vertices. min_area2_px is twice the
+   minimum screen area (0.5 for the SH4DER water default). Caller buffers
+   are disjoint; keep holds 2 * (columns - 1) bytes of scratch. Output
+   keeps all vertex attributes except strip commands, and is untouched on
+   failure. Returns the vertex count (zero if empty), or -1 with errno.
+   Submit with culling disabled: a retained run can start at odd parity.
+   This does not compile a header or change any PVR state. */
+int sh4der_kos_water_strip(const pvr_vertex_t *row0, const pvr_vertex_t *row1,
+                           unsigned columns, float min_area2_px,
+                           uint8_t *keep, size_t keep_capacity,
+                           pvr_vertex_t *out, size_t capacity);
 #ifdef __cplusplus
 }
 #endif

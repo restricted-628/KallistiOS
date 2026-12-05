@@ -1,7 +1,7 @@
 # SH4DER-PVR for KOS Experimental
 
 Pinned dependency: [JiltedValkyrie/SH4DER-PVR](https://github.com/JiltedValkyrie/SH4DER-PVR)
-at `593bbe30f972d0b153a6ae79eb67a2eec93a31f6`. Initialize these dependencies
+at `95a36248c247a14fba12ea5e525b633ef0ae195f`. Initialize these dependencies
 from the KOS root:
 
 ```sh
@@ -45,8 +45,13 @@ and validation limits. For a prepared UV warp, use
 before an existing color effect. Install it only after prepare succeeds.
 For reflections, water, transmission, heightfield shadows, light pools and
 sparks use `<sh4der_kos_world.h>`. The [Compact world example](../../examples/dreamcast/pvr/sh4der_world/)
-shows the two KOS passes and their resource lifetimes. With the fork environment
+shows the KOS passes and their resource lifetimes. With the fork environment
 sourced, build `addons/libsh4der` and then the example with make.
+For a projected water grid, `<sh4der_kos_geometry.h>` provides
+`sh4der_kos_water_strip()` to split strips around near-zero-area triangles.
+Supply clipped/projected rows and scratch,
+and submit the returned packets with culling disabled. The world example
+uses it on displaced Compact vertices before a KOS-owned render.
 The upstream planar, spark, bolt, mote and PVRX submission or device backends
 are not linked. Use the fork's PVR interfaces for scene and device ownership.
 

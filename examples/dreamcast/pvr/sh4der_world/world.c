@@ -1,6 +1,8 @@
 /* A mirrored scene captured and sampled by Compact without vendor GPU calls.
    Run as an ELF; serial PASS checks both renders, not just the math. */
 #include <kos.h>
+#include <sh4der/sh4der_guard.h>
+#include <sh4der_kos_geometry.h>
 #include <sh4der_kos_world.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +20,7 @@ static const uint16_t polys[] = {PVR_CHUNK_STRIP_INDEX, 6, 1, 4, 0, 1, 2, 3, 0xf
 static uint32_t words[15] = {PVR_CHUNK_VERTEX_XYZ | (13u << 16), 4u << 16};
 static pvr_chunk_vertex_index_entry_t indices[256];
 static pvr_vertex_t geo[48], projected[48], work[4];
+static pvr_vertex_t guarded_water[6];
 static sh4der_spark_pool_t sparks;
 static uint16_t pixels[SH4DER_KOS_FRAME_SAMPLES];
 static sh4der_kos_frame_binding_t readback;
@@ -99,6 +102,16 @@ int main(void) {
     CHECK(pvr_geometry_sink_init_memory(&sink, projected, 4) == 0);
     CHECK(pvr_chunk_model_emit_prepared(&plan, &main_view, &sink, work, 4, NULL,
                                         sh4der_kos_surface_vertex, surface, NULL) == 0);
+    /* Duplicate the first column to exercise a collapsed water band, using
+       actual projected, displaced vertices from the Compact producer. */
+    const pvr_vertex_t water0[] = {projected[0], projected[0], projected[2]};
+    const pvr_vertex_t water1[] = {projected[1], projected[1], projected[3]};
+    uint8_t kept_water[4];
+    CHECK(sh4der_kos_water_strip(water0, water1, 3, SH4DER_GUARD_MIN_AREA2_PX,
+                                  kept_water, sizeof(kept_water), guarded_water, 6) == 4);
+    CHECK(!kept_water[0] && !kept_water[1] && kept_water[2] && kept_water[3]);
+    for(unsigned i = 0; i < 4; ++i)
+        guarded_water[i].argb = 0xff00ff00;
 
     vid_set_mode(DM_640x480, PM_RGB565);
     pvr_init_params_t params = {
@@ -207,6 +220,22 @@ int main(void) {
     }
     printf("WORLD mirror red=%u green=%u center=%04x\n", red, green, pixels[30 * 80 + 40]);
     CHECK(red > 100 && green > 4 && (pixels[30 * 80 + 40] >> 11) >= 25 && pixels[0] == 0);
+
+    /* The guard only produces packets. This pass owns the list, header,
+       target and completion; the earlier reflection reader has retired. */
+    pvr_poly_hdr_t water_header;
+    pvr_poly_cxt_col(&ctx, PVR_LIST_OP_POLY);
+    ctx.gen.culling = PVR_CULLING_NONE;
+    pvr_poly_compile(&water_header, &ctx);
+    CHECK(pvr_wait_ready() == 0 && pvr_txr_surface_begin_render(&dst, W, H) == 0);
+    CHECK(pvr_list_begin(PVR_LIST_OP_POLY) == 0 &&
+          pvr_prim(&water_header, sizeof(water_header)) == 0 &&
+          pvr_geometry_sink_emit(&sink, guarded_water, 4) == 0);
+    CHECK(pvr_list_finish() == 0 && pvr_scene_finish_tracked(&reader) == 0);
+    CHECK(pvr_render_ticket_wait(&reader, PVR_RENDER_STAGE_COMPLETE, 1000) == 0);
+    CHECK(sh4der_kos_frame_read(&readback, &reader, 2, pixels, NULL, 4800, &id) == 0);
+    CHECK(pixels[30 * 80 + 40] == 0x07e0 && pixels[0] == 0);
+    printf("WORLD guarded water kept=2 dropped=2 center=%04x\n", pixels[30 * 80 + 40]);
     sh4der_kos_trail_invalidate(&capture);
     CHECK(sh4der_kos_mirror_header(&draw.header, &capture, capture.id, dest, false) == -1);
     pvr_txr_surface_release(&dst);

@@ -4,6 +4,7 @@
 #include "../../examples/dreamcast/pvr/sh4der_compact/effects.h"
 #include <assert.h>
 #include <sh4der_kos_uvwarp.h>
+#include <sh4der_kos_geometry.h>
 #include <errno.h>
 #include <math.h>
 #include <stdalign.h>
@@ -36,6 +37,33 @@ static int base_failure(const pvr_chunk_render_state_t *s,
     errno = EDOM; return -1;
 }
 
+static void water_strip_test(void) {
+    const pvr_vertex_t row0[4] = {
+        {.x = 1, .y = 1, .argb = 10}, {.x = 3, .y = 1, .argb = 20},
+        {.x = 5, .y = 1, .argb = 30}, {.x = 7, .y = 1, .argb = 40},
+    };
+    const pvr_vertex_t row1[4] = {
+        {.x = 1, .y = 1, .argb = 11}, {.x = 3, .y = 3, .argb = 21},
+        {.x = 5, .y = 1, .argb = 31}, {.x = 7, .y = 3, .argb = 41},
+    };
+    pvr_vertex_t out[8], untouched[8];
+    uint8_t mask[6];
+    memset(out, 0xA5, sizeof(out));
+    memcpy(untouched, out, sizeof(out));
+    assert(sh4der_kos_water_strip(row0, row1, 4, .5f, mask, 5, out, 8) < 0);
+    assert(errno == ENOSPC && !memcmp(out, untouched, sizeof(out)));
+    assert(sh4der_kos_water_strip(row0, row1, 4, .5f, mask, 6, out, 5) < 0);
+    assert(errno == ENOSPC && !memcmp(out, untouched, sizeof(out)));
+    assert(sh4der_kos_water_strip(row0, row1, 4, .5f, mask, 6, out, 8) == 7);
+    assert(!memcmp(mask, (uint8_t[]){0, 1, 1, 0, 0, 1}, sizeof(mask)));
+    assert(out[0].argb == 11 && out[3].argb == 30 && out[4].argb == 31);
+    assert(out[2].flags == PVR_CMD_VERTEX && out[3].flags == PVR_CMD_VERTEX_EOL);
+    assert(out[4].flags == PVR_CMD_VERTEX && out[6].flags == PVR_CMD_VERTEX_EOL);
+    assert(sh4der_kos_water_strip(row0, row0, 4, .5f, mask, 6, out, 8) == 0);
+    assert(sh4der_kos_water_strip(row0, row1, 4, NAN, mask, 6, out, 8) < 0);
+    assert(errno == EINVAL);
+}
+
 int main(int argc, char **argv) {
     if(argc==2 && strcmp(argv[1],"--cook-foot")==0) {
         uint16_t mask[4096];
@@ -46,6 +74,7 @@ int main(int argc, char **argv) {
         for(unsigned i=0;i<4096;++i)printf("0x%04x,%s",mask[i],(i&15)==15?"\n":"");
         puts("};\n#endif");return 0;
     }
+    water_strip_test();
     const float xyz[3][3] = {{0, 0, 0.008f}, {0.2f, 0.01f, 0.008f}, {0.35f, 0, 0.008f}};
     uint32_t words[12] = {PVR_CHUNK_VERTEX_XYZ | (10u << 16), 3u << 16};
     /* Negative strip length reverses first two references; index 0 repeats. */

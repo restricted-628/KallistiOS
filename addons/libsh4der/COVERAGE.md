@@ -1,6 +1,6 @@
 # SH4DER and SH4DOW integration coverage
 
-Pinned source: SH4DER `593bbe30`, including SH4DOW in the main source tree.
+Pinned source: SH4DER `95a3624`, including SH4DOW in the main source tree.
 The rows below cover the fork adapters, not every upstream demo or header.
 Availability of a math header alone does not establish renderer integration.
 
@@ -26,6 +26,7 @@ Availability of a math header alone does not establish renderer integration.
 | Prepared UV warp | Caller-owned RG table and scroll; Compact vertex callback, composable before holo/blade | Hardware visuals/performance |
 | Planar reflections | KOS RGB565 target, exact producer ID, flat/curved sample preparation and depth-tested Compact material; two-pass readback for flat receiver | Hardware visibility/performance |
 | Water, transmission and SH4DOW heightfield | Model-indexed wave displacement, normals and crest/solid transmission; terrain visibility converted to Compact retained-light bytes | Hardware visibility/performance |
+| Water strip guard | Opt-in projected-row adapter cuts slivers into two-sided KOS strips; native world example submits the resulting packets | Physical water visual/timing check |
 | Sparks and ground-light pools | Native quad and fan-to-strip builders, SH4ZAM billboard model transform, caller-owned KOS sink | Hardware visibility/performance |
 
 Hardware visibility and performance qualification remain separate from implementation. KOS owns scene/list routing,

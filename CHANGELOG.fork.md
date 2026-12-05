@@ -6,6 +6,18 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-04 — Upstream VMU reconciliation and guarded SH4DER water
+
+- Merge official KOS through `d335eed24`. The fork already zero-fills
+  partial VMU blocks; keep its bounded transaction implementation and
+  existing empty-file behavior.
+- Update SH4ZAM from `4fb8aa07` to `6b22b851` for the inline
+  quadratic-roots optimization. Rebuild consumers against the new headers.
+- Update SH4DER from `593bbe30` to `95a36248` with KOSMOS Maths unchanged.
+  The native world example uses the new opt-in water-strip adapter to
+  drop projected slivers before KOS submission. Other geometry and the
+  core render path are unchanged. Hardware appearance remains unverified.
+
 ## 2026-12-03 — SH4DER scene and managed texture compaction
 
 - Update SH4DER from `0a2f8175` to `593bbe30` and expose the required

@@ -5,7 +5,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBMODULE = "addons/libsh4der/upstream"
-PIN = "593bbe30f972d0b153a6ae79eb67a2eec93a31f6"
+PIN = "95a36248c247a14fba12ea5e525b633ef0ae195f"
 MATHS_PATH = "third_party/kosmaths"
 MATHS_PIN = "1871c1773f1d297b650d0f539c52e72a2ef1e8ad"
 URL = "https://github.com/JiltedValkyrie/SH4DER-PVR.git"

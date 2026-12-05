@@ -12,9 +12,12 @@ external titles out of public prose. Retain contributor credits and required not
 Keep function-by-function implementation inventories in private handoffs,
 not in public component guides.
 
-**Upstream integration (2026-12-02):** The fork links one SH4ZAM provider
-(`4fb8aa07`) for its SH4DER adapter (`0a2f8175`); upstream's nested demo
-dependencies are not KOS link inputs. KOS `6415eaeb` is reconciled with the
+**Upstream integration (2026-12-04):** The fork links one SH4ZAM provider
+(`6b22b85`) for its SH4DER adapter (`95a3624`); upstream's nested demo
+dependencies are not KOS link inputs. KOS `d335eed24` is reconciled with the
+fork's existing bounded, zero-padded VMU transaction writer. The SH4DER
+water guard is an opt-in caller-buffer adapter for KOS-owned submission.
+The prior KOS `6415eaeb` reconciliation retains the
 fork's calculated per-bank OPB end and checked sound-queue admission. The
 upstream command-layout cache is not adopted: its posting path does not
 perform the fork's validation and capacity check. Caller-provided thread
