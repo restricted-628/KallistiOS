@@ -9,15 +9,17 @@ adapter and integration documentation; separate KOS helpers live under
 ## Source ownership and initialization
 
 `upstream/` is a Git submodule pinned to
-`4fb8aa074384826069528b5c767720c008f88c80`, upstream **v0.11.0 plus the SH-4 dot3 fix**, from
+`6b22b851ad9ca109049f956dbbbecf7c519c959f`, upstream **v0.11.0 plus the SH-4 dot3 fix and quadratic-roots optimization**, from
 `https://github.com/gyrovorbis/sh4zam.git`. Upstream history, author notices,
 and license are retained; no local source patches are applied. Updating
 the dependency remains a separate reviewed change, not an automatic checkout
 of a moving branch.
 
-This advances `9c2d0d77` and corrects the second FIPR input in routed lighting.
-Rebuild inline consumers and use the renamed matrix helpers (e.g.
-`shz_mat4x4_inverse_3x3`). No second math provider is linked.
+This advances `4fb8aa07` and optimizes the inline quadratic-roots helper.
+Rebuild inline consumers. No second math provider is linked.
+The helper now doubles both `a` and `c` before evaluating the discriminant.
+Scale extreme coefficients before calling it if an intermediate could
+overflow; finite inputs alone do not guarantee finite roots.
 
 The previous pin advanced `2d32eebb` with revised matrix initializers, perspective look-at,
 16-bit rotation helpers and 64-bit pattern fill. Rebuild inline consumers.
