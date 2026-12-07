@@ -7,7 +7,7 @@
 
 /** \file    kos/errno.h
     \brief   Errno helper functions.
-    \ingroup errno
+    \ingroup system_posix
 
     This file contains functions and macros related to the 'errno' variable.
 

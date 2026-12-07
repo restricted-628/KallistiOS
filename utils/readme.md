@@ -18,7 +18,7 @@ C23 `-pedantic` lane. Compilers that still spell the final language mode
 - [**genexports**](genexports/): Scripts used by KallistiOS's build system to generate symbol exports
 - [**genromfs**](genromfs/): Generates romfs filesystems for embedding into KOS binaries
 - [**gentexfont**](gentexfont/): Creates TXF font files from X11 fonts
-- [**gnu_wrappers**](gnu_wrappers/): GCC wrapper scripts used by KallistiOS's build system
+- [**build_wrappers**](build_wrappers/): Tool wrappers used by the KallistiOS build system
 - [**ipload**](ipload/): A simple Python-based IP uploader for use with Marcus Comstedt's IPLOAD
 - [**isotest**](isotest/): A PC-based iso9660 driver for testing KOS iso9660 filesystem code
 - [**kmgenc**](kmgenc/): Stores images as PVR textures in a KMG container

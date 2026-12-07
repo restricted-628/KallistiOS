@@ -14,7 +14,7 @@ PUBLIC = include/kosdec/mp2.h include/kosdec/mp2_stream.h
 HEADERS = $(PUBLIC) src/tables.h src/mp2_internal.h
 OBJECTS = $(patsubst src/%.c,$(BUILD)/sh4/%.o,$(SOURCES))
 
-.PHONY: sh4 test sanitize install clean
+.PHONY: sh4 example example-sh4 test sanitize install clean
 sh4: $(BUILD)/sh4/libMP2.a
 $(BUILD)/sh4/%.o: src/%.c $(HEADERS) Makefile
 	@mkdir -p $(@D)
@@ -32,8 +32,21 @@ $(BUILD)/host/mp2-test: tests/mp2.c $(SOURCES) $(HEADERS) Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(FLAGS) $< $(SOURCES) -o $@
 
-test: $(BUILD)/host/mp2-test
+$(BUILD)/host/decode-fragments: examples/decode-fragments.c $(SOURCES) $(HEADERS) Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) $(FLAGS) $< $(SOURCES) -o $@
+
+example: $(BUILD)/host/decode-fragments
+	$<
+
+example-sh4: $(BUILD)/sh4/decode-fragments.elf
+
+$(BUILD)/sh4/decode-fragments.elf: examples/decode-fragments.c $(BUILD)/sh4/libMP2.a Makefile
+	$(SH_CC) $(SH_CFLAGS) $(FLAGS) $(filter %.c %.a,$^) -o $@
+
+test: $(BUILD)/host/mp2-test $(BUILD)/host/decode-fragments
 	$(BUILD)/host/mp2-test
+	$(BUILD)/host/decode-fragments
 
 sanitize:
 	$(MAKE) test BUILD=$(BUILD)/sanitize HOST_CC='$(HOST_CC)' \

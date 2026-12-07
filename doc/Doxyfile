@@ -915,40 +915,68 @@ INPUT                  = $(KOS_BASE)/include \
                          $(KOS_BASE)/doc/LICENSE.md \
                          $(KOS_BASE)/doc/FAQ.md \
                          $(KOS_BASE)/doc/README.md \
+                         $(KOS_BASE)/doc/fork-quickstart.md \
                          $(KOS_BASE)/doc/workqueue-safety.md \
                          $(KOS_BASE)/doc/background-execution-audit.md \
                          $(KOS_BASE)/doc/cache-maintenance.md \
                          $(KOS_BASE)/BRANCH.md \
                          $(KOS_BASE)/BRANCHES.md \
+                         $(KOS_BASE)/notes.md \
                          $(KOS_BASE)/CHANGELOG.fork.md \
                          $(KOS_BASE)/FORK.md \
                          $(KOS_BASE)/addons/libfiber_disc/README.md \
+                         $(KOS_BASE)/addons/libfiber_vblank/README.md \
+                         $(KOS_BASE)/addons/libconio/README.md \
+                         $(KOS_BASE)/addons/libkosh/README.md \
+                         $(KOS_BASE)/addons/libkosoverlay/README.md \
                          $(KOS_BASE)/addons/libkosdec/README.md \
+                         $(KOS_BASE)/addons/libkosdec/PROVENANCE.md \
+                         $(KOS_BASE)/addons/libkosdec/libACX/README.md \
                          $(KOS_BASE)/addons/libkosdec/libADX/COEFFICIENTS.md \
-                         $(KOS_BASE)/addons/libkosdec/libADX/COMPLETION.md \
                          $(KOS_BASE)/addons/libkosdec/libADX/FORMATS.md \
                          $(KOS_BASE)/addons/libkosdec/libADX/NATIVE_MIDDLEWARE.md \
-                         $(KOS_BASE)/addons/libkosdec/libADX/PARITY.md \
                          $(KOS_BASE)/addons/libkosdec/libADX/README.md \
                          $(KOS_BASE)/addons/libkosdec/libAFS/README.md \
                          $(KOS_BASE)/addons/libkosdec/libAHX/README.md \
+                         $(KOS_BASE)/addons/libkosdec/libMP2/README.md \
                          $(KOS_BASE)/addons/libkosdec/libSFD/README.md \
-                         $(KOS_BASE)/addons/libkosdec/libSFD/src/reference/PROVENANCE.md \
                          $(KOS_BASE)/addons/libkosdec/tools/README.md \
                          $(KOS_BASE)/addons/liblz4/README.md \
+                         $(KOS_BASE)/addons/libvq/README.md \
                          $(KOS_BASE)/addons/libsh4der/COVERAGE.md \
                          $(KOS_BASE)/addons/libsh4der/README.md \
                          $(KOS_BASE)/addons/libsh4zam/README.md \
                          $(KOS_BASE)/doc/CHANGELOG.md \
                          $(KOS_BASE)/doc/disc-backend-defaults.md \
                          $(KOS_BASE)/doc/gaps-ownership.md \
+                         $(KOS_BASE)/doc/animation.md \
+                         $(KOS_BASE)/doc/fiber-vblank.md \
+                         $(KOS_BASE)/doc/flash-configuration-audit.md \
+                         $(KOS_BASE)/doc/fs-object-lifetime.md \
                          $(KOS_BASE)/doc/license/TRADEMARKS.md \
+                         $(KOS_BASE)/doc/pvr-cell-assets.md \
+                         $(KOS_BASE)/doc/pvr-cell-sprites.md \
+                         $(KOS_BASE)/doc/pvr-chunk-model.md \
+                         $(KOS_BASE)/doc/pvr-chunk-layers.md \
+                         $(KOS_BASE)/doc/pvr-chunk-rendering.md \
+                         $(KOS_BASE)/doc/pvr-chunk-resources.md \
+                         $(KOS_BASE)/doc/pvr-chunk-uv-sources.md \
+                         $(KOS_BASE)/doc/pvr-deformation.md \
+                         $(KOS_BASE)/doc/pvr-lighting.md \
                          $(KOS_BASE)/doc/pvr-material-recipes.md \
+                         $(KOS_BASE)/doc/pvr-particles.md \
+                         $(KOS_BASE)/doc/pvr-render-tickets.md \
                          $(KOS_BASE)/doc/pvr-tilemaps.md \
+                         $(KOS_BASE)/doc/pvr-vram-reservations.md \
+                         $(KOS_BASE)/doc/rtc-audit.md \
+                         $(KOS_BASE)/doc/serial-audit.md \
                          $(KOS_BASE)/doc/sh4zam-0.8.1-fast-trig.md \
                          $(KOS_BASE)/doc/sh4zam-affine-skeleton.md \
+                         $(KOS_BASE)/doc/sh4zam-consumer-audit.md \
                          $(KOS_BASE)/doc/sh4zam-direct-graphics-math.md \
                          $(KOS_BASE)/doc/stereo-sq-upload.md \
+                         $(KOS_BASE)/doc/sound-input-audit.md \
+                         $(KOS_BASE)/doc/sound-output-audit.md \
                          $(KOS_BASE)/doc/tmu-channel-ownership.md \
                          $(KOS_BASE)/doc/mmu-page-lifetime.md \
                          $(KOS_BASE)/doc/resident-vm.md \
@@ -965,6 +993,7 @@ INPUT                  = $(KOS_BASE)/include \
                          $(KOS_BASE)/doc/pvr-vq-palettes.md \
                          $(KOS_BASE)/doc/pvr-vq-compact.md \
                          $(KOS_BASE)/doc/pvr-texture-residency.md \
+                         $(KOS_BASE)/doc/video-cable-audit.md \
                          $(KOS_BASE)/addons/readme.md \
                          $(KOS_BASE)/utils/readme.md \
                          $(KOS_BASE)/examples \

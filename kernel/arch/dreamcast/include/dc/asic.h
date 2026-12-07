@@ -311,10 +311,9 @@ asic_evt_handler_entry_t asic_evt_set_handler(uint16_t code, asic_evt_handler ha
                             re-enable the interrupt.
 
     \retval 0              Threaded handler installed.
-    \retval -1             Interrupt context (`EPERM`); no worker is created.
-    \retval -1             Invalid input, allocation failure, or an event with
-                            an existing handler or claim. `errno` is `EINVAL`,
-                            an allocation error, or `EBUSY`, respectively.
+    \retval -1             Failure: `errno` is `EPERM` in interrupt context,
+                            `EINVAL` for invalid input, `EBUSY` if the event
+                            already has an owner, or an allocation error.
 */
 int asic_evt_request_threaded_handler(uint16_t code, asic_evt_handler handler,
                                       void *data,

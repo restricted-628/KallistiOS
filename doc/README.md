@@ -1,8 +1,7 @@
 # Overview
 
-For integrated master, start with the [fork feature guide](../BRANCH.md).
-It links the supported paging, direct DMA, tile-pass and media paths to their
-build instructions, ownership requirements and validation limits.
+For integrated master, start with the [fork quickstart](fork-quickstart.md).
+It links the fork's APIs to buildable examples and their ownership rules.
 
 KallistiOS[^1] is a development library and unikernel operating system for
 the Dreamcast[^1] licensed under a [permissive software license](LICENSE.md).

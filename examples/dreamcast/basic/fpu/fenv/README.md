@@ -1,20 +1,17 @@
 # Floating-point environment
 
-This example checks the Dreamcast implementation of C99 `<fenv.h>`.
-It exercises rounding with real single-precision arithmetic, sticky flags,
-environment save/hold/update, and isolation across a KOS thread switch.
-Build with the normal KOS wrappers and run the resulting `fenv.elf`.
-The standard declarations bind to KOS symbols, including if the application
-explicitly links Newlib's `libm`.
+Build with `gmake` in the configured Dreamcast SDK and load `fenv.elf`.
+The example compares an inexact addition under two rounding directions,
+tests save/hold/update and exception flags, and verifies two threads keep
+independent FP state. Success prints `FENV PASS`. Standard `<fenv.h>`
+declarations resolve to KOS, including when linking Newlib's `libm`.
 
-The SH-4 exposes nearest and toward-zero rounding only. The environment
-includes rounding, sticky flags, exception enables and denormal handling;
-it does not change the compiler's precision, transfer size or register bank.
-KOS starts with denormals flushed to zero.
+The SH-4 supports nearest and toward-zero rounding. The environment
+includes exception flags, enables and denormal handling, but does not
+change compiler precision or register-bank conventions. KOS starts with
+denormals flushed to zero.
 
-Use `-frounding-math` and avoid fast-math in code that changes the environment.
-This API does not change the compiler's treatment of floating-point
-expressions or preserve exceptions lost in compiler-generated precision
-switches. The mode and GNU trap-mask controls set hardware control bits
-without clearing sticky flags. Hardware trap delivery was not qualified;
-`feraiseexcept()` returns an error if any requested trap is enabled.
+Use `-frounding-math -fno-fast-math` for code depending on dynamic rounding.
+Compiler-generated precision switches can lose exception flags. GNU
+trap-mask controls preserve sticky flags; `feraiseexcept()` refuses an
+enabled trap. The example does not qualify hardware trap delivery.

@@ -7,6 +7,11 @@ context must stay alive until the last member read. Serialize access when
 the provider uses a shared seek cursor. The core works over memory, files
 or other byte-addressable storage.
 
+`gmake example` runs [a bounded member read](examples/read-member.c)
+from a synthetic two-entry archive. It prints `AFS member 1: KOS (3 bytes)`,
+even though the output buffer is larger. `gmake example-sh4` builds
+`.build/sh4/read-member.elf` with the same input; no disc is required.
+
 `kosdec_afs_open` validates the table and member bounds.
 `kosdec_afs_get` selects a stable numeric ID, and `kosdec_afs_find` selects
 the first exact optional name. `kosdec_afs_read` clips reads to the member's

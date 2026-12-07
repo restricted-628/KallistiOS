@@ -29,6 +29,7 @@ policy choices, not features attributed to standard upstream KOS.
 Start with the [integrated feature and API guide](BRANCH.md) and
 [what changes and what remains experimental](FORK.md), then
 [choose an integrated bundle or a focused contribution branch](BRANCHES.md).
+[Fork APIs and runnable examples](doc/fork-quickstart.md) are indexed by task.
 High-level graphics extraction is still in progress. Existing upstream
 credits, licensing and baseline setup documentation are retained below.
 

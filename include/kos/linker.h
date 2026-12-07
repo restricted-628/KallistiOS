@@ -6,7 +6,7 @@
 
 /** \file    kos/linker.h
     \brief   Linker script related definitions and macros.
-    \ingroup linker
+    \ingroup system
 
     \author Paul Cercueil
 */

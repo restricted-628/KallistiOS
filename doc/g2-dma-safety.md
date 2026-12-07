@@ -13,6 +13,12 @@ which its owner had already suspended, and channel 3 is no longer omitted.
 Nested locks compose: the inner lock restores the outer suspended state, and
 the outer lock restores the original owner state.
 
+Default Dreamcast startup halts before constructors or `main()` if mandatory
+G2 DMA setup fails. Explicit peripheral initialization returns the failure
+and releases its sound-memory gate. Use the
+[G2 state example](../examples/dreamcast/basic/dma/g2-state/) for a normal
+transfer/state check; it does not inject a failed boot.
+
 ## Submission contract
 
 Main-RAM admission uses `HW_MEMSIZE`, independently of the retail/development

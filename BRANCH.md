@@ -1,9 +1,10 @@
 # Integrated experimental fork: master
 
 Use this branch for the combined Dreamcast kernel, drivers and optional addons.
-It is not an official KallistiOS release. The following describes the tree
-through `1c7114b374de` (2026-11-27); the [fork changelog](CHANGELOG.fork.md)
-records subsequent changes. The [branch guide](BRANCHES.md) is a historical
+It is not an official KallistiOS release. Start with the
+[fork quickstart](doc/fork-quickstart.md) for APIs and runnable examples.
+The [fork changelog](CHANGELOG.fork.md) records shipped changes.
+The [branch guide](BRANCHES.md) is a historical
 map of separately scoped branches, not a list of prerequisites for master.
 
 | If you need to… | Start here | Important limit |

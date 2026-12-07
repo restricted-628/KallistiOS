@@ -1,6 +1,10 @@
 # KallistiOS Examples
 This page serves as an index for all KallistiOS examples.
 
+Looking for a specific addition in KOS Experimental? The
+[fork quickstart](../../doc/fork-quickstart.md) links examples to their API
+contracts and required setup.
+
 - [**2ndmix**](2ndmix/): The flagship KallistiOS demo. It is a remixed version of _Stars_, the first publicly available homebrew Dreamcast demo!
 - basic
   - asic-event-claim
@@ -121,7 +125,7 @@ This page serves as an index for all KallistiOS examples.
 - modem
   - basic
   - ppp
-- mruby
+- mruby (requires the host `mrbc` compiler on `PATH` and the matching Dreamcast mruby port)
   - dreampresent
   - mrbtris
 - network
@@ -273,7 +277,7 @@ This page serves as an index for all KallistiOS examples.
     geometry, coherent state, effect-return control, and bounded clearing
     without requiring authored effect content
   - ghettoplay-vorbis
-  - hello-adx
+  - [hello-adx](sound/hello-adx/) (requires the legacy kos-ports libADX, not KOSdec)
   - hello-mp3
   - hello-ogg
   - hello-opus

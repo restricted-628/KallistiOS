@@ -8,7 +8,7 @@
 
 /** \file    kos/regfield.h
     \brief   Macros to help dealing with register fields.
-    \ingroup kernel
+    \ingroup system_helpers
 
     \author Paul Cercueil
 */

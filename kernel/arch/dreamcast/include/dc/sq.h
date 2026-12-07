@@ -137,7 +137,7 @@ void sq_wait(void);
 
     Initiates write-back from SQ buffer to external memory.
 
-    \param  dest            The address to copy to (32-byte aligned).
+    \param  src             The 32-byte-aligned store queue alias to flush.
 
     \sa sq_wait()
 */

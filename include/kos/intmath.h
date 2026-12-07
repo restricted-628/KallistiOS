@@ -8,7 +8,7 @@
 
 /** \file    kos/intmath.h
     \brief   Functions to help with integer math.
-    \ingroup intmath
+    \ingroup math
 
     \author Paul Cercueil
 */

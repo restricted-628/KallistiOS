@@ -27,7 +27,7 @@ in addons.
 | Graphics math | Direct SH4ZAM integration, including affine 3x4 hierarchy/skeleton work and fast-power specular lighting | Not a global removal of legacy KOS math or a measured hardware speed/precision guarantee |
 | File-backed VM | Optional immutable direct-disc read faults with per-carrier admission and reclaim of idle pages from the same file | No writeback, process isolation or paging on arbitrary stacks |
 | Tile passes | Per-pass region entries, sort policy, mixed direct/buffered registration and ticketed async list flush | An async transfer borrows the source; its ticket does not retire the rendered scene |
-| Media and compression | Optional LZ4 adapters; ADX codec and checked playback; mono AHX decoding; general AFS reader and host packing tools; video-only SFD prototype | Component-specific format limits apply. Playback coverage does not establish physical device retirement |
+| Media and compression | Optional LZ4 adapters; ADX codec and checked playback; mono AHX and MPEG-1 Layer II decoding; AFS/ACX readers and host tools; managed SFD with optional synchronized ADX | Component-specific format limits apply. Playback coverage does not establish physical device retirement |
 | Devices and low-level APIs | Additional PVR, Maple, VMU, sound, storage and lifecycle work | Several areas still need focused extraction and hardware validation |
 
 Inherited upstream changes, including the merged NAOMI 2 support, remain credited

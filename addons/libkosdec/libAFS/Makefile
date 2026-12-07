@@ -10,7 +10,7 @@ COMMON = -std=gnu17 -Wall -Wextra -Werror -Iinclude
 HEADER = include/kosdec/afs.h
 SOURCE = src/afs.c
 
-.PHONY: sh4 host install test sanitize clean
+.PHONY: sh4 host example example-sh4 install test sanitize clean
 sh4: $(BUILD)/sh4/libAFS.a
 host: $(BUILD)/host/afs
 
@@ -30,6 +30,18 @@ $(BUILD)/host/afs: src/cli.c $(SOURCE) $(HEADER) Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(COMMON) $(SOURCE) $< -o $@
 
+$(BUILD)/host/read-member: examples/read-member.c $(SOURCE) $(HEADER) Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) $(COMMON) $< $(SOURCE) -o $@
+
+example: $(BUILD)/host/read-member
+	$<
+
+example-sh4: $(BUILD)/sh4/read-member.elf
+
+$(BUILD)/sh4/read-member.elf: examples/read-member.c $(BUILD)/sh4/libAFS.a Makefile
+	$(SH_CC) $(SH_CFLAGS) $(COMMON) $(filter %.c %.a,$^) -o $@
+
 $(BUILD)/host/test: tests/afs.c $(SOURCE) $(HEADER) Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(COMMON) $(SOURCE) $< -o $@
@@ -38,10 +50,11 @@ $(BUILD)/host/partition-test: tests/partition.c $(SOURCE) $(HEADER) Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(COMMON) $(SOURCE) $< -o $@
 
-test: $(BUILD)/host/test $(BUILD)/host/partition-test $(BUILD)/host/afs
+test: $(BUILD)/host/test $(BUILD)/host/partition-test $(BUILD)/host/afs $(BUILD)/host/read-member
 	$(BUILD)/host/test
 	$(BUILD)/host/partition-test
 	python3 tests/cli.py $(BUILD)/host/afs
+	$(BUILD)/host/read-member
 
 sanitize:
 	$(MAKE) test BUILD=$(BUILD)/sanitize HOST_CC='$(HOST_CC)' \

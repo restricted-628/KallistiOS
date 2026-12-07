@@ -182,7 +182,7 @@ int g1_dma_in_progress(void);
 
     \return                 0 on success, -1 on failure.
     \note                   Failure conditions are exactly the same as the
-                            \ref mutex_lock() function.
+                            `mutex_lock()` function.
 */
 int g1_ata_mutex_lock(void);
 

@@ -1,0 +1,42 @@
+# KOS Experimental: what to try
+
+This is the integrated fork's guide, not the official KallistiOS manual.
+Use the pinned submodules, source the environment for this checkout, and build
+KOS first. Then run `gmake -C <example-directory>` and load the resulting ELF.
+Read that example's README or Makefile for required discs, devices, addons,
+or a fresh build directory. Examples with no external assets are good starting
+points.
+
+## Kernel and I/O
+
+| Try this | Contract | Example |
+| --- | --- | --- |
+| Fibers and Service Executor | [Fiber providers](../notes.md#d02--two-mutually-exclusive-fiber-providers); choose one provider. A fiber shares its carrier's TLS and address space. | [Fiber synchronization](../examples/dreamcast/basic/threading/fiber-sync/), [service queue](../examples/dreamcast/basic/threading/fiber-service-queue/) |
+| Workqueues and event dispatch | [Workqueues](workqueue-safety.md), [VBlank callbacks](vblank-callback-safety.md), [TMU ownership](tmu-channel-ownership.md). Request teardown and wait for retirement before reusing callback state. | [Workqueue teardown](../examples/dreamcast/basic/threading/workqueue-safety/), [timer events](../examples/dreamcast/basic/threading/timer-event/), [fiber VBlank](../examples/dreamcast/basic/threading/fiber-vblank-service/) |
+| Cache, SQ and floating point | [Cache maintenance](cache-maintenance.md), [SQ safety](store-queue-safety.md), [floating-point environment](../kernel/arch/dreamcast/include/sys/fenv.h). These are separate from the MMU's mapping APIs. | [Cache spans](../examples/dreamcast/basic/cache-safety/), [SQ destinations](../examples/dreamcast/basic/sq-safety/), [rounding and exception flags](../examples/dreamcast/basic/fpu/fenv/) |
+| Separate memory arenas and VM | [Independent heaps](independent-heaps.md), [MMU mapping lifetimes](mmu-page-lifetime.md), [resident VM](resident-vm.md). Only the optional [demand reader](../addons/libvmdemand/README.md) faults immutable disc pages in. | [Heap arenas](../examples/dreamcast/basic/independent-heap/), [resident pin](../examples/dreamcast/basic/mmu/resident-pin/), [disc page faults](../examples/dreamcast/basic/mmu/demand-disc/) |
+| Load an executable overlay | [DCo@ runtime](../addons/libkosoverlay/README.md). Fixed P1 or explicitly translated resident execution; neither is demand-paged code. | [Two fixed members](../examples/dreamcast/basic/overlay/), [VM-backed member](../examples/dreamcast/basic/overlay-vm/), [raw executable VM fixture](../examples/dreamcast/basic/mmu/resident-exec/README.md) |
+| Read discs and wait for DMA | [Default and explicit BIOS paths](disc-backend-defaults.md), [G1 destinations and examples](direct-dma-examples.md), [G2 ownership](g2-dma-safety.md), [GAPS leases](gaps-ownership.md). Cancel is not transfer retirement. | [Direct request](../examples/dreamcast/cdrom/direct-async/), [ISO range](../examples/dreamcast/filesystem/iso9660-async/), [GAPS staging](../examples/dreamcast/cdrom/direct-gaps-stage/), [G2 state](../examples/dreamcast/basic/dma/g2-state/) |
+| Retain filesystem and directory objects | [VFS lifetime](fs-object-lifetime.md). Keep handles and borrowed names alive across the owning operation. | [VFS lifetime fixture](../examples/dreamcast/basic/fs-lifetime/) |
+| Read controls and use VMUs | [Maple controller](../kernel/arch/dreamcast/include/dc/maple/controller.h), [VMU storage](../kernel/arch/dreamcast/include/dc/vmufs.h), [VMU package](../kernel/arch/dreamcast/include/dc/vmu_pkg.h). Observe device replacement rather than assuming a port is the same device. | [Controller snapshots](../examples/dreamcast/maple/controller-snapshot/), [Maple examples](../examples/dreamcast/maple/), [VMU save/package](../examples/dreamcast/vmu/vmu_pkg/), [VMU storage safety](../examples/dreamcast/vmu/vmufs-safety/) |
+| Inspect platform state | [ASIC events](asic-event-ownership.md), [RTC](rtc-audit.md), [flash](flash-configuration-audit.md), [video](video-cable-audit.md), [SCIF](serial-audit.md). Some probes require the actual device or cable. | [ASIC ownership](../examples/dreamcast/basic/asic-event-claim/), [expansion](../examples/dreamcast/basic/expansion-probe/), [flash read](../examples/dreamcast/flashrom/read-only/), [scanout filter](../examples/dreamcast/video/scanout-filter/) |
+| Console, sockets and adapters | [Conio](../addons/libconio/README.md), [Kosh](../addons/libkosh/README.md), [networking scope](../notes.md#d10--netbsd-port-scope). The public SDK is not a new NetBSD stack. | [Kosh console](../examples/dreamcast/conio/kosh/), [network examples](../examples/dreamcast/network/) |
+
+## Graphics, audio and assets
+
+| Try this | Contract | Example |
+| --- | --- | --- |
+| Tile-major multipass and presentation | [Passes and list flush](pvr-multipass-design.md), [render tickets](pvr-render-tickets.md). List/DMA completion and render completion are different. | [Mixed lists](../examples/dreamcast/pvr/multipass_hybrid/), [buffered DMA](../examples/dreamcast/pvr/multipass_dma/), [render tickets](../examples/dreamcast/pvr/render_ticket/) |
+| Prepare and retain textures | [Reservations](pvr-vram-reservations.md), [fixed residency](pvr-texture-residency.md), [managed heap](../kernel/arch/dreamcast/include/dc/pvr/pvr_texture_heap.h). Only the managed heap moves its own unpinned surfaces. | [Surface layout](../examples/dreamcast/pvr/texture_surface/), [residency](../examples/dreamcast/pvr/texture_residency/), [compaction](../examples/dreamcast/pvr/texture_compaction/) |
+| Draw cells, tilemaps and particles | [Cells](pvr-cell-sprites.md), [cell assets](pvr-cell-assets.md), [tilemaps](pvr-tilemaps.md), [particles](pvr-particles.md). The caller owns the assets and their texture lifetimes. | [Cell asset](../examples/dreamcast/pvr/cell_asset/), [tilemap](../examples/dreamcast/pvr/tilemap/), [particles](../examples/dreamcast/pvr/particles/) |
+| Draw and animate Compact geometry | [Compact models](pvr-chunk-model.md), [rendering](pvr-chunk-rendering.md), [resources](pvr-chunk-resources.md), [animation](animation.md), [deformation](pvr-deformation.md), [UV](pvr-chunk-uv-sources.md), [lighting](pvr-lighting.md), [materials](pvr-material-recipes.md). | [Scene](../examples/dreamcast/pvr/chunk_scene/), [skin](../examples/dreamcast/pvr/chunk_skin/), [toon](../examples/dreamcast/pvr/chunk_toon/), [material recipes](../examples/dreamcast/pvr/material_recipes/) |
+| Use the math and effects adapters | [SH4ZAM](../addons/libsh4zam/README.md), [SH4DER](../addons/libsh4der/README.md). SH4DER prepares effects; KOS still owns PVR submission. | [Math controls](../examples/dreamcast/sh4zam/integration/), [SH4DER scene](../examples/dreamcast/pvr/sh4der_scene/), [water and other world effects](../examples/dreamcast/pvr/sh4der_world/) |
+| Cook or compress assets | [Compact VQ](pvr-vq-compact.md), [private VQ palettes](pvr-vq-palettes.md), [libVQ](../addons/libvq/README.md), [LZ4](../addons/liblz4/README.md). Compact VQ and private palettes are different layouts. | [VQ palette](../examples/dreamcast/pvr/vq_palette/), [VQ compact](../examples/dreamcast/pvr/vq_compact/), [disc/Compact asset](../examples/dreamcast/pvr/chunk_asset_disc/) |
+| Own playback, commands and wave RAM | [Sound input](sound-input-audit.md), [sound output](sound-output-audit.md), [stereo SQ upload](stereo-sq-upload.md). A command receipt alone does not prove sample-fetch retirement. | [Retained PCM](../examples/dreamcast/sound/retained-pcm/), [stream service](../examples/dreamcast/sound/stream-service/), [SPU transfer](../examples/dreamcast/sound/spu-transfer/), [sequence resources](../examples/dreamcast/sound/sequence-resources/) |
+| Decode, play movies or read an archive | [KOSdec](../addons/libkosdec/README.md) links component APIs and build commands. Select just the archive you use. | [ADX playback](../addons/libkosdec/libADX/examples/), [SFD](../addons/libkosdec/libSFD/examples/video/), [MP2 fragments](../addons/libkosdec/libMP2/examples/decode-fragments.c), [AFS member](../addons/libkosdec/libAFS/examples/read-member.c) |
+
+For the rest of the examples see the [Dreamcast index](../examples/dreamcast/readme.md).
+Public headers document argument and lifetime contracts. Historical audits,
+[decisions](../notes.md) and the [changelog](../CHANGELOG.fork.md) give context;
+they are not promises that every proposal shipped. A successful build, a
+host check, an emulator run and a hardware run are separate results.

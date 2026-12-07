@@ -7,8 +7,8 @@
 */
 
 /** \file    kos/irq.h
-    \brief   Timer functionality.
-    \ingroup interrupts
+    \brief   Interrupt state and handlers.
+    \ingroup irqs
 
     This file contains functions for enabling/disabling interrupts, and
     setting interrupt handlers.

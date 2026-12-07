@@ -6,6 +6,14 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-06 — Documentation and runnable examples
+
+- Add a short fork quickstart mapping public interfaces to existing examples
+  and their ownership rules. Refresh the media overview, local links and API
+  reference inputs.
+- Add asset-free AFS member and fragmented MP2 decode examples. Both run on
+  the host and build as Dreamcast ELFs. Neither requires disc or sound hardware.
+
 ## 2026-12-04 — Upstream VMU reconciliation and guarded SH4DER water
 
 - Merge official KOS through `d335eed24`. The fork already zero-fills

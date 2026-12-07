@@ -27,6 +27,19 @@ make sanitize
 
 The host binary is `.build/host/acx`.
 
+To try it without media assets, run this from the component directory
+after `gmake host`:
+
+```sh
+demo=$(mktemp -d)
+printf 'sample' > "$demo/one.bin"
+: > "$demo/empty.bin"
+.build/host/acx pack "$demo/example.acx" "$demo/one.bin" "$demo/empty.bin"
+.build/host/acx list "$demo/example.acx"
+```
+
+The list contains member 0 with six bytes and member 1 with zero bytes.
+
 ```sh
 acx pack effects.acx bell.adx empty.bin door.adx
 acx pack-list effects.fls
@@ -54,5 +67,5 @@ lookup and player without linking libACX.
 
 The host tests check exact offsets, lengths and zero padding at 4-, 6-
 and 16-byte alignment, and that an empty member keeps its ordinal.
-The mounted SH-4 test reads a packed archive by ordinal and checks the
-payload bytes and end-of-member handling.
+The [reader fixture](tests/acx.c) shows the public callback and verifies
+end-of-member handling.

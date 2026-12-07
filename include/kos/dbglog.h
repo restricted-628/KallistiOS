@@ -38,7 +38,7 @@ __BEGIN_DECLS
     level check before being printed. This way, you can set the level of debug
     info you want to see (or want your users to see).
 
-    \param  level           The level of importance of this message.
+    \param  lvl             The level of importance of this message.
     \param  ...             Format string + Format arguments
     \see    dbglog_levels
 */

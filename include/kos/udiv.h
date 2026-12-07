@@ -6,7 +6,7 @@
 
 /** \file    kos/udiv.h
     \brief   Fast unsigned integer division
-    \ingroup intmath
+    \ingroup math
 
     This file contains an API that can be used to pre-process an unsigned value
     into an udiv_t struct. This struct can later be used to divide another

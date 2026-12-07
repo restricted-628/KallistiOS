@@ -24,3 +24,10 @@ Strip any known wrapper, application metadata or trailing footer at
 the source boundary. Free format, MPEG-2 LSF, Layer I/III, encoding,
 and application/device playback are outside this implementation.
 The tables can be reproduced with `python3 tools/generate_tables.py`.
+
+## Try it
+
+`gmake example` runs [a two-fragment decode](examples/decode-fragments.c)
+from a synthetic frame. It prints 1,152 silent stereo frames at 44.1 kHz
+and checks explicit EOF. `gmake example-sh4` builds the same example as
+`.build/sh4/decode-fragments.elf`. It does not start the sound device.

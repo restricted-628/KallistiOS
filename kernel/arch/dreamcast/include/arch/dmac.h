@@ -7,9 +7,9 @@
 
 /** \file    arch/dmac.h
     \brief   SH4 DMA Controller API
-    \ingroup system_dmac
+    \ingroup dmac
 
-    This header provies an API to use the DMA controller of the SH4.
+    This header provides an API to use the DMA controller of the SH4.
 
     \author Paul Cercueil
 */
