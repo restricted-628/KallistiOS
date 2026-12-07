@@ -16,7 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <arch/irq.h>
-#include <arch/dmac.h>
+#include <dc/dmac.h>
 #include <kos/dbglog.h>
 #include <kos/genwait.h>
 #include <kos/regfield.h>

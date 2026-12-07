@@ -1,7 +1,7 @@
 /* KallistiOS ##version##
    Copyright (C) 2026 Joseph Black
    Production table lifecycle tests; no emulated CPU or cache. */
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <assert.h>
 #include <errno.h>
 #include <limits.h>

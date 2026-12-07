@@ -3,7 +3,7 @@
    Synthetic low-volume audio; no SDK, file access, or commercial assets.
 */
 #include <kos.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/cache.h>
 #include <dc/sound/adx_pipe.h>
 #include <dc/sound/adx_input.h>

@@ -14,7 +14,7 @@ SH-4 cache/TLB maintenance, address aliases, page lifetime, OCRAM and SQ ownersh
 - `kernel/arch/dreamcast/kernel/itlb.s`
 - `kernel/arch/dreamcast/hardware/sq.c`
 - `kernel/arch/dreamcast/include/arch/cache_range.h`
-- `kernel/arch/dreamcast/include/arch/mmu.h`
+- `kernel/arch/dreamcast/include/dc/mmu.h` (legacy `<arch/mmu.h>` forwards here)
 - `kernel/arch/dreamcast/include/dc/sq.h`
 
 Relevant existing documentation (dated claims must be rechecked):

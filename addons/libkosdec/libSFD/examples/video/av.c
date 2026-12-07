@@ -4,7 +4,7 @@
 #include <dc/biosfont.h>
 #include <dc/maple/controller.h>
 #include <dc/sound/stream.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <kosdec/sfd_playback.h>
 #include <kosdec/sfd_disc_file.h>
 #include <kosdec/sfd_fx.h>

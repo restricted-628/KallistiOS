@@ -10,7 +10,7 @@
 
     This file provides a driver and API around the SH4's UBC.
 
-    \sa arch/gdb.h
+    \sa dc/gdb.h
 
     \todo
     Add support for using the DBR register as the breakpoint handler.

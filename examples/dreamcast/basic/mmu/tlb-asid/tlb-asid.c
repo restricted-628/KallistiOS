@@ -5,7 +5,7 @@
    validity. No translated data access is required or claimed by this probe.
 */
 #include <kos.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>

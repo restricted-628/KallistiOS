@@ -12,7 +12,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <arch/arch.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/asic.h>
 #include <dc/g2bus.h>
 #include <dc/memory.h>

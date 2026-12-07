@@ -6,7 +6,7 @@
 
 #include <kos.h>
 
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/memory.h>
 
 #include <errno.h>

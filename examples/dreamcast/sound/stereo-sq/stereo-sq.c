@@ -2,7 +2,7 @@
    Copyright (C) 2026 Joseph Black
    PCM16 sample-order, tail, guard and nested MMU mapping regression. */
 #include <kos.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/sound/sound.h>
 #include <dc/spu.h>
 #include <dc/sq.h>

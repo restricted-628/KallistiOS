@@ -2,7 +2,7 @@
 #include <kos.h>
 #include <dc/maple/controller.h>
 #include <dc/cache.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <stdlib.h>
 #include <kosdec/sfd.h>
 #include <kosdec/sfd_video.h>

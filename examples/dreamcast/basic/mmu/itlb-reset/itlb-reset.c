@@ -5,7 +5,7 @@
    does not dereference translated memory. Do not embed in a live MMU user.
 */
 #include <kos.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>

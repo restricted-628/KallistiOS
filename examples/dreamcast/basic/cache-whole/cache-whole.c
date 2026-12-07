@@ -4,7 +4,7 @@
    Main-RAM smoke test, not a cache-mode or physical-hardware proof.
 */
 #include <kos.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/cache.h>
 #include <stdalign.h>
 #include <stdint.h>

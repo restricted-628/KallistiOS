@@ -7,7 +7,7 @@
 #include <errno.h>
 #include <stdlib.h>
 
-#include <arch/dmac.h>
+#include <dc/dmac.h>
 #include <dc/pvr.h>
 #include <kos/genwait.h>
 #include <kos/irq.h>

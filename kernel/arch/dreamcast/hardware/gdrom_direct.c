@@ -12,8 +12,8 @@
 #include <string.h>
 
 #include <arch/arch.h>
-#include <arch/dmac.h>
-#include <arch/mmu.h>
+#include <dc/dmac.h>
+#include <dc/mmu.h>
 #include <dc/asic.h>
 #include <dc/gaps.h>
 #include <dc/gdrom_direct.h>

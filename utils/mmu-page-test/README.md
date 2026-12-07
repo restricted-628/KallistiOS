@@ -5,7 +5,7 @@ C23 (`-std=c23` on GCC, `-std=c2x` on older Clang) or ASan/UBSan.
 Keep assertions enabled; `-DNDEBUG` is not a supported test configuration.
 
 `run.py` takes a verbatim section of production `mmu.c`, includes the real
-`arch/mmu.h`, and compiles it with `test.c`. It substitutes only allocation,
+`dc/mmu.h`, and compiles it with `test.c`. It substitutes only allocation,
 IRQ exclusion, PTEH/MMUCR storage, TLB loads, and cache/TLB retirement hooks. It neither copies
 the mapping algorithms nor claims to emulate the CPU or allocator latency.
 

@@ -1,6 +1,6 @@
 /* KallistiOS ##version##
    Copyright (C) 2026 Joseph Black */
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>

@@ -3,7 +3,7 @@
    Independent translated-workspace/cache lifecycle test. No SDK assets.
 */
 #include <kos.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/cache.h>
 #include <stdlib.h>
 #include <stdio.h>

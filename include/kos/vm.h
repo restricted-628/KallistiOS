@@ -32,7 +32,7 @@
 #define __KOS_VM_H
 
 #include <kos/cdefs.h>
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <stddef.h>
 #include <stdint.h>
 __BEGIN_DECLS

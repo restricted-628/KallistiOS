@@ -22,13 +22,11 @@
 
 __BEGIN_DECLS
 
-#include <arch/gdb.h>
-#include <arch/mmu.h>
-
 #include <dc/asic.h>
 #include <dc/biosfont.h>
 #include <dc/cdrom.h>
 #include <dc/collision.h>
+#include <dc/dmac.h>
 #include <dc/expansion.h>
 #include <dc/fb_console.h>
 #include <dc/flashrom.h>
@@ -39,6 +37,7 @@ __BEGIN_DECLS
 #include <dc/g1ata.h>
 #include <dc/gdrom_direct.h>
 #include <dc/g2bus.h>
+#include <dc/gdb.h>
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
 #include <dc/maple/dreameye.h>
@@ -53,6 +52,7 @@ __BEGIN_DECLS
 #include <dc/matrix.h>
 #include <dc/matrix_stack.h>
 #include <dc/memory.h>
+#include <dc/mmu.h>
 #include <dc/modem/modem.h>
 #include <dc/net/broadband_adapter.h>
 #include <dc/net/lan_adapter.h>

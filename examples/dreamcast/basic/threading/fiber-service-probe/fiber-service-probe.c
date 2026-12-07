@@ -7,7 +7,7 @@
 #include <kos.h>
 #include <kos/fiber_service.h>
 
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/sq.h>
 #include <dc/vblank.h>
 

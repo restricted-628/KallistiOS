@@ -7,7 +7,7 @@
 #include <kos.h>
 #include <kos/fiber.h>
 
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/sq.h>
 
 #include <errno.h>

@@ -6,6 +6,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-06 — Upstream Dreamcast header moves
+
+- Merge official KOS through `5b404a5c5`. The Dreamcast DMAC, GDB and MMU
+  headers now live under `dc/`; the old `arch/` paths forward with a warning.
+  Preserve the fork's checked MMU declarations and startup policy.
+
 ## 2026-12-06 — SH4ZAM scalar updates
 
 - Update SH4ZAM from `6b22b851` to `f82f2d5b` for its inline power,
