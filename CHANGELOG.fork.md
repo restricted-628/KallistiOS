@@ -6,6 +6,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-06 — SH4DER and KOSMOS Maths pins
+
+- Update SH4DER from `95a36248` to `5b2b36c3` and its KOSMOS Maths
+  dependency from `1871c177` to `268f4143`. Keep the existing CPU adapter
+  and KOS-owned rendering; the new upstream weather and GPU paths are not linked.
+
 ## 2026-12-06 — Upstream Dreamcast header moves
 
 - Merge official KOS through `5b404a5c5`. The Dreamcast DMAC, GDB and MMU
