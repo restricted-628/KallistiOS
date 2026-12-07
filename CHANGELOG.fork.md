@@ -6,6 +6,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-06 — SH4ZAM scalar updates
+
+- Update SH4ZAM from `6b22b851` to `f82f2d5b` for its inline power,
+  exponential and special-function changes. Rebuild inline callers.
+  No new fast-math policy or hardware timing claim.
+
 ## 2026-12-06 — Documentation and runnable examples
 
 - Add a short fork quickstart mapping public interfaces to existing examples

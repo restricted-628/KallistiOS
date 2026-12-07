@@ -9,7 +9,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SUBMODULE = "addons/libsh4zam/upstream"
 UPSTREAM_URL = "https://github.com/gyrovorbis/sh4zam.git"
-REVIEWED_REVISION = "6b22b851ad9ca109049f956dbbbecf7c519c959f"
+REVIEWED_REVISION = "f82f2d5b0ae4d8d44c0a56437ffae74c8b72f319"
 
 
 def git(root, *args):
