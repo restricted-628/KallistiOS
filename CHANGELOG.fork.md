@@ -6,6 +6,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-10 — SH4ZAM transfer-size assertion
+
+- Advance the pristine SH4ZAM pin from `f82f2d5b` to `a17a33e8`, including
+  Falco Girgis's upstream FPSCR.SZ fix. No local patch or change to release
+  flags is required.
+
 ## 2026-12-10 — JVS reset and thread-backed POSIX IDs
 
 - Merge official KOS through `60229d9c3`. MIE sends two broadcast resets

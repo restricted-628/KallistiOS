@@ -9,13 +9,18 @@ adapter and integration documentation; separate KOS helpers live under
 ## Source ownership and initialization
 
 `upstream/` is a Git submodule pinned to
-`f82f2d5b0ae4d8d44c0a56437ffae74c8b72f319`, from
+`a17a33e8c823e76c2dd0b485cafeb45a7d0d2902`, from
 `https://github.com/gyrovorbis/sh4zam.git`. Upstream history, author notices,
 and license are retained; no local source patches are applied. Updating
 the dependency remains a separate reviewed change, not an automatic checkout
 of a moving branch.
 
-This advances `6b22b851` with inline changes to `shz_pow10f`, `shz_expm1f`,
+This advances `f82f2d5b` with YZX Euler helpers, scalar FIPR, vector
+perpendiculars and SH-4 debug checks. Upstream fix `075a3dd` tests FPSCR
+bit 20 for transfer size. Rebuild inline consumers as well as the archive;
+the fork does not change its assertion defaults.
+
+The previous pin advanced `6b22b851` with inline changes to `shz_pow10f`, `shz_expm1f`,
 `shz_erff`, and `shz_lgammaf`. Rebuild callers; do not assume bitwise
 agreement across pins for these approximations.
 
