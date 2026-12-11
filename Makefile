@@ -34,6 +34,13 @@ docs_clean:
 docs_open: docs
 	open $(KOS_BASE)/doc/reference/html/index.html
 
+ifeq ($(wildcard $(KOS_PORTS)/utils/build-all.sh),)
+kos-ports_all:
+	$(MAKE) -C $(KOS_PORTS) all
+
+kos-ports_clean:
+	$(MAKE) -C $(KOS_PORTS) clean
+else
 kos-ports_all:
 	$(KOS_PORTS)/utils/build-all.sh
 
@@ -42,6 +49,7 @@ kos-ports_clean:
 
 kos-ports_distclean: kos-ports_clean
 	$(KOS_PORTS)/utils/uninstall-all.sh
+endif
 
 all_auto_kos_base:
 	$(MAKE) all KOS_BASE=$(CURDIR)

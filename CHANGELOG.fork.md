@@ -6,6 +6,14 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-10 — Makefile-based kos-ports and CMake
+
+- Merge official KOS through `0bc522c5f`. New kos-ports checkouts use
+  `$KOS_BASE/sysroot/$KOS_ARCH`; legacy checkouts retain their existing
+  include and library paths. Re-source the environment after updating.
+  SDK distclean does not remove the ports installation. Includes upstream
+  pkg-config fix `60229d9c3` for ports with an absolute installation prefix.
+
 ## 2026-12-10 — SH4DER and KOSMOS Maths header update
 
 - Advance SH4DER to `d190519b` with its KOSMOS Maths pin `58661273`.
