@@ -227,7 +227,7 @@ void mie_build_jvs_setaddr(uint8_t *buf) {
     uint8_t *cmd;
 
     memset(buf, 0, 12);
-    /* Assign node 1 after broadcast reset (retried until ack in mie_fw.c). */
+    /* Assign node 1 after the broadcast resets and settling interval. */
     cmd = mie_jvs_req_hdr(buf, MIE_JVS_BROADCAST, 2);
     cmd[0] = MIE_JVS_CMD_SETADDR;
     cmd[1] = MIE_JVS_NODE;

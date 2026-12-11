@@ -5,10 +5,18 @@
 #include "contract.h"
 
 static kthread_t current;
+static kthread_t *running = &current;
+struct _reent;
+int _getpid_r(struct _reent *);
+pid_t getpid(void) { return _getpid_r(NULL); }
+int thd_get_id(const kthread_t *thread) {
+    CHECK(thread == running && thread != NULL);
+    return thread->token;
+}
 static unsigned rtc_writes;
 static time_t last_write;
 static int write_failure;
-kthread_t *thd_get_current(void) { return &current; }
+kthread_t *thd_get_current(void) { return running; }
 uint64_t thd_get_cpu_time(kthread_t *thread) {
     CHECK(thread == &current);
     return 2345;
@@ -60,7 +68,18 @@ static void check_backends(void) {
 
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "all";
-    if(!strcmp(mode, "all") || !strcmp(mode, "pid")) check_pid();
+    if(!strcmp(mode, "all") || !strcmp(mode, "pid")) {
+        running = NULL;
+        CHECK(getpid() == 1);
+        check_pid();
+        running = &current;
+        current.token = 7;
+        CHECK(getpid() == 7);
+        check_pid();
+        current.token = 42;
+        CHECK(getpid() == 42);
+        check_pid();
+    }
     if(!strcmp(mode, "all") || !strcmp(mode, "res")) check_res();
     if(!strcmp(mode, "all") || !strcmp(mode, "set")) {
         check_set();

@@ -14,11 +14,11 @@
 #include <errno.h>
 #include <assert.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 int clock_getcpuclockid(pid_t pid, clockid_t *clock_id) {
-    /* pid of 0 means the current process,
-       and we only support a single process. */
-    if(pid != 0 && pid != KOS_PID)
+    /* Accept the caller's PID; the process clock still aggregates threads. */
+    if(pid != 0 && pid != getpid())
         return ESRCH;
 
     assert(clock_id);

@@ -6,6 +6,15 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-10 — JVS reset and thread-backed POSIX IDs
+
+- Merge official KOS through `60229d9c3`. MIE sends two broadcast resets
+  and waits 750 ms before addressing a JVS board.
+- `getpid()` now returns the calling thread's ID. Use it instead of
+  `KOS_PID`; the process CPU clock still totals all threads. Priority calls
+  now operate on scheduler priorities and keep named threads alive during
+  lookup and access. They cannot reprioritize idle or discard a mutex boost.
+
 ## 2026-12-10 — Makefile-based kos-ports and CMake
 
 - Merge official KOS through `0bc522c5f`. New kos-ports checkouts use

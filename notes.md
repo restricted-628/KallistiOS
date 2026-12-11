@@ -12,6 +12,12 @@ external titles out of public prose. Retain contributor credits and required not
 Keep function-by-function implementation inventories in private handoffs,
 not in public component guides.
 
+**Upstream integration (2026-12-10):** With official KOS through `60229d9c3`,
+POSIX IDs identify the calling KOS thread while process CPU time remains an
+aggregate. Named priority operations cannot race thread destruction or
+overwrite an active mutex boost. The MIE reset sequence follows upstream;
+Type 2 board timing has not been independently verified on hardware.
+
 **Upstream integration (2026-12-04):** The fork links one SH4ZAM provider
 (`6b22b85`) for its SH4DER adapter (`95a3624`); upstream's nested demo
 dependencies are not KOS link inputs. KOS `d335eed24` is reconciled with the

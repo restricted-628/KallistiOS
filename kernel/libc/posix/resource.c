@@ -5,29 +5,68 @@
 */
 
 #include <errno.h>
+#include <stdint.h>
 #include <kos/thread.h>
 #include <kos/timer.h>
 #include <sys/resource.h>
 
-static int priorities[PRIO_USER + 1] = { 0 };
+/* Caller keeps interrupts masked until it is finished with this pointer. */
+static kthread_t *priority_target(id_t who) {
+    if(!who)
+        return thd_get_current();
+    if((uintmax_t)who > INT_MAX)
+        return NULL;
+    return thd_by_tid((tid_t)who);
+}
 
 int getpriority(int which, id_t who) {
-    if(who || (which > PRIO_USER) || (which < PRIO_PROCESS)) {
+    if(which > PRIO_USER || which < PRIO_PROCESS) {
         errno = EINVAL;
         return -1;
     }
 
-    return priorities[which];
+    irq_disable_scoped();
+    kthread_t *thd = priority_target(who);
+    if(!thd) {
+        errno = ESRCH;
+        return -1;
+    }
+
+    /* Scale from KOS to POSIX ranges */
+    int prio = thd_get_prio(thd);
+    return prio >= 20 ? 19 : prio * 2 - 20;
 }
 
 int setpriority(int which, id_t who, int value) {
-    if(who || (which > PRIO_USER) || (which < PRIO_PROCESS)) {
+    if(which > PRIO_USER || which < PRIO_PROCESS || value < -20 || value > 19) {
         errno = EINVAL;
         return -1;
     }
 
-    priorities[which] = value;
-    return 0;
+    irq_disable_scoped();
+    kthread_t *thd = priority_target(who);
+    if(!thd) {
+        errno = ESRCH;
+        return -1;
+    }
+
+    /* Scale from POSIX to KOS ranges */
+    int prio = (value + 20) / 2;
+    if(prio == 0)
+        prio = 1;
+
+    if(thd == thd_get_idle()) {
+        errno = EPERM;
+        return -1;
+    }
+    if(prio == thd->real_prio)
+        return 0;
+    /* Do not discard a temporary mutex priority boost. */
+    if(thd_get_prio(thd) != thd->real_prio) {
+        errno = EBUSY;
+        return -1;
+    }
+    return thd_set_prio(thd, prio);
 }
 
 int getrlimit(int resource, struct rlimit *rlp) {

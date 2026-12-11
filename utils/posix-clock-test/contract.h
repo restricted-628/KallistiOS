@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 #include <kos/thread.h>
 
 /* Some host libcs do not declare this optional interface. */
@@ -21,8 +22,9 @@ static unsigned checks;
 } while(0)
 
 static void check_pid(void) {
-    const pid_t valid[] = {0, KOS_PID};
-    const pid_t invalid[] = {-1, KOS_PID + 1, INT_MAX};
+    const pid_t self = getpid();
+    const pid_t valid[] = {0, self};
+    const pid_t invalid[] = {-1, self == 1 ? 2 : 1, self == INT_MAX ? 3 : INT_MAX};
     clockid_t id;
     for(unsigned i = 0; i < sizeof(valid) / sizeof(valid[0]); ++i) {
         id = (clockid_t)-123;

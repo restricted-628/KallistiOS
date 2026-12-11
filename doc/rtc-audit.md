@@ -79,8 +79,8 @@ before converting it. The persistent clock has whole-second resolution, so a
 valid fractional field is truncated when the hardware is set.
 
 `clock_getcpuclockid()` previously rejected every PID because its two supported
-PID comparisons were joined with logical OR. It now accepts zero and `KOS_PID`
-and rejects other processes as intended.
+PID comparisons were joined with logical OR. It accepts zero and the caller's
+`getpid()` (now its thread ID); the returned clock still totals all threads.
 
 ## Validation
 
