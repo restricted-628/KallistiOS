@@ -3,6 +3,7 @@
    pvr_internal.h
    Copyright (C) 2002, 2003, 2004 Megan Potter
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (mixed-group and overflow state)
 
  */
 

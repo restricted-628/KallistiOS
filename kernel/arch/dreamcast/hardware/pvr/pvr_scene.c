@@ -5,6 +5,7 @@
    Copyright (C) 2024 Falco Girgis
    Copyright (C) 2026 Troy Davis
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (mixed list-group sequencing)
 
  */
 

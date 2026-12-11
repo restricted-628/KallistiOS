@@ -1,5 +1,7 @@
 # Five apertures in one tile-major render
 
+Copyright (C) 2026 Daniel Fairchild (portions adapted from the upstream PVR list-group work).
+
 Build with a configured Dreamcast KOS environment (`make`, then `make run`).
 Use RGB565 at 640×480 and enable framebuffer emulation if testing in Flycast:
 the example reads the actual displayed buffer, not a host screenshot.
@@ -45,8 +47,9 @@ limit before buffer rotation. The example checks the configured bank span
 and reports parameter usage only when the cursor actually advances. If it
 equals the start, the measurement is unavailable (as observed in Flycast).
 Define `APERTURE_REQUIRE_TA_PROGRESS` when building for a target on which
-nonzero cursor progress is required. The independent 3,744-byte application
-packet count is the sum of generated headers, vertices and clip commands; it
+nonzero cursor progress is required. The independent 4,000-byte application
+packet count includes two zero-area strips (256 bytes total) separating the
+preceding geometry from the clip changes. It counts headers, vertices and clip commands; it
 does not include driver terminators and is not a proxy for TA parameter usage.
 
 `APERTURE_PASS` is the success marker. A driver that still requires all

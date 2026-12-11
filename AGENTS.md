@@ -51,6 +51,10 @@ new standing policy from an implementation convenience.
 
 ## Fork policy and dependencies
 
+- Files containing adaptations of Daniel Fairchild's upstream PVR PRs must
+  carry his copyright notice at the top, alongside existing notices.
+  Attribute the adapted portion; API use alone is not a derivation.
+
 - Before proposing a subsystem correction or implementing it, complete the
   source-evidence gate in `doc/agents/implementation-plan.md`. Automatically
   consult the supplied resource map, relevant manuals, versioned SDK docs,

@@ -5,6 +5,7 @@
    Copyright (C) 2014 Lawrence Sebald
    Copyright (C) 2023 Ruslan Rostovtsev
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (adapted tile-pass behavior)
 
    Low-level PVR 3D interface for the DC
 */

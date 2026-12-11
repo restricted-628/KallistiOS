@@ -2,6 +2,7 @@
 
    pvr_multipass_layout.c
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (tile-restart and overflow behavior)
 */
 
 #include <errno.h>

@@ -2,6 +2,7 @@
 
    Host-side PVR multipass layout tests.
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (tile-restart and overflow expectations)
 */
 
 #include <assert.h>

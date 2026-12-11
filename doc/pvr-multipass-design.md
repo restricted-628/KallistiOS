@@ -1,5 +1,7 @@
 # PVR Multipass Registration Design
 
+Copyright (C) 2026 Daniel Fairchild (portions adapted from the upstream PVR list-group work).
+
 ## Purpose
 
 This document defines a native KOS design for registering several geometry
@@ -106,6 +108,21 @@ one-pass checked buffer setter continues to address pass zero.
 The API does not expose pass objects, copied context structures, or foreign
 work-area conventions. Higher-level scene systems can build over this state
 machine without becoming part of the low-level driver.
+
+## Comparison with upstream list continuation
+
+Daniel Fairchild's revised [KOS #1594](https://github.com/KallistiOS/KallistiOS/pull/1594)
+(`220276ad`) feeds a mask of pending DMA lists and advances the TA when both
+DMA and the required list-done interrupts have arrived. A directly submitted
+list synchronizes before using the TA. The separate public flush proposal
+[#1595](https://github.com/KallistiOS/KallistiOS/pull/1595) was closed, not merged.
+
+The fork's fully buffered path already advances from the two completion events.
+Its mixed path can still wait in `pvr_scene_next_pass()`; it is not the upstream
+asynchronous mixed scheduler. Keep explicit flush receipts, render tickets and
+the checked timeout contract: a timeout is not permission to continue the TA or
+release a borrowed source. The revised example's clip-change separator applies
+independently of that scheduling decision.
 
 ## Resource model
 

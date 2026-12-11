@@ -1,10 +1,17 @@
 # KOS Experimental iteration changelog
 
+Copyright (C) 2026 Daniel Fairchild (portions adapted from the upstream PVR list-group work).
+
 This complements, and does not replace, upstream `doc/CHANGELOG.md` or Git
 history. Start of maintained iteration records: 2026-10-01. Earlier chat
 iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
+
+## 2026-12-10 — Tile-major clip transitions
+
+- Adapt Daniel Fairchild's clip-change separator from upstream KOS #1594 to
+  the five-aperture example. No kernel, DMA ownership or render-ticket ABI change.
 
 ## 2026-12-10 — SH4ZAM transfer-size assertion
 

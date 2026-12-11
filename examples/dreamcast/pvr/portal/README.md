@@ -1,5 +1,7 @@
 # Rectangular portal composition
 
+Copyright (C) 2026 Daniel Fairchild (portions adapted from the upstream PVR list-group work).
+
 Source the KOS environment, run `make`, then load `portal.elf`. No assets or
 optional ports are required. The example expects 640x480 RGB565. Enable
 `rend.EmulateFramebuffer=yes` and serial output in Flycast for numeric checks;

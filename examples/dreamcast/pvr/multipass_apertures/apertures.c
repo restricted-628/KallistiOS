@@ -1,4 +1,5 @@
 /* KallistiOS: five windows, seven tile registrations, one framebuffer render.
+   Copyright (C) 2026 Daniel Fairchild (clip-transition adaptation)
    All geometry and probes are generated here. */
 #include <kos.h>
 #include <errno.h>
@@ -91,6 +92,20 @@ static void wall(int x) {
         polygon(corners[i], 3, 4, 0xffffffff, PVR_USERCLIP_DISABLE);
 }
 
+/* Keep the previous real polygon away from a TA clip-state transition.
+   This strip inherits the active header, covers no pixels, and ends before
+   the clip command. See Fairchild's listcont_mirror example (KOS #1594). */
+static void end_before_clip_change(void) {
+    static const alignas(32) pvr_vertex_t empty[4] = {
+        {.flags=PVR_CMD_VERTEX, .z=1.0f},
+        {.flags=PVR_CMD_VERTEX, .z=1.0f},
+        {.flags=PVR_CMD_VERTEX, .z=1.0f},
+        {.flags=PVR_CMD_VERTEX_EOL, .z=1.0f},
+    };
+    CHECK(pvr_prim(empty, sizeof(empty)) == 0);
+    app_packet_bytes += sizeof(empty);
+}
+
 static void draw_pass(void) {
     int window = window_for_pass[pass];
     if(pass == 3) return; /* Enabled list, no application packets. */
@@ -107,9 +122,11 @@ static void draw_pass(void) {
         if(pass == NPASS-1) {
             /* Reissue identical bounds. The two lists of pixels are complements. */
             const pvr_user_clip_t bounds = { 8, 10, 11, 11 };
+            end_before_clip_change();
             CHECK(pvr_user_clip_submit(list_at(pass), &bounds) == 0);
             app_packet_bytes += 32;
             rect(192,320,448,384,2,0xffff0000,PVR_USERCLIP_INSIDE);
+            end_before_clip_change();
             CHECK(pvr_user_clip_submit(list_at(pass), &bounds) == 0);
             app_packet_bytes += 32;
             rect(192,320,448,384,3,0xff00ff00,PVR_USERCLIP_OUTSIDE);
@@ -233,7 +250,7 @@ int main(void) {
 #ifdef APERTURE_REQUIRE_TA_PROGRESS
             CHECK(reg_cursor > reg_start);
 #endif
-            CHECK(app_packet_bytes == 3744);
+            CHECK(app_packet_bytes == 4000);
             printf("mode=%u frame=%u application_packet_bytes=%zu\n",
                    mode,frame,app_packet_bytes);
             CHECK(vid_get_framebuffer_info(VID_FRAMEBUFFER_DISPLAYED,&fb)==0);

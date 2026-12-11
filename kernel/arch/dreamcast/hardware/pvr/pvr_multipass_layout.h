@@ -2,6 +2,7 @@
 
    pvr_multipass_layout.h
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (largest-group overflow budgeting)
 */
 
 #ifndef __PVR_MULTIPASS_LAYOUT_H

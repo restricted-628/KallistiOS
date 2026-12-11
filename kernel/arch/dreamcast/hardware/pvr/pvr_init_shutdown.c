@@ -3,6 +3,7 @@
    pvr_init_shutdown.c
    Copyright (C) 2002, 2004 Megan Potter
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (largest-group overflow option)
 
  */
 

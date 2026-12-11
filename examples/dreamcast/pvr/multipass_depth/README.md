@@ -1,5 +1,7 @@
 # Multipass depth boundaries
 
+Copyright (C) 2026 Daniel Fairchild (portions adapted from the upstream PVR list-group work).
+
 Build with a sourced KOS environment and `make`, then load
 `multipass-depth.elf`. No assets or optional ports are needed. The example
 uses 12 KiB of caller-owned staging only to exercise the buffered modes.

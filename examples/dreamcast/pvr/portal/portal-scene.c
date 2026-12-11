@@ -1,6 +1,7 @@
 /* KallistiOS ##version##
    Rectangular portal composition through existing homogeneous clipping.
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (tile-restart adaptation)
 */
 #include "portal-scene.h"
 

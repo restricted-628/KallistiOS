@@ -1,6 +1,7 @@
 /* KallistiOS ##version##
    Software coverage goldens for the shared portal fixture.
    Copyright (C) 2026 Joseph Black
+   Copyright (C) 2026 Daniel Fairchild (tile-restart expectations)
 */
 #include "portal-scene.h"
 #include <assert.h>

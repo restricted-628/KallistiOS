@@ -1,5 +1,7 @@
 # KOS Experimental decisions
 
+Copyright (C) 2026 Daniel Fairchild (portions adapted from the upstream PVR list-group work).
+
 Recorded 2026-10-01. This is a decision register, not a claim that every policy
 is fully implemented. Earlier decision dates are not reconstructed. Policies
 below come from the owner's instructions in the coordinating project chat;
