@@ -137,6 +137,7 @@ test: $(BUILD)/host-test/recovery_player $(BUILD)/host-test/sfa $(BUILD)/host-te
 	$(BUILD)/host-test/sequence
 	$(BUILD)/host-test/disc
 	$(BUILD)/host-test/rates
+	$(BUILD)/host-test/pitch_math
 	$(BUILD)/host-test/index
 	$(BUILD)/host-test/stream
 	$(BUILD)/host-test/file
@@ -196,6 +197,7 @@ sanitize: $(BUILD)/sanitize/recovery_player $(BUILD)/sanitize/sfa $(BUILD)/sanit
 	$(BUILD)/sanitize/sequence
 	$(BUILD)/sanitize/disc
 	$(BUILD)/sanitize/rates
+	$(BUILD)/sanitize/pitch_math
 	$(BUILD)/sanitize/index
 	$(BUILD)/sanitize/stream
 	$(BUILD)/sanitize/file
@@ -203,6 +205,15 @@ sanitize: $(BUILD)/sanitize/recovery_player $(BUILD)/sanitize/sfa $(BUILD)/sanit
 	$(BUILD)/sanitize/framing
 	$(BUILD)/sanitize/profiles
 	$(BUILD)/sanitize/loop_metadata
+
+test: $(BUILD)/host-test/pitch_math
+sanitize: $(BUILD)/sanitize/pitch_math
+$(BUILD)/host-test/pitch_math: tests/pitch_math.c src/adx_pitch.c src/adx_pitch.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) $(STRICT) $< -lm -o $@
+$(BUILD)/sanitize/pitch_math: tests/pitch_math.c src/adx_pitch.c src/adx_pitch.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) $(SAN_CFLAGS) $(STRICT) $< -lm -o $@
 
 $(BUILD)/sh4/%.o: src/%.c $(HEADERS) Makefile
 	mkdir -p $(@D)

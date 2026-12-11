@@ -114,16 +114,28 @@ MPEG-1 at 29.97 or 30 fps with the default quantization matrices.
 It publishes top-half 256×256 YUV420 and a separate 256×256 opacity
 plane from the lower luma.
 
-Three explicit color profiles are available for incremental decoding,
-named-file playback and managed title presentation.
+Select the coded picture size for incremental decoding, named-file playback
+and managed title presentation. The output window does not change which
+sequence headers the decoder admits.
 
 | Profile | Coded and visible picture | Frame rates |
 | --- | --- | --- |
 | `KOSDEC_SFD_PICTURE_160X128` | 160×128 | 23.976, 29.97, 30 |
 | `KOSDEC_SFD_PICTURE_288X160` | 288×160 | 29.97, 30 |
 | `KOSDEC_SFD_PICTURE_256X256` | 256×256 | 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_320X224` | 320×224 | 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_320X240` (default) | 320×240 | 30; 29.97 with the MPV timeline |
+| `KOSDEC_SFD_PICTURE_352X240` | 352×240 | 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_480X336` | 480×336 | 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_320X448` | 320×448 | 23.976, 24, 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_640X448` | 640×448 | 23.976, 24, 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_320X480` | 320×480 | 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_352X480` | 352×480 | 29.97, 30 |
+| `KOSDEC_SFD_PICTURE_640X480` | 640×480 | 29.97, 30 |
 
-Select the profile before measuring and allocating a title.
+For example, set `config.profile = KOSDEC_SFD_PICTURE_320X224` before
+measuring and allocating a title; no padding to 320×240 is needed.
+The resident test API and fixed-size MPV playlist API remain 320×240.
 23.976 and 29.97 denote 24000/1001 and 30000/1001 respectively.
 Color profiles publish YUV420 without a separate opacity plane.
 The streaming decoder accepts the default or explicit MPEG-1 intra
@@ -965,6 +977,11 @@ The managed PVR path uses 512×512 and 1024×512 color textures respectively.
 Allow each title's measured decoder, composition, and render-slot memory
 before opening the source. The resident 320×240 test API keeps its fixed
 profile.
+
+The presenter takes its own copy of the picture planes before releasing
+decoder storage. On SH-4, aligned main-RAM planes use SH4ZAM; byte-aligned
+inputs remain valid. This does not change texture uploads or their lifetime.
+`make plane-copy-test-elf` builds the standalone alignment and guard check.
 
 Set `audio_stream_id` in the player or title configuration before
 initialization. A zero-initialized configuration selects C0. C1 through

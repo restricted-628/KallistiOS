@@ -40,9 +40,9 @@ static enum kosdec_adx_status drain(struct kosdec_adx_stream *s) {
     CHECK(0);return KOSDEC_ADX_INVALID;
 }
 int main(void) {
-    const unsigned fragments[]={1,17,37,512},caps[]={1,7,32},headers[]={50,2048};
+    const unsigned fragments[]={1,17,18,35,36,37,512},caps[]={1,7,32},headers[]={50,2048};
     for(unsigned v=0;v<6;++v)for(unsigned ch=1;ch<=2;++ch)
-    for(unsigned f=0;f<4;++f)for(unsigned c=0;c<3;++c)
+    for(unsigned f=0;f<sizeof(fragments)/sizeof(fragments[0]);++f)for(unsigned c=0;c<3;++c)
     for(unsigned h=0;h<2;++h)for(unsigned wait=0;wait<2;++wait)
     for(unsigned version=3;version<=4;++version) {
         unsigned header=version==4 && h==0 ? 62 : headers[h];

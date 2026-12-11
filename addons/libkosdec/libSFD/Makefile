@@ -34,6 +34,11 @@ CAPTURE_HOLD_MS ?= 0
 
 .PHONY: sh4 install test sanitize display-filter-test fixture-test fixture-sanitize audio-test joint-test present-test system-test fx-test av-test audio-stream-test playback-test managed-playback-test disc-file-test file-joint-test mpv-playlist-test mpv-afs-test linked-mpv-test adx-host-archive idct-compare idct-visual-example video-example av-example clean FORCE
 sh4: $(BUILD)/sh4/libSFD.a
+.PHONY: plane-copy-test-elf
+plane-copy-test-elf: $(BUILD)/sh4/plane-copy-test.elf
+$(BUILD)/sh4/plane-copy-test.elf: tests/plane_copy.c src/plane_copy.h Makefile
+	@mkdir -p $(@D)
+	$(SH_CC) $(SH_CFLAGS) $(STRICT) $(INCLUDES) $< -lsh4zam -o $@
 $(BUILD)/sh4/%.o: src/%.c $(HEADERS) Makefile
 	@mkdir -p $(@D)
 	$(SH_CC) $(SH_CFLAGS) $(STRICT) $(INCLUDES) $(INTERNAL_DEFS) -MD -MP -c $< -o $@
@@ -80,7 +85,7 @@ joint-test: $(BUILD)/host/shz.o
 	$(HOST_CC) $(HOST_FLAGS) -DMEDIA_SFD_JOINT_TEST tests/player.c src/player.c src/player_joint.c src/demux.c \
 	    src/decoder.c src/idct.c $(ADX_ROOT)/src/joint.c $(BUILD)/host/shz.o -lm -pthread -o $(BUILD)/host/player-joint
 	$(abspath $(BUILD))/host/player-joint $(FIXTURES)/movie.sfd 360
-$(BUILD)/host/present: tests/present.c src/present.c src/present_internal.h include/kosdec/sfd_present.h include/kosdec/sfd_mpeg.h Makefile
+$(BUILD)/host/present: tests/present.c src/present.c src/present_internal.h src/plane_copy.h include/kosdec/sfd_present.h include/kosdec/sfd_mpeg.h Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(STRICT) -Iinclude tests/present.c src/present.c -o $@
 av-test: adx-host-archive $(BUILD)/host/shz.o
@@ -133,7 +138,7 @@ mpv-afs-test: $(BUILD)/host/shz.o
 	    src/mpv_playlist_afs.c src/player_disc_file.c src/player.c src/demux.c src/decoder.c \
 	    src/idct.c $(AFS_ROOT)/src/afs.c $(BUILD)/host/shz.o -lm -pthread -o $(BUILD)/host/mpv-afs
 	$(abspath $(BUILD))/host/mpv-afs $(MPV_FIXTURE)
-$(BUILD)/host/render: tests/render.c src/present.c src/present_internal.h include/kosdec/sfd_present.h include/kosdec/sfd_mpeg.h Makefile
+$(BUILD)/host/render: tests/render.c src/present.c src/present_internal.h src/plane_copy.h include/kosdec/sfd_present.h include/kosdec/sfd_mpeg.h Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(STRICT) -Iinclude tests/render.c src/present.c -o $@
 display-filter-test:

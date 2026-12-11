@@ -251,7 +251,9 @@ static bool supported_sequence(const uint8_t *h, bool mpv,
     unsigned rate = h[3] & 15u;
     bool supported_rate = rate == 5 ||
         (rate == 4 && (mpv || profile != KOSDEC_SFD_PICTURE_320X240)) ||
-        (rate == 1 && profile == KOSDEC_SFD_PICTURE_160X128);
+        (rate == 1 && profile == KOSDEC_SFD_PICTURE_160X128) ||
+        ((rate == 1 || rate == 2) && (profile == KOSDEC_SFD_PICTURE_320X448 ||
+                                      profile == KOSDEC_SFD_PICTURE_640X448));
     return width == layout.width && height == layout.coded_height && supported_rate;
 }
 
@@ -455,7 +457,7 @@ static uint64_t mpv_nominal_ticks(const struct kosdec_sfd_mpeg_stream *s, uint64
     const unsigned rate = s->sequence[3] & 15u;
     if(rate == 1)
         return 3753 * frames + 3 * (frames / 4) + 3 * (frames % 4) / 4;
-    return frames * (rate == 4 ? 3003 : 3000);
+    return frames * (rate == 2 ? 3750 : rate == 4 ? 3003 : 3000);
 }
 
 uint64_t kosdec_sfd_private_mpv_next_pts(const struct kosdec_sfd_mpeg_stream *s) {

@@ -203,18 +203,26 @@ static struct kosdec_adx_stream_result read_step(
             result.status=KOSDEC_ADX_MORE;
         return result;
     }
-    size_t bytes = 18u * d->channels - d->block_used;
-    if(bytes > available) bytes = available;
-    memcpy(d->block + d->block_used, input, bytes);
-    d->block_used += (uint8_t)bytes;
-    consume(s, bytes);
-    if(d->block_used != 18u * d->channels) return result;
+    const size_t group_bytes = 18u * d->channels;
+    const uint8_t *group = input;
+    if(!d->block_used && available >= group_bytes) {
+        /* consume() advances offsets only. No refill happens during decode. */
+        consume(s, group_bytes);
+    } else {
+        size_t bytes = group_bytes - d->block_used;
+        if(bytes > available) bytes = available;
+        memcpy(d->block + d->block_used, input, bytes);
+        d->block_used += (uint8_t)bytes;
+        consume(s, bytes);
+        if(d->block_used != group_bytes) return result;
+        group = d->block;
+    }
     for(unsigned ch = 0; ch < d->channels; ++ch)
-        if(d->block[ch * 18] & 0x80) {
+        if(group[ch * 18] & 0x80) {
             result.status = KOSDEC_ADX_INVALID; goto terminal;
         }
     for(unsigned ch = 0; ch < d->channels; ++ch) {
-        int clips = media_adx_channel_group(d->block + ch * 18, 32,
+        int clips = media_adx_channel_group(group + ch * 18, 32,
             d->coefficient, d->history[ch], s->pcm + ch, d->channels);
         if(clips < 0) { result.status = KOSDEC_ADX_INVALID; goto terminal; }
         d->clips += (uint32_t)clips;

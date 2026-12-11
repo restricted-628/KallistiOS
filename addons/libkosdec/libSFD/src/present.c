@@ -2,6 +2,7 @@
 
 #include "present_internal.h"
 #include "mpeg_internal.h"
+#include "plane_copy.h"
 #include "title_internal.h"
 #include <math.h>
 #include <stdalign.h>
@@ -150,11 +151,11 @@ static enum kosdec_sfd_present_result stage_picture(struct kosdec_sfd_present *p
     size_t y = (size_t)p->layout.width * p->layout.height;
     size_t c = y / 4;
     uint8_t *planes = slot_pixels(p, p->tail);
-    memcpy(planes, frame->y, y);
-    memcpy(planes + y, frame->cb, c);
-    memcpy(planes + y + c, frame->cr, c);
+    sfd_copy_plane(planes, frame->y, y);
+    sfd_copy_plane(planes + y, frame->cb, c);
+    sfd_copy_plane(planes + y + c, frame->cr, c);
     if(frame->alpha)
-        memcpy(planes + y + 2 * c, frame->alpha, y);
+        sfd_copy_plane(planes + y + 2 * c, frame->alpha, y);
     p->tail = next_slot(p->tail, p->capacity);
     ++p->count;
     return KOSDEC_SFD_PRESENT_OK;

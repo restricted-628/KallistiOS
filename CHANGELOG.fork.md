@@ -8,6 +8,17 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-10 — KOSdec movie sizes and playback copies
+
+- Add native 320×224, 352×240, 320×448, 640×448, 320×480 and 352×480
+  streaming movie profiles, with separate exact and fractional film clocks on
+  the 448-line profiles.
+- Preserve ADX pitch quantization without double-precision logarithm and
+  exponential calls. Decode complete compressed groups directly from the ADX
+  stream buffer; split groups keep their original scratch path.
+- Use SH4ZAM for aligned main-RAM picture staging, preserving byte-aligned
+  input and render lifetimes. No SDK language or optimization default changed.
+
 ## 2026-12-10 — Tile-major clip transitions
 
 - Adapt Daniel Fairchild's clip-change separator from upstream KOS #1594 to

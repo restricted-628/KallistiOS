@@ -1462,10 +1462,15 @@ static void put_bits(uint8_t *data, size_t *position, uint32_t word, unsigned wi
     }
 }
 
-static void custom_matrices(void) {
-    uint8_t video[8192] = {
+static void custom_matrices(enum kosdec_sfd_picture_profile profile, unsigned width,
+    unsigned height, unsigned rate) {
+    uint8_t video[65536] = {
         0, 0, 1, 0xb3, 0x0a, 0x00, 0x80, 0x11, 0x08, 0xca, 0x23, 0x80
     };
+    video[4] = (uint8_t)(width >> 4);
+    video[5] = (uint8_t)((width << 4) | (height >> 8));
+    video[6] = (uint8_t)height;
+    video[7] = (uint8_t)(0x10 | rate);
     size_t position = 12 * 8 - 2;
     put_bits(video, &position, 1, 1);
     for(unsigned i = 0; i < 64; ++i)
@@ -1483,10 +1488,10 @@ static void custom_matrices(void) {
             put_bits(video, &position, 1, 4);
         put_bits(video, &position, 0, 1);
         position = (position + 7) & ~(size_t)7;
-        for(unsigned row = 0; row < 8; ++row) {
+        for(unsigned row = 0; row < height / 16; ++row) {
             put_bits(video, &position, 0x101 + row, 32);
             put_bits(video, &position, 24, 6); /* Scale 12. */
-            for(unsigned col = 0; col < 10; ++col) {
+            for(unsigned col = 0; col < width / 16; ++col) {
                 put_bits(video, &position, 1, 1); /* Address increment. */
                 if(inter) {
                     put_bits(video, &position, 1, 2); /* Pattern-only P macroblock. */
@@ -1507,7 +1512,6 @@ static void custom_matrices(void) {
         }
     }
     put_bits(video, &position, 0x1b7, 32);
-    const enum kosdec_sfd_picture_profile profile = KOSDEC_SFD_PICTURE_160X128;
     size_t bytes = kosdec_sfd_mpeg_stream_workspace_size_for_profile(profile);
     void *work = NULL;
     assert(!posix_memalign(&work, kosdec_sfd_mpeg_stream_workspace_alignment(), bytes));
@@ -1518,7 +1522,8 @@ static void custom_matrices(void) {
     kosdec_sfd_private_mpv_timeline(stream, 0);
     size_t offset = 0, shown = 0;
     bool sealed = false;
-    const uint64_t pts[] = {0, 3753, 7507, 11261, 15015};
+    const unsigned fps_num = rate == 1 ? 24000 : rate == 2 ? 24 : rate == 4 ? 30000 : 30;
+    const unsigned fps_den = rate == 1 || rate == 4 ? 1001 : 1;
     struct kosdec_sfd_mpeg_frame frame;
     unsigned intra = 0;
     for(;;) {
@@ -1544,8 +1549,10 @@ static void custom_matrices(void) {
             assert(!sealed && used);
             continue;
         }
-        assert(pull == KOSDEC_SFD_MPEG_STREAM_FRAME && shown < sizeof(pts) / sizeof(pts[0]));
-        assert(frame.timing.has_pts && frame.timing.pts == pts[shown] && frame.index == shown);
+        assert(pull == KOSDEC_SFD_MPEG_STREAM_FRAME && shown < 5);
+        assert(frame.timing.has_pts && frame.timing.pts ==
+            shown * UINT64_C(90000) * fps_den / fps_num && frame.index == shown);
+        assert(frame.y[(height - 16) * width + width - 16] == frame.y[0]);
         if(!shown) {
             intra = frame.y[0];
             assert(intra > 150 && intra < 170);
@@ -1557,10 +1564,28 @@ static void custom_matrices(void) {
         assert(kosdec_sfd_mpeg_stream_release(stream) == KOSDEC_SFD_MPEG_STREAM_OK);
         ++shown;
     }
-    assert(shown == sizeof(pts) / sizeof(pts[0]));
-    assert(kosdec_sfd_private_mpv_next_pts(stream) == 18768);
+    assert(shown == 5);
+    assert(kosdec_sfd_private_mpv_next_pts(stream) == shown * UINT64_C(90000) * fps_den / fps_num);
     free(work);
-    puts("SFD MATRICES PASS fragmented intra/inter tables, reconstructed pixels and fractional PTS");
+    printf("SFD MPEG PASS %ux%u rate code %u: reconstructed I/P pictures and PTS\n",
+        width, height, rate);
+}
+
+static void rejected_sequence(enum kosdec_sfd_picture_profile profile,
+    unsigned width, unsigned height, unsigned rate) {
+    uint8_t video[] = {0, 0, 1, 0xb3, (uint8_t)(width >> 4),
+        (uint8_t)((width << 4) | (height >> 8)), (uint8_t)height, (uint8_t)(0x10 | rate),
+        0x08, 0xca, 0x23, 0x80, 0, 0, 1, 0xb7};
+    uint8_t coded[256];
+    void *work = NULL;
+    const size_t bytes = kosdec_sfd_mpeg_stream_workspace_size_for_profile(profile);
+    assert(!posix_memalign(&work, kosdec_sfd_mpeg_stream_workspace_alignment(), bytes));
+    struct kosdec_sfd_mpeg_stream *s = kosdec_sfd_mpeg_stream_init_profile(
+        work, bytes, coded, sizeof(coded), profile);
+    size_t used = 0;
+    assert(s && kosdec_sfd_mpeg_stream_write(s, video, sizeof(video), &used) ==
+        KOSDEC_SFD_MPEG_STREAM_INVALID);
+    free(work);
 }
 
 static void color_profiles(void) {
@@ -1570,10 +1595,16 @@ static void color_profiles(void) {
     } cases[] = {
         {KOSDEC_SFD_PICTURE_160X128, 160, 128, 256},
         {KOSDEC_SFD_PICTURE_288X160, 288, 160, 512},
-        {KOSDEC_SFD_PICTURE_256X256, 256, 256, 256}
+        {KOSDEC_SFD_PICTURE_256X256, 256, 256, 256},
+        {KOSDEC_SFD_PICTURE_320X224, 320, 224, 512},
+        {KOSDEC_SFD_PICTURE_352X240, 352, 240, 512},
+        {KOSDEC_SFD_PICTURE_320X448, 320, 448, 512},
+        {KOSDEC_SFD_PICTURE_320X480, 320, 480, 512},
+        {KOSDEC_SFD_PICTURE_640X448, 640, 448, 1024},
+        {KOSDEC_SFD_PICTURE_352X480, 352, 480, 512},
     };
-    static uint8_t y[256 * 256], chroma[256 * 256 / 4];
-    static uint8_t matte[512 * 512];
+    static uint8_t y[640 * 480], chroma[640 * 480 / 4];
+    static uint8_t matte[1024 * 1024];
 
     uint64_t ticks = 0;
     const uint32_t valid_gop = UINT32_C(1) << 19;
@@ -1582,6 +1613,9 @@ static void color_profiles(void) {
     assert(sfd_mpeg_timecode_ticks(valid_gop | (1u << 13), 0, 1, &ticks) && ticks == 90090);
     assert(!sfd_mpeg_timecode_ticks(valid_gop | (24u << 7), 0, 1, &ticks) && ticks == 90090);
     assert(!sfd_mpeg_timecode_ticks(valid_gop | (UINT32_C(1) << 31), 0, 1, &ticks));
+    assert(sfd_mpeg_timecode_ticks(valid_gop | (1u << 13), 1, 2, &ticks) && ticks == 93750);
+    assert(!sfd_mpeg_timecode_ticks(valid_gop | (24u << 7), 0, 2, &ticks));
+    assert(!sfd_mpeg_timecode_ticks(valid_gop | (UINT32_C(1) << 31), 0, 2, &ticks));
 
     memset(y, 81, sizeof(y));
     memset(chroma, 128, sizeof(chroma));
@@ -1621,7 +1655,8 @@ static void color_profiles(void) {
         assert(vram.mask[0] == 107);
         if(size.width < stride)
             assert(!vram.pixels[(size.height - 1) * stride + size.width]);
-        if(size.height < 256)
+        const unsigned texture_height = size.height <= 256 ? 256 : 512;
+        if(size.height < texture_height)
             assert(!vram.pixels[size.height * stride]);
 
         assert(kosdec_sfd_pvr_scene_open(&scene));
@@ -1629,7 +1664,7 @@ static void color_profiles(void) {
         assert(pvr.draws == 2);
         const struct draw *color = &pvr.draw[1];
         assert(color->vertices[3].u == (float)size.width / stride &&
-               color->vertices[3].v == (float)size.height / 256);
+               color->vertices[3].v == (float)size.height / texture_height);
         assert(color->header.clamped == (size.width == 256));
         assert(!kosdec_sfd_pvr_scene_finish(&scene));
         pvr.displayed = pvr.next_ticket;
@@ -1661,7 +1696,18 @@ static void scene_tests(void) {
     full_alpha_movie();
     full_alpha_pes_tail();
     color_profiles();
-    custom_matrices();
+    custom_matrices(KOSDEC_SFD_PICTURE_160X128, 160, 128, 1);
+    custom_matrices(KOSDEC_SFD_PICTURE_320X224, 320, 224, 4);
+    custom_matrices(KOSDEC_SFD_PICTURE_352X240, 352, 240, 5);
+    custom_matrices(KOSDEC_SFD_PICTURE_320X448, 320, 448, 2);
+    custom_matrices(KOSDEC_SFD_PICTURE_320X480, 320, 480, 4);
+    custom_matrices(KOSDEC_SFD_PICTURE_640X448, 640, 448, 2);
+    custom_matrices(KOSDEC_SFD_PICTURE_352X480, 352, 480, 5);
+    custom_matrices(KOSDEC_SFD_PICTURE_640X448, 640, 448, 1);
+    rejected_sequence(KOSDEC_SFD_PICTURE_320X224, 320, 240, 5);
+    rejected_sequence(KOSDEC_SFD_PICTURE_640X480, 640, 448, 5);
+    rejected_sequence(KOSDEC_SFD_PICTURE_320X224, 320, 224, 2);
+    rejected_sequence(KOSDEC_SFD_PICTURE_640X448, 640, 448, 3);
     puts("SFD PVR scene PASS");
 }
 

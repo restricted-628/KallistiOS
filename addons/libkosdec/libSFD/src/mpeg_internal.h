@@ -25,6 +25,18 @@ static inline struct sfd_picture_layout sfd_picture_layout(enum kosdec_sfd_pictu
         return (struct sfd_picture_layout){480, 336, 336};
     case KOSDEC_SFD_PICTURE_640X480:
         return (struct sfd_picture_layout){640, 480, 480};
+    case KOSDEC_SFD_PICTURE_320X224:
+        return (struct sfd_picture_layout){320, 224, 224};
+    case KOSDEC_SFD_PICTURE_352X240:
+        return (struct sfd_picture_layout){352, 240, 240};
+    case KOSDEC_SFD_PICTURE_320X448:
+        return (struct sfd_picture_layout){320, 448, 448};
+    case KOSDEC_SFD_PICTURE_320X480:
+        return (struct sfd_picture_layout){320, 480, 480};
+    case KOSDEC_SFD_PICTURE_640X448:
+        return (struct sfd_picture_layout){640, 448, 448};
+    case KOSDEC_SFD_PICTURE_352X480:
+        return (struct sfd_picture_layout){352, 480, 480};
     }
     return (struct sfd_picture_layout){0};
 }
@@ -53,10 +65,10 @@ static inline bool sfd_mpeg_timecode_ticks(uint32_t gop, unsigned temporal_ref,
     const unsigned minutes = (gop >> 20) & 63u;
     const unsigned seconds = (gop >> 13) & 63u;
     const unsigned picture = (gop >> 7) & 63u;
-    const unsigned nominal_fps = rate == 1 ? 24 : 30;
-    if((rate != 1 && rate != 4 && rate != 5) || !(gop & (UINT32_C(1) << 19)) ||
+    const unsigned nominal_fps = rate == 1 || rate == 2 ? 24 : 30;
+    if((rate != 1 && rate != 2 && rate != 4 && rate != 5) || !(gop & (UINT32_C(1) << 19)) ||
        hours > 23 || minutes > 59 || seconds > 59 || picture >= nominal_fps ||
-       temporal_ref > 1023 || (rate == 1 && (gop >> 31)))
+       temporal_ref > 1023 || (nominal_fps == 24 && (gop >> 31)))
         return false;
 
     unsigned minutes_total = 60u * hours + minutes;
@@ -64,6 +76,10 @@ static inline bool sfd_mpeg_timecode_ticks(uint32_t gop, unsigned temporal_ref,
     if(rate == 1) {
         /* 90000 * 1001 / 24000 = 3753 + 3/4. */
         *pts = UINT64_C(3753) * frames + 3u * frames / 4u;
+        return true;
+    }
+    if(rate == 2) {
+        *pts = UINT64_C(3750) * frames;
         return true;
     }
     if(rate == 4 && (gop >> 31))

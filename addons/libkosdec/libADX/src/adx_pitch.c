@@ -1,8 +1,50 @@
 /* Copyright (C) 2026 Joseph Black */
 /* Original PCM pitch conversion for the supported Dreamcast profile. */
 #include "adx_pitch.h"
-#include <math.h>
 #include <stddef.h>
+
+/* round(2^32 * (2^(2^i / 3072) - 1)), i = 0..11. Both pitch
+   conversions use the same octave subdivisions. On SH-4 the high word
+   of the unsigned product is one DMULU.L, with no FPU mode changes. */
+static const uint32_t octave_steps[] = {
+    0x000ec9ef, 0x001d94b9, 0x003b2cde, 0x00766769,
+    0x00ed0596, 0x01dae6a0, 0x03b93e3a, 0x078059f4,
+    0x0f38f92e, 0x1f59ac3c, 0x428a2f99, 0x965fea54,
+};
+
+static inline uint32_t raise_step(uint32_t value, unsigned i) {
+    return value + (uint32_t)(((uint64_t)value * octave_steps[i]) >> 32);
+}
+
+/* Equivalent quantized results over the supported integer domains, not
+   general-purpose approximations of log2 or exp2. Keep the ten guard bits:
+   nine change the result at 31029 Hz. */
+static int base_note_units(uint32_t rate) {
+    const uint32_t limit = 1411200u << 10;
+    uint32_t x = rate << 10;
+    int note = 0;
+    while(x <= limit / 2) {
+        x *= 2;
+        note += 3072;
+    }
+    for(int bit = 11; bit >= 0; --bit) {
+        const uint32_t next = raise_step(x, bit);
+        if(next <= limit) {
+            x = next;
+            note += 1 << bit;
+        }
+    }
+    return note;
+}
+
+static unsigned fine_pitch(unsigned fraction) {
+    uint32_t x = 1u << 30;
+    /* Each half-unit is two steps in the 3072-entry octave. */
+    for(unsigned bit = 1; fraction; ++bit, fraction >>= 1)
+        if(fraction & 1)
+            x = raise_step(x, bit);
+    return (x >> 20) - 1024;
+}
 
 /* For integer source rates 8000..48000, the base note/fine value in
    1/256-semitone units is the mathematical floor plus one at these
@@ -28,7 +70,7 @@ static uint32_t pcm_pitch_rate(uint32_t source_rate, int units,
     if(source_rate < 8000 || source_rate > 48000 || units < -6399 || units > 6399)
         return 0;
 
-    int base_units = (int)(3072.0 * log2(1411200.0 / source_rate));
+    int base_units = base_note_units(source_rate);
     const size_t count = sizeof(rounded_up_rates) / sizeof(rounded_up_rates[0]);
     size_t lo = 0, hi = count;
     while(lo < hi) {
@@ -46,7 +88,7 @@ static uint32_t pcm_pitch_rate(uint32_t source_rate, int units,
     int pitch = 60 * 256 - base_units + units;
     int octave = (pitch < 0 ? pitch - 3071 : pitch) / 3072;
     unsigned fraction = (unsigned)(pitch - octave * 3072) / 2;
-    unsigned fns = (unsigned)(1024.0 * (exp2((double)fraction / 1536.0) - 1.0));
+    unsigned fns = fine_pitch(fraction);
     unsigned octave_hz = octave < 0 ? 44100u >> -octave : 44100u << octave;
 
     /* The ordinary KOS writer floors the quotient. Use the regular
