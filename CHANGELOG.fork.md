@@ -6,6 +6,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-10 — SH4DER and KOSMOS Maths header update
+
+- Advance SH4DER to `d190519b` with its KOSMOS Maths pin `58661273`.
+  Expose the flat Maths header names and preserve existing namespaced
+  includes. Keep KOS in charge of rendering and the SH4ZAM pin unchanged.
+
 ## 2026-12-06 — SH4DER and KOSMOS Maths pins
 
 - Update SH4DER from `95a36248` to `5b2b36c3` and its KOSMOS Maths

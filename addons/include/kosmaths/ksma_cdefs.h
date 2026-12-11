@@ -1,1 +1,1 @@
-../../libsh4der/upstream/third_party/kosmaths/include/kosmaths/ksma_cdefs.h
+../ksma_cdefs.h

@@ -5,9 +5,9 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBMODULE = "addons/libsh4der/upstream"
-PIN = "5b2b36c3ab155861d7fde18c6e85d73fed0c1855"
+PIN = "d190519b5fcbab9f9b4e09aa3efa5d19e8315754"
 MATHS_PATH = "third_party/kosmaths"
-MATHS_PIN = "268f41435625d06c9c7a4d9a5d2eea2301fe64e4"
+MATHS_PIN = "586612738eb4ab74766a3b4815ec3f24870f76af"
 URL = "https://github.com/JiltedValkyrie/SH4DER-PVR.git"
 
 
@@ -37,7 +37,8 @@ def verify():
     links = [("sh4der", "include"), ("sh4dow_dc.h", "include/sh4dow_dc.h")]
     for header in ("ksma_cdefs.h", "ksma_colour.h", "ksma_planes.h",
                    "ksma_shadow.h", "ksma_sqsend.h", "ksma_tri_row.h"):
-        links.append((f"kosmaths/{header}", f"{MATHS_PATH}/include/kosmaths/{header}"))
+        links.append((header, f"{MATHS_PATH}/include/{header}"))
+        links.append((f"kosmaths/{header}", f"{MATHS_PATH}/include/{header}"))
     for name, target in links:
         link = ROOT / "addons/include" / name
         if not link.is_symlink() or link.resolve(strict=True) != vendor / target:
