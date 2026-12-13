@@ -2716,7 +2716,24 @@ typedef struct retained_control {
     int error;
 } retained_control_t;
 
+typedef struct retained_batch {
+    snd_retained_pcm_span_t tags[SND_RETAINED_PCM_FILL_SPANS];
+    retained_source_t sources[SND_RETAINED_PCM_GENERATIONS];
+    unsigned source_count;
+    int spans;
+} retained_batch_t;
+
+typedef struct retained_split {
+    retained_cursor_t next[2];
+    uint64_t deadline, issued;
+    uint32_t cookie;
+    unsigned side;
+    enum { SAMPLE_CURSOR, BEFORE_UPLOAD, AFTER_UPLOAD } phase;
+    retained_batch_t batch;
+} retained_split_t;
+
 struct snd_retained_pcm {
+    retained_split_t *split;
     snd_stream_hnd_t handle;
     uint32_t session, ring, rate;
     unsigned channels;
@@ -2921,15 +2938,23 @@ enum retained_sample_phase {
     RETAINED_SAMPLE_CONTROL_NEW,
 };
 
-static int retained_sample_until(snd_retained_pcm_t *pcm, retained_cursor_t *next,
-    uint64_t *output, uint64_t deadline, enum retained_sample_phase phase) {
+static int retained_sample_progress(snd_retained_pcm_t *pcm, retained_cursor_t *next,
+    uint64_t *output, uint64_t deadline, enum retained_sample_phase phase,
+    retained_split_t *split) {
     bool updating = phase == RETAINED_SAMPLE_CONTROL_NEW;
     retained_control_t *control = &pcm->controls[pcm->active_control];
-    for(unsigned i = 0; i < pcm->channels; ++i) {
+    for(unsigned i = split ? split->side : 0; i < pcm->channels; ++i) {
         snd_channel_observation_t obs;
         const retained_cursor_t *prev = &pcm->cursor[i];
 
-        if(snd_observation_poll_until(&pcm->receipt[i], deadline, &obs) < 0)
+        if(split) {
+            int result = snd_observation_step_sample(&pcm->receipt[i], deadline,
+                &split->cookie, &split->issued, &obs);
+            if(result)
+                return result;
+            split->side = i + 1;
+        }
+        else if(snd_observation_poll_until(&pcm->receipt[i], deadline, &obs) < 0)
             return -1;
         pcm->receipt_polled[i] = true;
         if(obs.session != pcm->session || obs.token != pcm->receipt[i].token ||
@@ -3022,6 +3047,11 @@ static int retained_sample_until(snd_retained_pcm_t *pcm, retained_cursor_t *nex
     return 0;
 }
 
+static int retained_sample_until(snd_retained_pcm_t *pcm, retained_cursor_t *next,
+    uint64_t *output, uint64_t deadline, enum retained_sample_phase phase) {
+    return retained_sample_progress(pcm, next, output, deadline, phase, NULL);
+}
+
 static int retained_sample(snd_retained_pcm_t *pcm, retained_cursor_t *next,
                            uint64_t *output) {
     return retained_sample_until(pcm, next, output,
@@ -3106,12 +3136,7 @@ malformed:
     return -1;
 }
 
-static int retained_write(snd_retained_pcm_t *pcm, bool running) {
-    snd_retained_pcm_span_t tags[SND_RETAINED_PCM_FILL_SPANS] = {0};
-    retained_source_t sources[SND_RETAINED_PCM_GENERATIONS];
-    unsigned source_count;
-    strchan_t *stream = &streams[pcm->handle];
-
+static int retained_stage(snd_retained_pcm_t *pcm, retained_batch_t *batch) {
     if(pcm->count > RETAINED_SPANS - SND_RETAINED_PCM_FILL_SPANS) {
         errno = EAGAIN;
         return -1;
@@ -3121,25 +3146,15 @@ static int retained_write(snd_retained_pcm_t *pcm, bool running) {
         return retained_error(pcm);
     }
 
-    int spans = retained_prepare(pcm, tags, sources, &source_count);
-    if(spans < 0)
+    memset(batch->tags, 0, sizeof(batch->tags));
+    batch->spans = retained_prepare(pcm, batch->tags, batch->sources, &batch->source_count);
+    if(batch->spans < 0)
         return retained_error(pcm);
+    return 0;
+}
 
-    /* Check again after calling the producer. Even if the producer blocked,
-       do not start a DMA after the old write frontier became uncertain. */
-    retained_cursor_t next[2];
-    uint64_t output;
-    if(running) {
-        if(retained_sample(pcm, next, &output) < 0)
-            return retained_error(pcm);
-        retained_credit(pcm, next, output);
-        /* Credit changed while the shadow write transaction was being prepared. */
-        for(unsigned i = 0; i < pcm->source_count; ++i) {
-            sources[i].played = pcm->sources[i].played;
-            sources[i].next_frame = pcm->sources[i].next_frame;
-        }
-    }
-
+static int retained_upload(snd_retained_pcm_t *pcm) {
+    strchan_t *stream = &streams[pcm->handle];
     uint32_t timeout = stream->config.transfer_timeout_ms;
     if(sem_wait_timed(&stream_sem, timeout) < 0)
         return retained_error(pcm);
@@ -3153,17 +3168,20 @@ static int retained_write(snd_retained_pcm_t *pcm, bool running) {
                            bytes * pcm->channels, timer_ms_gettime64() + timeout) < 0 ||
        stream_dma_wait(stream, timeout) < 0)
         return retained_error(pcm);
+    return 0;
+}
 
-    if(running) {
-        if(retained_sample(pcm, next, &output) < 0)
-            return retained_error(pcm);
-        retained_credit(pcm, next, output);
-        for(unsigned i = 0; i < pcm->source_count; ++i) {
-            sources[i].played = pcm->sources[i].played;
-            sources[i].next_frame = pcm->sources[i].next_frame;
-        }
+/* Sampling can advance playback while the shadow write is being prepared.
+   Only publish the new frontier after DMA and the final checked sample. */
+static void retained_commit(snd_retained_pcm_t *pcm, retained_batch_t *batch) {
+    retained_source_t *sources = batch->sources;
+    unsigned source_count = batch->source_count;
+    int spans = batch->spans;
+    snd_retained_pcm_span_t *tags = batch->tags;
+    for(unsigned i = 0; i < pcm->source_count; ++i) {
+        sources[i].played = pcm->sources[i].played;
+        sources[i].next_frame = pcm->sources[i].next_frame;
     }
-
     if(pcm->memory && !pcm->memory_repeat && source_count &&
        sources[0].written == pcm->memory_frames)
         sources[0].sealed = true;
@@ -3174,6 +3192,28 @@ static int retained_write(snd_retained_pcm_t *pcm, bool running) {
         pcm->written += tags[i].frames;
         pcm->spans[index] = (retained_span_t){ tags[i], pcm->written };
     }
+}
+
+static int retained_write(snd_retained_pcm_t *pcm, bool running) {
+    retained_batch_t batch;
+    retained_cursor_t next[2];
+    uint64_t output;
+    if(retained_stage(pcm, &batch) < 0)
+        return -1;
+    /* The producer may have blocked. Requalify before touching wave RAM. */
+    if(running) {
+        if(retained_sample(pcm, next, &output) < 0)
+            return retained_error(pcm);
+        retained_credit(pcm, next, output);
+    }
+    if(retained_upload(pcm) < 0)
+        return -1;
+    if(running) {
+        if(retained_sample(pcm, next, &output) < 0)
+            return retained_error(pcm);
+        retained_credit(pcm, next, output);
+    }
+    retained_commit(pcm, &batch);
     return 0;
 }
 
@@ -3388,7 +3428,7 @@ static int retained_control_begin(snd_retained_pcm_t *pcm,
         errno = ENOTSUP;
         return -1;
     }
-    if(retained_control_pending(pcm)) {
+    if((pcm->split && pcm->split->deadline) || retained_control_pending(pcm)) {
         errno = EBUSY;
         return -1;
     }
@@ -3540,7 +3580,76 @@ failed:
     return retained_error(pcm);
 }
 
+int snd_retained_pcm_enable_split_refill(snd_retained_pcm_t *pcm) {
+    if(!pcm || pcm->attempted || pcm->stopping || pcm->split || pcm->memory) {
+        errno = EINVAL;
+        return -1;
+    }
+    pcm->split = calloc(1, sizeof(*pcm->split));
+    return pcm->split ? 0 : -1;
+}
+
+/* Never hold the stream lock across turns. The command carries no borrowed
+   storage; stop can consume its receipt in queue order, even mid-sample. */
+static int retained_step_locked(snd_retained_pcm_t *pcm) {
+    retained_split_t *split = pcm->split;
+    for(;;) {
+        uint64_t output;
+        if(!split->deadline)
+            split->deadline = timer_ms_gettime64() + RETAINED_OBSERVE_MS;
+        int rc = retained_sample_progress(pcm, split->next, &output,
+            split->deadline, RETAINED_SAMPLE_NORMAL, split);
+        if(rc < 0)
+            return retained_error(pcm);
+        if(rc)
+            return 1;
+        split->deadline = 0;
+        split->side = 0;
+        retained_credit(pcm, split->next, output);
+        switch(split->phase) {
+            case SAMPLE_CURSOR:
+                if(pcm->written - pcm->output > pcm->ring / 2 - 2)
+                    return 0;
+                if(retained_stage(pcm, &split->batch) < 0)
+                    return -1;
+                split->phase = BEFORE_UPLOAD;
+                break;
+            case BEFORE_UPLOAD:
+                if(retained_upload(pcm) < 0)
+                    return -1;
+                split->phase = AFTER_UPLOAD;
+                break;
+            case AFTER_UPLOAD:
+                retained_commit(pcm, &split->batch);
+                split->phase = SAMPLE_CURSOR;
+                return 0;
+        }
+    }
+}
+
+int snd_retained_pcm_step_split_refill(snd_retained_pcm_t *pcm) {
+    if(!pcm || !pcm->split || !pcm->attempted || pcm->stopping) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(pcm->first_error) {
+        errno = pcm->first_error;
+        return -1;
+    }
+    if(retained_control_pending(pcm))
+        return snd_retained_pcm_poll(pcm);
+    if(mutex_lock(&stream_state_mutex) < 0)
+        return -1;
+    int rc = retained_step_locked(pcm);
+    mutex_unlock(&stream_state_mutex);
+    return rc;
+}
+
 int snd_retained_pcm_poll(snd_retained_pcm_t *pcm) {
+    if(pcm && pcm->split && pcm->split->deadline) {
+        errno = EBUSY;
+        return -1;
+    }
     if(!pcm || !pcm->attempted || pcm->stopping) {
         errno = EINVAL;
         return -1;
@@ -3578,6 +3687,10 @@ done:
 }
 
 int snd_retained_pcm_seal(snd_retained_pcm_t *pcm, uint64_t generation, uint64_t total) {
+    if(pcm && pcm->split && pcm->split->deadline) {
+        errno = EBUSY;
+        return -1;
+    }
     if(!pcm || !generation || pcm->memory || pcm->stopping || pcm->first_error) {
         errno = EINVAL;
         return -1;
@@ -3738,6 +3851,8 @@ int snd_retained_pcm_stop(snd_retained_pcm_t *pcm, uint32_t timeout) {
     uint64_t deadline = timer_ms_gettime64() + timeout;
     if(pcm->attempted && retained_stop_transport(pcm, deadline) < 0)
         goto failed;
+    free(pcm->split);
+    pcm->split = NULL;
     free(pcm->scratch);
     pcm->scratch = NULL;
     pcm->fill = NULL;
@@ -3764,6 +3879,7 @@ int snd_retained_pcm_close(snd_retained_pcm_t *pcm) {
     stream->service_owner = NULL;
     int result = snd_stream_destroy_ex(pcm->handle, SND_STREAM_TRANSFER_TIMEOUT_DEFAULT);
     if(result == 0) {
+        free(pcm->split);
         free(pcm->scratch);
         free(pcm);
     }

@@ -71,6 +71,14 @@ int snd_retained_pcm_open(snd_retained_pcm_t **out, unsigned channels,
 int snd_retained_pcm_start(snd_retained_pcm_t *pcm);
 int snd_retained_pcm_poll(snd_retained_pcm_t *pcm);
 
+/* Private cooperative owner. Enable once before start. Step returns 1 while
+   the same serialized transaction needs more turns, 0 after completion or
+   -1 with errno. No new fill, control, seal or blocking poll between steps.
+   Keep staged source data until commit; stop can interrupt any step.
+   Observation waits are split; admitted DMA still retires synchronously. */
+int snd_retained_pcm_enable_split_refill(snd_retained_pcm_t *pcm);
+int snd_retained_pcm_step_split_refill(snd_retained_pcm_t *pcm);
+
 /* Call outside fill after the last source span was accepted by a successful
    start/poll, or before/after any successful fill for an empty source. Total
    counts delivered-source frames including repeats. Once-only, ordered seal of

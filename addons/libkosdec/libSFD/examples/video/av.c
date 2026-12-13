@@ -45,8 +45,41 @@ static int display_init(void) {
     return 0;
 }
 
-/* Keep the one texture and the same ticket until DISPLAYED. A sound fault
-   stops further audio service, not retirement of an already submitted frame. */
+/* The CPU can decode and pack the next picture while this ticket is
+   outstanding. Never overwrite the one texture before DISPLAYED. */
+static pvr_render_ticket_t ticket;
+static bool pending;
+static uint64_t display_deadline;
+static unsigned shown;
+
+static int retire_display(struct kosdec_sfd_system *system,
+                          struct kosdec_sfd_playback *playback) {
+    if(display_fault)
+        return EIO;
+    if(!pending)
+        return 0;
+    int audio_error = 0;
+    for(;;) {
+        pvr_render_stage_t stage;
+        if(pvr_render_ticket_get_stage(&ticket, &stage) < 0) {
+            display_fault = true;
+            return audio_error ? audio_error : EIO;
+        }
+        if(stage == PVR_RENDER_STAGE_DISPLAYED) {
+            pending = false;
+            ++shown;
+            return audio_error;
+        }
+        if(timer_ms_gettime64() >= display_deadline) {
+            display_fault = true;
+            return audio_error ? audio_error : ETIMEDOUT;
+        }
+        if(playback && !audio_error)
+            audio_error = kosdec_sfd_system_service_audio(system, playback);
+        thd_pass();
+    }
+}
+
 static int display(struct kosdec_sfd_system *system, struct kosdec_sfd_playback *playback) {
     static alignas(32) const pvr_vertex_t vertices[4] = {
         { .flags = PVR_CMD_VERTEX, .z = 1.0f, .argb = 0xffffffff },
@@ -57,8 +90,9 @@ static int display(struct kosdec_sfd_system *system, struct kosdec_sfd_playback 
         { .flags = PVR_CMD_VERTEX_EOL, .x = 640, .y = 480, .z = 1.0f,
           .u = (float)WIDTH / TEX_W, .v = (float)HEIGHT / TEX_H, .argb = 0xffffffff }
     };
-    if(display_fault)
-        return EIO;
+    int prior = retire_display(system, playback);
+    if(prior)
+        return prior;
     uint64_t deadline = timer_ms_gettime64() + 2000;
     while(pvr_check_ready()) {
         if(timer_ms_gettime64() >= deadline) {
@@ -70,7 +104,7 @@ static int display(struct kosdec_sfd_system *system, struct kosdec_sfd_playback 
             if(result)
                 return result;
         }
-        thd_sleep(1);
+        thd_pass();
     }
     if(pvr_wait_ready()) {
         display_fault = true;
@@ -80,31 +114,15 @@ static int display(struct kosdec_sfd_system *system, struct kosdec_sfd_playback 
         memcpy(texture + y * TEX_W, rgb + y * WIDTH, WIDTH * sizeof(*rgb));
     pvr_txr_load(texture, movie_texture, sizeof(texture));
     pvr_scene_begin();
-    pvr_render_ticket_t ticket;
     if(pvr_list_begin(PVR_LIST_OP_POLY) || pvr_prim(&thead, sizeof(thead)) ||
        pvr_prim(vertices, sizeof(vertices)) || pvr_list_finish() ||
        pvr_scene_finish_tracked(&ticket)) {
         display_fault = true;
         return EIO;
     }
-    deadline = timer_ms_gettime64() + 2000;
-    int audio_error = 0;
-    for(;;) {
-        pvr_render_stage_t stage;
-        if(pvr_render_ticket_get_stage(&ticket, &stage) < 0) {
-            display_fault = true;
-            return audio_error ? audio_error : EIO;
-        }
-        if(stage == PVR_RENDER_STAGE_DISPLAYED)
-            return audio_error;
-        if(timer_ms_gettime64() >= deadline) {
-            display_fault = true;
-            return audio_error ? audio_error : ETIMEDOUT;
-        }
-        if(playback && !audio_error)
-            audio_error = kosdec_sfd_system_service_audio(system, playback);
-        thd_sleep(1);
-    }
+    pending = true;
+    display_deadline = timer_ms_gettime64() + 2000;
+    return playback ? 0 : retire_display(NULL, NULL);
 }
 
 static bool display_mode(struct kosdec_sfd_display_mode *mode) {
@@ -129,7 +147,7 @@ static int playback_slice(struct kosdec_sfd_system *system, void *context) {
 static void read_frames(struct kosdec_sfd_fx *fx, struct kosdec_sfd_player *player,
     struct kosdec_sfd_present *present, struct kosdec_sfd_playback *playback,
     struct kosdec_sfd_audio_stream *stream, int *error) {
-    unsigned shown = 0;
+    shown = 0;
     uint64_t started = timer_ms_gettime64();
     while(!*error && !cancelled() && !kosdec_sfd_playback_finished(playback)) {
         int service_error;
@@ -162,9 +180,11 @@ static void read_frames(struct kosdec_sfd_fx *fx, struct kosdec_sfd_player *play
             *error = video_error ? video_error : EIO;
             break;
         }
-        ++shown;
     }
 
+    int retirement = retire_display(NULL, NULL);
+    if(!*error)
+        *error = retirement;
     struct kosdec_sfd_audio_stream_status status;
     kosdec_sfd_audio_stream_get_status(stream, &status);
     printf("KOSDEC_SFD_AV shown=%u source=%llu admitted=%llu error=%d complete=%u\n", shown,

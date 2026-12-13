@@ -69,6 +69,52 @@ static void fixture(int inter, int contour) {
     record(10, book, sizeof(book));
 }
 
+/* Decode the same predictive block into word-aligned and byte-aligned
+   planes. Vary the deltas to exercise wrapping, luma-only rows and
+   chroma cells shared across multiple luma samples. */
+static int paired_rows(void) {
+    static const struct { uint8_t mode, luma, chroma; } cases[] = {
+        {4,32,4}, {6,16,4}, {7,8,4}, {8,8,4}, {9,4,4},
+        {10,2,1}, {11,2,1}, {12,1,1}, {16,32,8}, {17,8,2},
+        {18,8,2}, {19,4,1}, {21,16,1}
+    };
+    alignas(4) uint8_t planes[2][132], reference[128];
+    for(unsigned i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+        uint8_t data[64] = {0};
+        data[3] = 2 + cases[i].luma + 2 * cases[i].chroma;
+        for(unsigned j = 6; j < 4u + data[3]; ++j)
+            data[j] = (j + j/3) % 3;
+        used = 0;
+        record(6, data, 4 + data[3]);
+        record(21, (uint8_t[18]){0,8,0,8,1,25}, 18);
+        record(9, (uint8_t[]){8,1,1}, 3);
+        record(2, (uint8_t[]){0,3,0,97,255,179,0,9}, 8);
+        record(2, (uint8_t[]){1,3,255,158,0,113,0,5}, 8);
+        record(11, (uint8_t[]){cases[i].mode,0,1,0}, 4);
+        uint8_t book[520] = {8,0,0,2,0,1,0,1};
+        for(unsigned j = 0; j < 256; ++j) {
+            book[8+2*j] = 1;
+            book[9+2*j] = j;
+        }
+        record(10, book, sizeof(book));
+        for(unsigned off = 0; off < 4; ++off) {
+            const uint8_t *out;
+            memset(planes, 0xa5, sizeof(planes));
+            CHECK(!kosdec_tm2x_init(&c, 8, 8, planes[0]+off, planes[1]+off, 128));
+            CHECK(!kosdec_tm2x_decode(&c, buf, used, &out));
+            if(off)
+                CHECK(!memcmp(reference, out, 128));
+            else
+                memcpy(reference, out, 128);
+            CHECK(out[128] == 0xa5);
+            buf[11+data[3]] = 3;
+            CHECK(kosdec_tm2x_decode(&c, buf, used, &out) == KOSDEC_TM2X_INVALID && !out);
+            buf[11+data[3]] = data[3+data[3]];
+        }
+    }
+    return 0;
+}
+
 static int video(void) {
     const uint8_t *out;
     CHECK(!kosdec_tm2x_bytes(0, 8) && !kosdec_tm2x_bytes(7, 8));
@@ -526,7 +572,9 @@ static int split_audio(void) {
 }
 
 int main(void) {
-    int rc = video();
+    int rc = paired_rows();
+    if(!rc)
+        rc = video();
     if(!rc)
         rc = dimensions();
     if(!rc)

@@ -49,6 +49,9 @@ Size it for the file's interleave and prefill distance. Smaller caches
 reads metadata synchronously. Playback issues one direct request at a time,
 up to 32 KiB, with sequential read-ahead when a free batch fits behind
 both cursors. Caches of 32 KiB or less read on demand.
+During reconstruction the player also services the outstanding request
+and can queue the next read at decoder checkpoints. This uses the same
+cache and descriptor; it does not require a second reader thread.
 A miss suspends packet assembly, not sound output. Continue polling.
 The example uses a 4000 ms command timeout; playback can underrun well
 before a timeout. For a blocking reader use `kosdec_tm2x_open_disc` instead.
@@ -101,7 +104,10 @@ describe storage, **not** guaranteed real-time rates.
    video; silent movies use a timer. Timing uses AVI scale/rate, including
    repeat chunks. The next texture can upload after the prior display
    retires, but submission waits for its timestamp. There is no frame
-   dropping or audio resampling.
+   dropping or audio resampling. The standalone example yields between
+   polls instead of sleeping for a timer tick per transfer. This favors
+   latency over idle time. In a game, do other bounded work between polls
+   and budget for the busiest frames, not just the average decode time.
 3. Call `kosdec_tm2x_close(&player)` on completion, error or skip. On
    failure retain the owner and retry close. Never free an in-flight DMA
    source or recycle a sampled texture. A failed submission with no known

@@ -97,34 +97,41 @@ static void *arena_alloc(struct context *ctx, size_t n) {
     return ctx->arena + start;
 }
 static void media_mpeg_transform(struct context *ctx, const float *values,
-                                 unsigned next, float *residual) {
+                                 unsigned next, int16_t *residual) {
     if(ctx->stats.blocks == ctx->block_limit)
         media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_LIMIT);
     ++ctx->stats.blocks;
-    /* DC was range checked and every run/level was clamped and nonzero.
-       The scan starts at DC, so crossing slot zero proves AC is present. */
-    enum kosdec_sfd_idct_class kind;
     if(next > 1) {
         ++ctx->stats.general_blocks;
-        kind = KOSDEC_SFD_IDCT_DENSE;
-    }
-    else if(!values[0]) {
-        ++ctx->stats.zero_blocks;
-        kind = KOSDEC_SFD_IDCT_ZERO;
+#ifndef MEDIA_MPEG_IDCT_TEST
+        /* The same SH4ZAM transform and signed half bias, but keep the
+           truncated result in integer form for prediction and saturation. */
+        if(kosdec_sfd_private_idct_batch(values, residual, 1))
+            media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_COEFFICIENT);
+#else
+        /* Preserve the float kernel substitution used by comparison builds. */
+        float output[64];
+        if(kosdec_sfd_private_idct_block_f32(values, output, KOSDEC_SFD_IDCT_DENSE))
+            media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_COEFFICIENT);
+        for(unsigned i = 0; i < 64; ++i)
+            residual[i] = (int16_t)output[i];
+#endif
     }
     else {
-        ++ctx->stats.dc_blocks;
-        kind = KOSDEC_SFD_IDCT_DC;
+        if(values[0])
+            ++ctx->stats.dc_blocks;
+        else
+            ++ctx->stats.zero_blocks;
+        /* Integral DC in [-2048,2047]: division by eight and half bias
+           are exact. A uniform block needs just one sample until observed. */
+        float dc = values[0] * 0.125f;
+        residual[0] = (int16_t)(dc + (dc < 0.0f ? -0.5f : 0.5f));
+        if(ctx->block)
+            for(unsigned i = 1; i < 64; ++i)
+                residual[i] = residual[0];
     }
-    if(kosdec_sfd_private_idct_block_f32(values, residual, kind))
-        media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_COEFFICIENT);
-    if(ctx->block) {
-        /* Legacy diagnostic callback only. Normal video never creates this
-           integer copy; reconstruction consumes the float residuals below. */
-        int16_t diagnostic[64];
-        for(unsigned i = 0; i < 64; ++i) diagnostic[i] = (int16_t)residual[i];
-        if(ctx->block(values, diagnostic, ctx->user)) media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_CALLBACK);
-    }
+    if(ctx->block && ctx->block(values, residual, ctx->user))
+        media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_CALLBACK);
 }
 #define SFD_PTS_WRAP (UINT64_C(1) << 33)
 

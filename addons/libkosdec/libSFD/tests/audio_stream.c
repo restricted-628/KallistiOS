@@ -1112,9 +1112,27 @@ static void mixed_title(const uint8_t *movie, size_t len, size_t composed_frames
 #endif
         }
 
+#ifdef MEDIA_SFD_AUDIO_STREAM_MOCK
+        /* A half is staged only once. No FIFO bytes are consumed until
+           the matching continuation confirms the device write. */
+        struct kosdec_sfd_audio_stream_status before = sample(stream);
+        if(before.queued_frames >= RING / 2) {
+            mock.defer_fill = true;
+            assert(kosdec_sfd_audio_stream_poll(stream) == EAGAIN);
+            assert(mock.fill_pending);
+            assert(sample(stream).queued_frames == before.queued_frames);
+            assert(sample(stream).committed_frames == before.committed_frames);
+        }
+#endif
         int r = kosdec_sfd_audio_stream_poll(stream);
         assert(!r || r == EAGAIN);
         struct kosdec_sfd_audio_stream_status status = sample(stream);
+#ifdef MEDIA_SFD_AUDIO_STREAM_MOCK
+        if(before.queued_frames >= RING / 2) {
+            assert(!mock.fill_pending && status.queued_frames == before.queued_frames - RING / 2);
+            assert(status.committed_frames == before.committed_frames + RING / 2);
+        }
+#endif
         assert(status.source_frames <= status.committed_frames && status.committed_frames <= FRAMES);
         struct kosdec_sfd_mpeg_frame frame;
         enum kosdec_sfd_present_result result = kosdec_sfd_present_pull(present, &frame);

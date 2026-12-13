@@ -89,7 +89,9 @@ int main(int argc, char **argv) {
             const cont_state_t *state = pad ? maple_dev_status(pad) : NULL;
             if(state && (state->buttons & CONT_START))
                 break;
-            thd_sleep(1);
+            /* One picture can take several polls (read, DMA, display).
+               Yield to runnable work without sleeping a tick per stage. */
+            thd_pass();
         }
         if(kosdec_tm2x_close(&player)) {
             printf("Movie resources not retired; retaining until reset.\n");

@@ -10,6 +10,7 @@ struct sfd_stream_mock {
     unsigned channels, expected_ring;
     unsigned polls, fills, starvation, terminal, stops;
     int next_poll_error;
+    bool defer_fill, fill_pending;
     bool fill_before_error, wrong_identity, stop_timeout, start_error, clock_unqualified;
     bool hold_playback;
     unsigned opens, seals;

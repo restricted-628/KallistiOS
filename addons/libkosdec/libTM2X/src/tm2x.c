@@ -287,6 +287,17 @@ static int headers(picture_t *f, unsigned x, unsigned y, unsigned n) {
     return OK;
 }
 
+/* One 8-pixel predictor. On SH-4, a known alignment turns this into
+   four word copies instead of calling memcpy for every repeated row.
+   The public decoder also accepts byte-aligned surfaces and odd pitches. */
+static inline void copy_row(uint8_t *out, const uint8_t *src) {
+    if(!(((uintptr_t)out | (uintptr_t)src) & 3)) {
+        memcpy(__builtin_assume_aligned(out, 4), __builtin_assume_aligned(src, 4), 16);
+        return;
+    }
+    memcpy(out, src, 16);
+}
+
 /* UYVY prediction is relative to the selected source row. Accumulators
    run horizontally, contours modify only the samples inside one cell. */
 static int line(picture_t *f, unsigned i, unsigned row, uint8_t *out,
@@ -294,7 +305,7 @@ static int line(picture_t *f, unsigned i, unsigned row, uint8_t *out,
     kosdec_tm2x_t *c = f->ctx;
     unsigned m = c->blocks[i].mode;
     if(!m) {
-        memcpy(out, src, 16);
+        copy_row(out, src);
         acc[0] = acc[1] = acc[2] = 0;
         return OK;
     }
@@ -303,7 +314,7 @@ static int line(picture_t *f, unsigned i, unsigned row, uint8_t *out,
     if(!chroma)
         acc[0] = acc[2] = 0;
     if(ystep) {
-        memcpy(out, src, 16);
+        copy_row(out, src);
         acc[1] = 0;
         if(m >= 22) {
             for(unsigned x = 0; x < 8; x += g.ys) {
@@ -316,6 +327,39 @@ static int line(picture_t *f, unsigned i, unsigned row, uint8_t *out,
         }
         return OK;
     }
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    /* Plain subsampled cells share each luma value across a whole
+       number of UYVY pairs. Preserve predictor chroma on luma-only rows. */
+    if(m < 22 && g.ys >= 2 && !(((uintptr_t)out | (uintptr_t)src) & 3)) {
+        uint32_t uv = 0;
+        for(unsigned x = 0; x < 8; x += g.ys) {
+            if(chroma && !(x & (g.cs - 1))) {
+                unsigned u = token(f), v = token(f);
+                if(u >= f->count[1] || v >= f->count[1])
+                    return BAD;
+                acc[0] += f->table[1][u];
+                acc[2] += f->table[1][v];
+                uv = (uint8_t)(src[2*x] + acc[0]) |
+                    (uint32_t)(uint8_t)(src[2*x+2] + acc[2]) << 16;
+            }
+            unsigned code = token(f);
+            if(code >= f->count[0])
+                return BAD;
+            acc[1] += f->table[0][code];
+            uint32_t y = (uint8_t)(src[2*x+1] + acc[1]);
+            uint32_t yy = (y << 8) | (y << 24);
+            for(unsigned j = x; j < x + g.ys; j += 2) {
+                if(!chroma) {
+                    memcpy(&uv, __builtin_assume_aligned(src + 2*j, 4), 4);
+                    uv &= 0x00ff00ff;
+                }
+                uint32_t pair = uv | yy;
+                memcpy(__builtin_assume_aligned(out + 2*j, 4), &pair, 4);
+            }
+        }
+        return OK;
+    }
+#endif
     for(unsigned x = 0; x < 8; x += g.ys) {
         if(!(x & (g.cs - 1))) {
             if(chroma) {
@@ -373,7 +417,7 @@ static inline void copy_span(uint8_t *dst, const uint8_t *src, unsigned bytes) {
 static int reconstruct(picture_t *f, uint8_t *out,
                        int (*service)(void *), void *context) {
     kosdec_tm2x_t *c = f->ctx;
-    static const uint8_t neutral[16] = {
+    static _Alignas(4) const uint8_t neutral[16] = {
         128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128
     };
     unsigned stride = c->pitch;

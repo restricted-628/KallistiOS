@@ -55,6 +55,11 @@ int snd_observation_submit_tl_until(unsigned channel, unsigned tl,
     snd_channel_receipt_t *receipt, uint64_t deadline);
 int snd_observation_poll_until(const snd_channel_receipt_t *receipt,
     uint64_t deadline, snd_channel_observation_t *observation);
+/* Serialized, exclusive receipt owner. Zero cookie starts one challenge.
+   A pending result (1) retains the cookie, start time and original deadline. */
+int snd_observation_step_sample(const snd_channel_receipt_t *receipt,
+    uint64_t deadline, uint32_t *cookie, uint64_t *started,
+    snd_channel_observation_t *observation);
 int snd_observation_consume_until(const snd_channel_receipt_t *receipt,
     uint64_t deadline);
 int snd_observation_completion_until(unsigned channel, uint32_t expected_session,

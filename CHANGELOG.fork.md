@@ -8,6 +8,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-13 — Movie playback and checked audio service
+
+- Let movie players advance checked sound refills cooperatively while retaining
+  pending buffers through DMA completion. Exercise busy, retry and stop paths.
+- Overlap SFD playback and presentation, optimize dense residual decoding,
+  and reduce TM2X reconstruction and read-ahead stalls.
+
 ## 2026-12-13 — KOSdec playback and TrueMotion 2X
 
 - Add libTM2X for classic TM2X AVI and libDuck for DK3/DK4 audio, with

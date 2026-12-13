@@ -201,12 +201,16 @@ static void numeric_tests(void) {
 struct frames { FILE *reference; const char *dir; size_t count; double sum; unsigned max; uint64_t hash; };
 static void check_classified_idct(void) {
     float coefficients[64] = {0}, dense[64], actual[64];
+    int16_t packed[64];
     shz_mat4x4_t seed, after;
     for(unsigned i = 0; i < 16; ++i)
         seed.elem[i] = i == 5 ? -0.0f : (float)i * 0.5f;
     for(int value = -2048; value <= 2047; ++value) {
         coefficients[0] = (float)value;
         REQUIRE(kosdec_sfd_private_idct_batch_f32(coefficients, dense, 1) == 0);
+        REQUIRE(kosdec_sfd_private_idct_batch(coefficients, packed, 1) == 0);
+        for(unsigned i = 0; i < 64; ++i)
+            REQUIRE(packed[i] == dense[i]);
         shz_xmtrx_load_4x4(&seed);
         REQUIRE(kosdec_sfd_private_idct_block_f32(coefficients, actual, KOSDEC_SFD_IDCT_DC) == 0);
         shz_xmtrx_store_4x4(&after);
@@ -232,6 +236,22 @@ static void check_classified_idct(void) {
     REQUIRE(!memcmp(&after, &seed, sizeof(seed)));
     for(unsigned i = 0; i < 64; ++i)
         REQUIRE(fabsf(dense[i] - actual[i]) <= 1.0f);
+
+    /* Compare the decoder's signed residuals against the original float
+       output before pixel saturation could conceal a rounding difference. */
+    uint32_t seed32 = 1;
+    for(unsigned block = 0; block < 1024; ++block) {
+        for(unsigned i = 0; i < 64; ++i) {
+            seed32 = seed32 * UINT32_C(1664525) + UINT32_C(1013904223);
+            coefficients[i] = (float)((int)(seed32 >> 20) - 2048);
+        }
+        REQUIRE(kosdec_sfd_private_idct_batch_f32(coefficients, dense, 1) == 0);
+        REQUIRE(kosdec_sfd_private_idct_batch(coefficients, packed, 1) == 0);
+        for(unsigned i = 0; i < 64; ++i)
+            REQUIRE(packed[i] == dense[i]);
+    }
+    shz_xmtrx_store_4x4(&after);
+    REQUIRE(!memcmp(&after, &seed, sizeof(seed)));
 }
 static int stop_frame(const uint8_t *p, size_t i, void *u) {
     (void)p; (void)i; (void)u; return 1;

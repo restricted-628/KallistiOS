@@ -287,6 +287,25 @@ static int snd_observation_consume_until(const snd_channel_receipt_t *receipt,
         key_off_tl_acks |= 1u << receipt->channel;
     return 0;
 }
+static int snd_observation_step_sample(const snd_channel_receipt_t *r,
+    uint64_t deadline, uint32_t *pending, uint64_t *issued, snd_channel_observation_t *o) {
+    if(now >= deadline) {
+        errno = ETIMEDOUT;
+        return -1;
+    }
+    if(!*pending) {
+        *pending = r->token;
+        *issued = now;
+        return 1;
+    }
+    assert(*pending == r->token);
+    *pending = 0;
+    int rc = snd_observation_poll_until(r, deadline, o);
+    if(!rc)
+        o->host_challenge_started_ms = *issued;
+    return rc;
+}
+
 static int snd_channels_start_sync(uint64_t channels) {
     assert(channels == 1 || channels == 3);
     if(gain_submissions[0] || gain_submissions[1])

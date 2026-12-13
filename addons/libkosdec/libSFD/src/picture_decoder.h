@@ -175,8 +175,42 @@ static void sfd_motion_plane(const uint8_t *src, uint8_t *dst,
     dst += y * width + x;
     if(interior && !fraction_x && !fraction_y && !blend) {
         src += (unsigned)top * width + (unsigned)left;
-        for(unsigned row = 0; row < size; ++row)
-            memcpy(dst + row * width, src + row * width, size);
+        /* Fixed-size aligned copies inline on SH-4. Integer motion may
+           still move a reference off alignment, even within a plane. */
+        if(!(((uintptr_t)src | (uintptr_t)dst | width) & 3)) {
+            for(unsigned row = 0; row < size; ++row) {
+                void *out = __builtin_assume_aligned(dst + row * width, 4);
+                const void *in = __builtin_assume_aligned(src + row * width, 4);
+                if(size == 16)
+                    memcpy(out, in, 16);
+                else
+                    memcpy(out, in, 8);
+            }
+        }
+        else {
+            for(unsigned row = 0; row < size; ++row)
+                memcpy(dst + row * width, src + row * width, size);
+        }
+        return;
+    }
+    if(interior && !blend) {
+        /* Keep border clamping and bidirectional prediction out of
+           single-reference half-pixel rows. */
+        src += (unsigned)top * width + (unsigned)left;
+        for(unsigned row = 0; row < size; ++row) {
+            const uint8_t *first = src + row * width;
+            uint8_t *out = dst + row * width;
+            if(fraction_x && fraction_y && !fast) {
+                const uint8_t *second = first + width;
+                for(unsigned i = 0; i < size; ++i)
+                    out[i] = media_mpeg_average4(first[i], first[i+1], second[i], second[i+1]);
+            }
+            else {
+                const uint8_t *other = first + (fraction_y ? width : 0) + fraction_x;
+                for(unsigned i = 0; i < size; ++i)
+                    out[i] = media_mpeg_average2(first[i], other[i]);
+            }
+        }
         return;
     }
 
@@ -228,7 +262,7 @@ static void sfd_predict(struct context *ctx, const struct sfd_picture_decoder *d
     }
 }
 
-static uint8_t sfd_sample(float value) {
+static uint8_t sfd_sample(int value) {
     return value < 0 ? 0 : value > 255 ? 255 : (uint8_t)value;
 }
 
@@ -287,19 +321,39 @@ static void sfd_block(struct sfd_slice *slice, uint8_t *dst, unsigned stride,
             intra ? slice->intra_weights[index] : slice->inter_weights[index], intra);
         next += run + 1;
     }
-    float residual[64];
+    int16_t residual[64];
     media_mpeg_transform(b->context, coef, next, residual);
-    const float bias = intra && !plane && b->context->controls.adjust_y16 ? 16 : 0;
+    const int bias = intra && !plane && b->context->controls.adjust_y16 ? 16 : 0;
     if(intra && next == 1) {
-        uint8_t sample = sfd_sample(residual[0] - bias);
-        for(unsigned row = 0; row < 8; ++row)
-            memset(dst + row * stride, sample, 8);
+        uint32_t pixels = sfd_sample(residual[0] - bias) * UINT32_C(0x01010101);
+        if(!(((uintptr_t)dst | stride) & 3)) {
+            for(unsigned row = 0; row < 8; ++row) {
+                uint8_t *out = __builtin_assume_aligned(dst + row * stride, 4);
+                memcpy(out, &pixels, 4);
+                memcpy(out + 4, &pixels, 4);
+            }
+        }
+        else {
+            for(unsigned row = 0; row < 8; ++row)
+                memset(dst + row * stride, (uint8_t)pixels, 8);
+        }
+        return;
+    }
+    if(next <= 1) {
+        int delta = residual[0];
+        if(!delta)
+            return;
+        for(unsigned row = 0; row < 8; ++row) {
+            uint8_t *out = dst + row * stride;
+            for(unsigned i = 0; i < 8; ++i)
+                out[i] = sfd_sample(out[i] + delta);
+        }
         return;
     }
     for(unsigned row = 0; row < 8; ++row) {
-        uint8_t *output = dst + row * stride;
-        for(unsigned col = 0; col < 8; ++col)
-            output[col] = sfd_sample(residual[row * 8 + col] + (intra ? -bias : output[col]));
+        uint8_t *out = dst + row * stride;
+        for(unsigned i = 0; i < 8; ++i)
+            out[i] = sfd_sample(residual[row * 8 + i] + (intra ? -bias : out[i]));
     }
 }
 

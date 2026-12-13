@@ -740,7 +740,37 @@ static void test_retained_memory(void) {
     puts("RETAINED MEMORY HOST PASS: tail, rewind, paired commit, error, lease");
 }
 
+static void test_split(void) {
+    /* Interrupt each of the six sample legs, including after the upload. */
+    for(unsigned stop = 1; stop <= 7; ++stop) {
+        snd_retained_pcm_t *pcm = open_case(TWO_SOURCES);
+        assert(!snd_retained_pcm_enable_split_refill(pcm));
+        assert(!snd_retained_pcm_start(pcm));
+        now += 13;
+        position[0] = position[1] = 520;
+        for(unsigned i = 1; i <= stop; ++i) {
+            int rc = snd_retained_pcm_step_split_refill(pcm);
+            assert(rc == (i < 7));
+            assert(calls == (i < 3 ? 2u : 3u));
+            assert(dmas == (i < 5 ? 4u : 6u));
+            assert(pcm->written == (i < 7 ? 1024u : 1536u));
+            if(rc)
+                assert(snd_retained_pcm_poll(pcm) < 0 && errno == EBUSY);
+        }
+        stop_case(pcm);
+    }
+    snd_retained_pcm_t *pcm = open_case(SILENCE);
+    assert(!snd_retained_pcm_enable_split_refill(pcm));
+    assert(!snd_retained_pcm_start(pcm));
+    assert(snd_retained_pcm_step_split_refill(pcm) == 1);
+    now += RETAINED_OBSERVE_MS;
+    assert(snd_retained_pcm_step_split_refill(pcm) < 0 && errno == ETIMEDOUT);
+    assert(!pcm->output && pcm->first_error == ETIMEDOUT);
+    stop_case(pcm);
+}
+
 int main(void) {
+    test_split();
     test_retained_memory();
     test_retained_pan();
     snd_retained_pcm_t *pcm = open_case(TWO_SOURCES);

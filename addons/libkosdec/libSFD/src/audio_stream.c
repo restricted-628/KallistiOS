@@ -36,6 +36,7 @@ struct kosdec_sfd_audio_stream {
     unsigned channels;
     int fault;
     bool sealed, started, stopping, gain_enabled, gain_valid, close_pending;
+    bool refill_pending;
     bool pan_enabled, pan_valid;
     bool linked, read_ahead, final_record, record_format_checked, has_first_pts;
 #ifdef MEDIA_SFD_FLYCAST_PAUSE
@@ -732,6 +733,10 @@ int kosdec_sfd_audio_stream_start(struct kosdec_sfd_audio_stream *s) {
     if(snd_retained_pcm_open(&s->device, s->channels, s->sample_rate, s->ring,
         fill, s) < 0)
         return errno ? errno : EIO;
+    if(snd_retained_pcm_enable_split_refill(s->device) < 0) {
+        s->close_pending = true;
+        return fail(s, errno);
+    }
     if(s->pan_enabled &&
        snd_retained_pcm_stage_pan(s->device, pan_register_value(settings.pan[0]),
            pan_register_value(settings.pan[1])) < 0) {
@@ -786,7 +791,8 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
 #endif
 
     snd_retained_pcm_snapshot_t clock;
-    if(s->read_ahead && !final_audio(s) && s->status.queued_frames < s->ring / 2) {
+    if(!s->refill_pending && s->read_ahead && !final_audio(s) &&
+       s->status.queued_frames < s->ring / 2) {
         /* A retained poll can immediately write a half-ring. Leave that
            write pending until the producer has a whole half or true EOF.
            The query has no device I/O and detects an expired cursor proof. */
@@ -798,13 +804,22 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
         return result ? result : EAGAIN;
     }
 
-    int error = begin_gain(s);
-    if(!error)
-        error = begin_pan(s);
-    if(error)
-        return fail(s, error);
+    int error = 0;
+    if(!s->refill_pending) {
+        error = begin_gain(s);
+        if(!error)
+            error = begin_pan(s);
+        if(error)
+            return fail(s, error);
+    }
+    /* A staged fill is still in the FIFO until both device observations
+       and DMA complete. Decode may append to its tail in the meantime. */
+    int progress = snd_retained_pcm_step_split_refill(s->device);
+    s->refill_pending = progress > 0;
     int retry = 0;
-    if(snd_retained_pcm_poll(s->device) < 0) {
+    if(s->refill_pending)
+        retry = EAGAIN;
+    else if(progress < 0) {
         if(errno != EAGAIN || s->copied)
             return fail(s, errno);
         retry = EAGAIN;
@@ -823,6 +838,10 @@ int kosdec_sfd_audio_stream_poll(struct kosdec_sfd_audio_stream *s) {
         return fail(s, error);
     error = observe(s, &clock);
     return error ? error : retry;
+}
+
+bool sfd_audio_refill_pending(const struct kosdec_sfd_audio_stream *s) {
+    return s->refill_pending;
 }
 
 bool kosdec_sfd_audio_stream_get_status(const struct kosdec_sfd_audio_stream *s,

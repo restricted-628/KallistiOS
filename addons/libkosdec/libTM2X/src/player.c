@@ -19,7 +19,7 @@ struct kosdec_tm2x_player {
     uint32_t video_offset, video_size;
     size_t video_have;
     uint64_t start, due, remainder, audio_bytes;
-    uint64_t played, serviced_at, service_interval;
+    uint64_t played, serviced_at, service_interval, prefetched_at;
     const uint8_t *image;
     snd_stream_hnd_t stream;
     pvr_txr_surface_t texture;
@@ -129,6 +129,36 @@ static int audio_due(void *context) {
     return kosdec_tm2x_service_audio(p);
 }
 
+static int prefetch(player_t *p) {
+    const kosdec_tm2x_avi_t *m = &p->movie;
+    if(m->prefetch) {
+        p->prefetched_at = timer_us_gettime64();
+        uint32_t keep = p->video_size ? p->video_offset + p->video_have : m->cursor;
+        if(m->audio && !p->audio_end) {
+            uint32_t audio = p->audio.left ? p->audio.offset : p->audio.avi.cursor;
+            if(audio < keep)
+                keep = audio;
+        }
+        if(m->prefetch(m->user, keep))
+            return -1;
+    }
+    return 0;
+}
+
+/* The compressed picture is entirely local here. Keep the asynchronous
+   reader moving during expensive reconstruction, without evicting either
+   cursor or waiting for I/O in the decoder. */
+static int service_picture(void *context) {
+    player_t *p = context;
+    if(p->movie.prefetch && timer_us_gettime64() - p->prefetched_at >= 4000) {
+        if(prefetch(p))
+            return -1;
+        if(p->started && p->movie.audio && p->queued < PREFILL && refill(p) < 0)
+            return -1;
+    }
+    return p->started && p->movie.audio ? audio_due(p) : 0;
+}
+
 static int picture(player_t *p) {
     kosdec_tm2x_avi_t *m = &p->movie;
     int type = KOSDEC_TM2X_VIDEO;
@@ -151,7 +181,8 @@ static int picture(player_t *p) {
         return p->image ? 0 : -1;
     }
     if(type == KOSDEC_TM2X_VIDEO) {
-        int (*service)(void *) = p->started && m->audio ? audio_due : NULL;
+        int (*service)(void *) = m->prefetch ? service_picture :
+            (p->started && m->audio ? audio_due : NULL);
         int rc = tm_fill(m, p->video_offset, p->packet, p->video_size, &p->video_have);
         if(rc)
             return rc;
@@ -214,16 +245,8 @@ static int present(player_t *p, uint64_t now) {
 
 static int step(player_t *p) {
     const kosdec_tm2x_avi_t *m = &p->movie;
-    if(m->prefetch) {
-        uint32_t keep = p->video_size ? p->video_offset + p->video_have : m->cursor;
-        if(m->audio && !p->audio_end) {
-            uint32_t audio = p->audio.left ? p->audio.offset : p->audio.avi.cursor;
-            if(audio < keep)
-                keep = audio;
-        }
-        if(m->prefetch(m->user, keep))
-            return -1;
-    }
+    if(prefetch(p))
+        return -1;
     if(!p->started) {
         if(!p->ready) {
             int rc = picture(p);

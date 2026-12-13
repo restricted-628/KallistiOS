@@ -199,6 +199,19 @@ int main(void) {
     CHECK(snd_channel_observed_poll(&r, 100, &o) == 0 && o.result == SND_OBSERVATION_APPLIED);
     CHECK(o.attribution_token == r.token && o.host_observed_ms >= o.host_challenge_started_ms);
     saved_r = r; CHECK(submit(0, &r) == -1 && errno == EBUSY && !memcmp(&r, &saved_r, sizeof(r)));
+    uint32_t pending = 0;
+    uint64_t issued = 0, deadline = timer_ms_gettime64() + 100;
+    paused = true;
+    o = saved_o;
+    CHECK(snd_observation_step_sample(&r, deadline, &pending, &issued, &o) == 1);
+    uint32_t challenge = pending;
+    unsigned sent = packets;
+    CHECK(challenge && snd_observation_step_sample(&r, deadline, &pending, &issued, &o) == 1);
+    CHECK(packets == sent && pending == challenge && !memcmp(&o, &saved_o, sizeof(o)));
+    paused = false;
+    drain();
+    CHECK(!snd_observation_step_sample(&r, deadline, &pending, &issued, &o));
+    CHECK(!pending && packets == sent && o.host_challenge_started_ms == issued);
     /* ACK may execute after timeout. Retry must obtain a fresh idempotent ACK. */
     paused = true;
     CHECK(snd_channel_observed_consume(&r, 5) == -1 && errno == ETIMEDOUT && slots[0].token == r.token);

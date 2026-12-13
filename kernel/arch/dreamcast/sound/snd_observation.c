@@ -268,8 +268,9 @@ static int receipt_lock(const snd_channel_receipt_t *r, uint64_t deadline) {
     return 0;
 }
 
-int snd_observation_poll_until(const snd_channel_receipt_t *r, uint64_t deadline,
-                               snd_channel_observation_t *out) {
+static int observation_sample(const snd_channel_receipt_t *r, uint64_t deadline,
+                  uint32_t *pending, uint64_t *issued,
+                  snd_channel_observation_t *out) {
     uint32_t words[10] = {0}, identity, remaining;
     uint64_t started, finished;
     aica_cmd_t *packet = (aica_cmd_t *)words;
@@ -287,32 +288,46 @@ int snd_observation_poll_until(const snd_channel_receipt_t *r, uint64_t deadline
         errno = EBUSY;
         goto done;
     }
-    if(next_cookie(&identity) < 0)
-        goto done;
-    packet_init(packet, 10, AICA_CMD_OBSERVATION_SAMPLE, identity);
-    words[8] = r->session;
-    words[9] = r->channel;
-    started = timer_ms_gettime64();
-    if(snd_iface_observation_submit(words, 10, deadline) < 0)
-        goto done;
+    if(pending && *pending) {
+        identity = *pending;
+        started = *issued;
+    }
+    else {
+        if(next_cookie(&identity) < 0)
+            goto done;
+        packet_init(packet, 10, AICA_CMD_OBSERVATION_SAMPLE, identity);
+        words[8] = r->session;
+        words[9] = r->channel;
+        started = timer_ms_gettime64();
+        if(snd_iface_observation_submit(words, 10, deadline) < 0)
+            goto done;
+        if(pending) {
+            *pending = identity;
+            *issued = started;
+            result = 1;
+            goto done;
+        }
+    }
     while(time_left(deadline, &remaining) == 0) {
         if(check_session() < 0) {
-            if(errno == EAGAIN) { thd_pass(); continue; }
+            if(errno == EAGAIN)
+                goto waiting;
             goto done;
         }
         if(snd_iface_observation_read(AICA_MEM_OBSERVATION_CHANNELS + r->channel * 32,
                                       &channel_record, sizeof(channel_record)) < 0) {
-            if(errno == EAGAIN) { thd_pass(); continue; }
+            if(errno == EAGAIN)
+                goto waiting;
             goto done;
         }
         if(channel_record.session != r->session ||
            channel_record.challenge_cookie != identity) {
-            thd_pass();
-            continue;
+            goto waiting;
         }
         if(snd_iface_observation_read(AICA_MEM_OBSERVATION_RESULTS + r->channel * 64,
                                       &result_record, sizeof(result_record)) < 0) {
-            if(errno == EAGAIN) { thd_pass(); continue; }
+            if(errno == EAGAIN)
+                goto waiting;
             goto done;
         }
         if(result_record.session != r->session || result_record.token != r->token ||
@@ -346,12 +361,35 @@ int snd_observation_poll_until(const snd_channel_receipt_t *r, uint64_t deadline
         value.host_challenge_started_ms = started;
         value.host_observed_ms = finished;
         slots[r->channel].observed = true;
+        if(pending)
+            *pending = 0;
         *out = value;
         result = 0;
         goto done;
+waiting:
+        if(pending) {
+            result = 1;
+            goto done;
+        }
+        thd_pass();
     }
 done:
     return unlock_result(&channel_mutex[r->channel], result);
+}
+
+int snd_observation_poll_until(const snd_channel_receipt_t *r, uint64_t deadline,
+                               snd_channel_observation_t *out) {
+    return observation_sample(r, deadline, NULL, NULL, out);
+}
+
+int snd_observation_step_sample(const snd_channel_receipt_t *r, uint64_t deadline,
+                                uint32_t *pending, uint64_t *issued,
+                                snd_channel_observation_t *out) {
+    if(!pending || !issued) {
+        errno = EINVAL;
+        return -1;
+    }
+    return observation_sample(r, deadline, pending, issued, out);
 }
 
 int snd_observation_consume_until(const snd_channel_receipt_t *r, uint64_t deadline) {

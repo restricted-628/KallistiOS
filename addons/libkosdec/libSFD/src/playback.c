@@ -24,7 +24,7 @@ struct kosdec_sfd_playback {
     uint64_t field_pts, elapsed_fields, segment_anchor, pts_shift, previous_pts_shift;
     size_t audio_segment;
     uint32_t field_counter, decode_lead;
-    uint32_t audio_field, audio_ms, audio_period_ms;
+    uint32_t audio_field, audio_ms, audio_period_ms, decode_ms;
     bool adaptive_sync, audio_disabled;
     bool has_field_pts, field_seen, field_valid;
     bool linked, read_ahead, boundary_pending, need_anchor;
@@ -449,11 +449,17 @@ static int audio_due(struct kosdec_sfd_playback *p, uint32_t field, bool *polled
     if(sfd_present_in_effect(p->present))
         return EBUSY;
     uint32_t now = (uint32_t)timer_ms_gettime64();
-    if(field == p->audio_field && now - p->audio_ms < p->audio_period_ms)
+    /* Return to a pending sample promptly, independently of the ADX
+       production budget. Never issue a new challenge just to poll it. */
+    bool pending = sfd_audio_refill_pending(p->stream);
+    if(field == p->audio_field && now - p->audio_ms < (pending ? 1u : p->audio_period_ms))
         return 0;
     p->audio_field = field;
     p->audio_ms = now;
-    int r = decode_audio(p, SFD_AUDIO_CHECK_GROUPS);
+    int r = pending && now - p->decode_ms < p->audio_period_ms ? 0 :
+        decode_audio(p, SFD_AUDIO_CHECK_GROUPS);
+    if(!pending || now - p->decode_ms >= p->audio_period_ms)
+        p->decode_ms = now;
     if(!r) {
         if(polled)
             *polled = true;
@@ -500,7 +506,9 @@ static int feed(struct kosdec_sfd_playback *p, int *input, size_t *video_frames,
                 return result;
         }
     }
-    return decode_audio(p, p->read_ahead ? 32 : 8);
+    /* Start consumes the entire initial ring. A running direct source
+       needs the same bounded catch-up budget as linked read-ahead. */
+    return decode_audio(p, p->started || p->read_ahead ? SFD_AUDIO_CHECK_GROUPS : 8);
 }
 
 enum kosdec_sfd_present_result kosdec_sfd_playback_step(struct kosdec_sfd_playback *p,

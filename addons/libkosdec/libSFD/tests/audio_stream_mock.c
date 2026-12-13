@@ -166,6 +166,25 @@ int snd_retained_pcm_close(snd_retained_pcm_t *pcm) {
     return 0;
 }
 
+int snd_retained_pcm_enable_split_refill(snd_retained_pcm_t *pcm) {
+    assert(pcm == &device);
+    return 0;
+}
+
+int snd_retained_pcm_step_split_refill(snd_retained_pcm_t *pcm) {
+    if(mock.fill_pending) {
+        mock.fill_pending = false;
+        return 0;
+    }
+    int rc = snd_retained_pcm_poll(pcm);
+    if(!rc && mock.defer_fill) {
+        mock.defer_fill = false;
+        mock.fill_pending = true;
+        return 1;
+    }
+    return rc;
+}
+
 int snd_retained_pcm_poll(snd_retained_pcm_t *pcm) {
     assert(pcm == &device);
     ++mock.polls;

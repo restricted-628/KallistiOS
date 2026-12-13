@@ -48,7 +48,7 @@ $(BUILD)/sh4/%.o: src/%.c $(HEADERS) Makefile
 	@mkdir -p $(@D)
 	$(SH_CC) $(SH_CFLAGS) $(STRICT) $(INCLUDES) $(INTERNAL_DEFS) -MD -MP -c $< -o $@
 $(BUILD)/sh4/mpv_playlist_afs.o: INCLUDES += -I$(AFS_ROOT)/include
-SFD_AUDIO_CONTROL_DEPS = $(ADX_ROOT)/src/adx_gain_internal.h $(ADX_ROOT)/src/adx_legacy_gain_table.h \
+SFD_AUDIO_CONTROL_DEPS = $(KOS_SOUND)/snd_retained_pcm.h $(ADX_ROOT)/src/adx_gain_internal.h $(ADX_ROOT)/src/adx_legacy_gain_table.h \
     $(KOS_SOUND)/snd_retained_gain.h $(KOS_SOUND)/snd_retained_start_tl.h $(KOS_SOUND)/snd_retained_pan.h
 $(BUILD)/sh4/audio_stream.o: INCLUDES += -I$(KOS_SOUND) -I$(ADX_ROOT)/src
 $(BUILD)/sh4/audio_stream.o: $(SFD_AUDIO_CONTROL_DEPS)

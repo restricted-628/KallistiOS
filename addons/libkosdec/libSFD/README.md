@@ -13,7 +13,8 @@ the combined A/V profiles still need end-to-end runtime qualification.
   at most 4 MiB and 360 pictures. The caller supplies the expected picture count.
   The resident example requires exactly 360 pictures.
 - Bounded integer inverse quantization and half-pixel interpolation, with
-  float32 coefficients, SH4ZAM IDCT and reconstruction. RGB565 conversion
+  float32 coefficients and SH4ZAM IDCT. Reconstruction uses signed 16-bit
+  residuals after the same half-biased truncation. RGB565 conversion
   shares one SH4ZAM chroma transform across each 2×2 cell, including when
   applying a display luma curve.
 - The resident picture decoder uses synchronous callbacks. The incremental
@@ -696,6 +697,9 @@ record. With a presenter attached, reserve enough video slots to retain
 pictures staged before the initial C0 prefill and provide the first C0 PTS.
 
 During playback interleave decoding and polling at sub-ring cadence.
+On retained output a cursor check or refill can span several polls.
+On `EAGAIN`, keep servicing the same stream promptly. Decode can append
+to the FIFO, but a staged half stays queued until the write is confirmed.
 The output callback only copies from the FIFO. It tags starvation and
 terminal padding separately and excludes both from played-source time.
 Release title packet loans after their bytes have been accepted. At
@@ -818,8 +822,10 @@ to exercise that path.
 Build libADX for SH-4 first. Run `make av-example ADX_ARCHIVE=path/to/libADX.a`
 and put a finite movie at `/movie.sfd` in the disc image. The sample uses
 direct asynchronous ISO9660 input, the shared OIX/AMX workspace admission,
-and a PVR RGB565 texture. It waits for the tracked display ticket before reusing that
-texture and reports decoded and presented frame rates. Press START to
+and a PVR RGB565 texture. It decodes and converts the next picture while
+the previous ticket is outstanding. It waits for that ticket to reach
+DISPLAYED before overwriting the single texture or retiring the last frame.
+It reports decoded and presented frame rates. Press START to
 stop or leave the final displayed image.
 
 The `sfd_playback.h` owner services the title, audio FIFO and presenter.
