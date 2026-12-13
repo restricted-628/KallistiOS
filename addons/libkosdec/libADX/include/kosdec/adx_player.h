@@ -459,6 +459,13 @@ int kosdec_adx_player_bind_spsd(struct kosdec_adx_player *, struct kosdec_adx_sp
    polling silence; caller chooses when to stop. No automatic tail-delay rule or
    playback clock. Failures latch first_error; caller must stop/retry stop. */
 int kosdec_adx_player_poll(struct kosdec_adx_player *);
+/* Between full player or compatibility passes, service just the live sound
+   output on the same ordinary owner. No source dispatch, START, title tick
+   or STOP. May consume queued PCM and wake its producer. Safe before START
+   (no device work) and during retained idle. Returns -1 with errno on
+   failure; EAGAIN means retry later, before issuing live gain/pan changes.
+   Never call from an IRQ, callback or concurrently with a full pass. */
+int kosdec_adx_player_service_output(struct kosdec_adx_player *);
 /* Admit one live attenuation request on a retained PCM lease. Requires the
    optional ADX_RETAINED_GAIN build, a backend supporting the lease geometry
    and supporting firmware. Uses the stock

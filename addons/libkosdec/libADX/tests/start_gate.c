@@ -70,6 +70,29 @@ static void gate(void) {
         CHECK(kosdec_adx_player_set_wait_start(&f.player,true)<0 && errno==EINVAL);
     }
 }
+static void output_only(void) {
+    struct fixture f;
+    init(&f,1024,1,500);
+    CHECK(!kosdec_adx_player_service_output(&f.player) && !mock_allocs);
+    CHECK(!kosdec_adx_player_set_wait_start(&f.player,true));
+    CHECK(!kosdec_adx_player_start(&f.player));
+    wait_ready(&f);
+    CHECK(!kosdec_adx_player_service_output(&f.player) && !mock_starts);
+    CHECK(!kosdec_adx_player_set_wait_start(&f.player,false));
+    CHECK(!kosdec_adx_player_poll(&f.player) && mock_starts == 1);
+    uint64_t before=info(&f).callbacks;
+    CHECK(!kosdec_adx_player_service_output(&f.player));
+    CHECK(info(&f).callbacks == before+1 && mock_starts == 1 && !mock_stops);
+    CHECK(info(&f).state == KOSDEC_ADX_PLAYER_PLAYING);
+    mock_failure=MOCK_POLL;
+    CHECK(kosdec_adx_player_service_output(&f.player)<0 && errno==EIO);
+    mock_failure=MOCK_OK;
+    CHECK(kosdec_adx_player_service_output(&f.player)<0 && errno==EIO);
+    CHECK(kosdec_adx_player_poll(&f.player)<0 && errno==EIO);
+    CHECK(!kosdec_adx_player_stop(&f.player,1000));
+    CHECK(kosdec_adx_player_service_output(&f.player)<0 && errno==EINVAL);
+    CHECK(mock_stops==1);
+}
 static void failure(void) {
     struct fixture f;init(&f,1024,1,500);CHECK(!kosdec_adx_player_start(&f.player));
     CHECK(!kosdec_adx_player_set_wait_start(&f.player,true));wait_ready(&f);
@@ -98,4 +121,4 @@ static void failure(void) {
     CHECK(kosdec_adx_player_is_ready_start(&f.player,NULL)<0);
     CHECK(kosdec_adx_player_set_wait_start(NULL,false)<0);
 }
-int main(void){gate();failure();printf("START_GATE: %u checks passed\n",checks);return 0;}
+int main(void){gate();output_only();failure();printf("START_GATE: %u checks passed\n",checks);return 0;}

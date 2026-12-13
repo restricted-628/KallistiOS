@@ -459,6 +459,90 @@ static uint8_t *test_interleave(const uint8_t *movie, size_t len, const uint8_t 
     return result;
 }
 
+static void stalled_video(const uint8_t *movie, size_t len, const uint8_t *adx, size_t bytes) {
+    const struct sfd_stream_mock defaults = mock;
+    const struct kosdec_sfd_playback_config config = {
+        .title = {.video_coded_bytes = 65536, .picture_slots = PICTURES, .expose_audio = true},
+        .audio_coded_bytes = 16384, .pcm_frames = PCM_FRAMES, .ring_frames = 1024,
+        .cadence = KOSDEC_SFD_VSYNC_VGA
+    };
+    struct kosdec_sfd_workspace_requirements work;
+    assert(kosdec_sfd_playback_measure(&config, &work));
+    struct kosdec_sfd_title_storage area = {.memory = storage(work.bytes), .bytes = work.bytes};
+    struct kosdec_sfd_playback_parts parts;
+    assert(kosdec_sfd_playback_workspace_init(&area, &config, NULL, &parts));
+    size_t size;
+    uint8_t *program = test_interleave(movie, len, adx, bytes, 0, SIMPLE_VIDEO, &size);
+    assert(kosdec_sfd_player_start_memory(parts.title.player, program, size) == KOSDEC_SFD_PLAYER_OK);
+    struct kosdec_sfd_system system = {0};
+    assert(!kosdec_sfd_system_init(&system));
+    struct kosdec_sfd_playback *p = parts.playback;
+    mock.expected_ring = 1024;
+    sfd_test_now = UINT32_MAX - 2u;
+    system.field_counter = UINT32_MAX;
+    assert(!kosdec_sfd_system_service_audio(&system, p) && !mock.opens);
+    for(unsigned n = 0; !mock.opens; ++n)
+        assert(n < 100 && !kosdec_sfd_system_service_playback(&system, p));
+    struct kosdec_sfd_player_info before, after;
+    kosdec_sfd_player_get_info(parts.title.player, &before);
+    unsigned polls = mock.polls;
+    sfd_test_field();
+    assert(mock.polls == polls);
+    sfd_test_in_irq = true;
+    assert(kosdec_sfd_system_service_audio(&system, p) == EPERM);
+    sfd_test_in_irq = false;
+    ++polls;
+    assert(!kosdec_sfd_system_service_audio(&system, p) && mock.polls == polls);
+    assert(!kosdec_sfd_system_service_audio(&system, p) && mock.polls == polls);
+    /* No display progress. Keep servicing buffered C0 across timer wrap. */
+    for(unsigned i = 0; i < 4; ++i) {
+        sfd_test_now += 5;
+        ++polls;
+        assert(!kosdec_sfd_system_service_audio(&system, p) && mock.polls == polls);
+    }
+    kosdec_sfd_player_get_info(parts.title.player, &after);
+    struct kosdec_sfd_audio_stream_status status;
+    assert(kosdec_sfd_audio_stream_get_status(parts.stream, &status));
+    assert(after.video_frames == before.video_frames);
+    assert(!mock.starvation);
+    assert(status.source_frames == 5 * 512 && status.committed_frames == 7 * 512);
+    /* The sixth refill exceeds this input window. Never credit silence
+       as authored PCM or reenter the demux to mask an empty FIFO. */
+    sfd_test_now += 5;
+    assert(!kosdec_sfd_system_service_audio(&system, p));
+    assert(kosdec_sfd_audio_stream_get_status(parts.stream, &status));
+    assert(mock.starvation && status.committed_frames + mock.starvation == 8 * 512);
+    kosdec_sfd_player_get_info(parts.title.player, &after);
+    assert(after.video_frames == before.video_frames);
+
+    /* Force a slow picture. Multiple clock services must occur inside a
+       single pull, even though no video frame has yet been submitted. */
+    mock.hold_playback = true;
+    sfd_test_tick_ms = 5;
+    for(unsigned n = 0;; ++n) {
+        polls = mock.polls;
+        assert(n < 100 && !kosdec_sfd_system_service_playback(&system, p));
+        if(mock.polls > polls + 1)
+            break;
+    }
+    sfd_test_tick_ms = 0;
+    mock.next_poll_error = EOVERFLOW;
+    sfd_test_field();
+    assert(kosdec_sfd_system_service_audio(&system, p) == EOVERFLOW);
+    polls = mock.polls;
+    assert(kosdec_sfd_system_service_playback(&system, p) == EOVERFLOW && mock.polls == polls);
+    mock.stop_timeout = true;
+    assert(kosdec_sfd_playback_destroy(&parts, 100) == ETIMEDOUT);
+    assert(kosdec_sfd_system_service_audio(&system, p) == ECANCELED && mock.polls == polls);
+    assert(!kosdec_sfd_playback_destroy(&parts, 100));
+    assert(!kosdec_sfd_system_finish(&system));
+    free(area.memory);
+    free(program);
+    sfd_test_now = 0;
+    mock = defaults;
+    puts("SFD AUDIO CADENCE PASS frozen video, clock wrap, mid-picture service and checked STOP");
+}
+
 static void pull_test_picture(struct kosdec_sfd_present *present, unsigned index) {
     struct kosdec_sfd_mpeg_frame frame;
     assert(kosdec_sfd_present_pull(present, &frame) == KOSDEC_SFD_PRESENT_FRAME);
@@ -1467,6 +1551,7 @@ int main(int argc, char **argv) {
     mock = (struct sfd_stream_mock) {.channels = 1, .expected = expected, .samples = FRAMES};
     uint8_t *movie = read_file(argv[1], &bytes);
 #ifdef MEDIA_SFD_PLAYBACK_TEST
+    stalled_video(movie, bytes, adx, adx_bytes);
     preoutput_vsync(movie, bytes, adx, adx_bytes, true);
     preoutput_vsync(movie, bytes, adx, adx_bytes, false);
     automatic_decode_clock(movie, bytes, adx, adx_bytes, ADAPTIVE_PTS);

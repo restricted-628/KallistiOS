@@ -1002,6 +1002,11 @@ static enum kosdec_sfd_player_result next_linked_mpv(struct kosdec_sfd_player *p
 
 enum kosdec_sfd_player_result kosdec_sfd_player_service(struct kosdec_sfd_player *p,
     union kosdec_sfd_player_output *output) {
+    return sfd_player_service_checked(p, output, NULL);
+}
+
+enum kosdec_sfd_player_result sfd_player_service_checked(struct kosdec_sfd_player *p,
+    union kosdec_sfd_player_output *output, const struct sfd_checkpoint *checkpoint) {
     if(!p || !output)
         return KOSDEC_SFD_PLAYER_INVALID;
     struct player_run *run = &p->run;
@@ -1042,7 +1047,7 @@ enum kosdec_sfd_player_result kosdec_sfd_player_service(struct kosdec_sfd_player
 
     struct kosdec_sfd_mpeg_frame frame;
     enum kosdec_sfd_mpeg_stream_result result =
-        kosdec_sfd_mpeg_stream_pull(run->decoder, &frame);
+        sfd_mpeg_pull_checked(run->decoder, &frame, checkpoint);
     switch(result) {
     case KOSDEC_SFD_MPEG_STREAM_FRAME:
         if(run->linked_mpv || run->linked_program) {

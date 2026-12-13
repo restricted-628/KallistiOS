@@ -4,6 +4,16 @@
 #include <kosdec/sfd.h>
 #include <kosdec/sfd_mpeg.h>
 
+/* Borrowed only during a synchronous pull. Never reenter the video owner. */
+struct sfd_checkpoint {
+    void (*run)(void *);
+    void *context;
+};
+
+enum kosdec_sfd_mpeg_stream_result sfd_mpeg_pull_checked(
+    struct kosdec_sfd_mpeg_stream *stream, struct kosdec_sfd_mpeg_frame *frame,
+    const struct sfd_checkpoint *checkpoint);
+
 struct sfd_picture_layout {
     uint16_t width, height, coded_height;
 };

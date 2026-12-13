@@ -84,6 +84,14 @@ enum kosdec_sfd_player_result kosdec_sfd_system_service_player(struct kosdec_sfd
 int kosdec_sfd_system_service_playback(struct kosdec_sfd_system *system,
     struct kosdec_sfd_playback *playback);
 
+/* Call on the serialized owner during bounded presentation waits. Service
+   buffered ADX and an active output lease on a new field or a shorter
+   timer deadline, without reading input or advancing video or display fields.
+   Does not start/stop playback. Continue normal service to replenish input.
+   Never call from an interrupt, callback or another thread. */
+int kosdec_sfd_system_service_audio(struct kosdec_sfd_system *system,
+    struct kosdec_sfd_playback *playback);
+
 #ifdef __cplusplus
 }
 #endif

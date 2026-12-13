@@ -53,6 +53,7 @@ struct context {
     jmp_buf escape;
     struct kosdec_sfd_mpeg_stats stats;
     kosdec_sfd_mpeg_block_fn block;
+    const struct sfd_checkpoint *checkpoint;
     void *user;
     size_t frame_limit, work_limit, block_limit;
     size_t decoded_pictures, skipped_pictures;
@@ -777,6 +778,18 @@ static enum kosdec_sfd_mpeg_stream_result need_coded_input(struct kosdec_sfd_mpe
     if(s->buffer.length == s->coded_capacity && !s->buffer.consumed)
         return s->terminal = KOSDEC_SFD_MPEG_STREAM_LIMIT;
     return KOSDEC_SFD_MPEG_STREAM_NEED_INPUT;
+}
+
+enum kosdec_sfd_mpeg_stream_result sfd_mpeg_pull_checked(
+    struct kosdec_sfd_mpeg_stream *s, struct kosdec_sfd_mpeg_frame *frame,
+    const struct sfd_checkpoint *checkpoint) {
+    if(!s || !checkpoint)
+        return kosdec_sfd_mpeg_stream_pull(s, frame);
+    /* Keep the borrow outside the parser's setjmp/longjmp scope. */
+    s->picture.checkpoint = checkpoint;
+    enum kosdec_sfd_mpeg_stream_result result = kosdec_sfd_mpeg_stream_pull(s, frame);
+    s->picture.checkpoint = NULL;
+    return result;
 }
 
 enum kosdec_sfd_mpeg_stream_result kosdec_sfd_mpeg_stream_pull(

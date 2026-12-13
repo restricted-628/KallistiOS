@@ -4,6 +4,8 @@ KOSdec groups independently linkable Dreamcast media components:
 
 - [libADX](libADX/README.md): ADX codec and Dreamcast middleware for KOS Experimental.
 - [libSFD](libSFD/README.md): managed movie input, video decoding and presentation, with optional synchronized ADX playback.
+- [libDuck](libDuck/README.md): standalone DK3 stereo and DK4 mono/stereo ADPCM to PCM16.
+- [libTM2X](libTM2X/README.md): Duck TrueMotion 2X AVI, with optional libDuck audio, asynchronous direct ISO/AFS input and PVR/AICA playback.
 - [libAHX](libAHX/README.md): incremental mono AHX decoding and streaming PCM16.
 - `libMP2`: [MPEG-1 Audio Layer II](libMP2/README.md) to PCM16, with incremental input.
 - [libAFS](libAFS/README.md): bounded archive reader, resident partition lookup, sparse overlays and host authoring.
@@ -30,7 +32,7 @@ make sanitize
 make install PREFIX=/path/to/isolated/addons
 ```
 
-SH-4 builds default to `-O2`. GCC builds the MPEG picture decoder at `-O3`
+SH-4 builds default to `-O2`. GCC builds libDuck and the MPEG picture decoder at `-O3`
 and enables at most two-way loop unrolling in the ADX predictor. An explicit
 `SH_CFLAGS` replaces these optimization defaults. Keep strict floating-point
 options, including disabled contraction; ADX requests FMAC explicitly.
@@ -40,6 +42,12 @@ SH4ZAM debug assertions in a release build while retaining per-file tuning:
 ```sh
 make -C libSFD sh4 BUILD=.build/release SH_CC='kos-cc -DNDEBUG'
 ```
+
+For TrueMotion, use `make tm2x`, `make tm2x-test tm2x-sanitize`,
+`make tm2x-examples` and `make tm2x-install PREFIX=/path/to/addons`.
+The bundle includes libDuck and libAFS. For audio alone use `make duck`,
+`make duck-test duck-sanitize` and `make duck-install PREFIX=/path/to/addons`.
+The default targets still build ADX.
 
 Use `make tools` and `tools/.build/adxcheck FILE...` to validate a port's standalone
 ADX assets against the current decoder before target playback. See

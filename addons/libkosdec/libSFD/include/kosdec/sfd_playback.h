@@ -143,7 +143,8 @@ bool kosdec_sfd_playback_get_time(const struct kosdec_sfd_playback *playback,
     uint64_t *count, uint32_t *units_per_second);
 
 /* Service bounded input, decode and output once. Sample display fields on
-   the same owner and service at sub-ring cadence. Zero includes ordinary
+   the same owner and service at sub-ring cadence. Long MPEG pulls check
+   buffered audio against a monotonic timer. Zero includes ordinary
    backpressure. Positive errno is a latched failure except when stopping.
    ENOBUFS means the pre-audio picture queue prevented further input.
    After the final valid source clock, display fields pace remaining video. */

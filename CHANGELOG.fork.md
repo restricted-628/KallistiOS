@@ -8,6 +8,16 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-13 — KOSdec playback and TrueMotion 2X
+
+- Add libTM2X for classic TM2X AVI and libDuck for DK3/DK4 audio, with
+  standalone decoders and Dreamcast playback examples. Support asynchronous
+  ISO9660 reads, including bounded AFS members, with cooperative read-ahead
+  and checked cancellation before cache reuse.
+- Service buffered audio during long SFD pictures and presentation waits.
+  Expose ADX output service independently of file and title progression.
+  Rebuild consumers and remeasure caller-owned workspaces.
+
 ## 2026-12-13 — KOSdec video and audio
 
 - Reduce MPEG block processing and reuse chroma across four RGB565 pixels.

@@ -519,6 +519,19 @@ the upload and draw arrays. For combined A/V, use
 `kosdec_sfd_system_service_playback` to give playback the same field source.
 The scene, cadence and title lifetime remain application-owned.
 
+During a long picture, playback checks for audio work every 16 macroblocks.
+While waiting for a render ticket, call `kosdec_sfd_system_service_audio`
+from the same owner between short waits, as in `examples/video/av.c`.
+It services buffered ADX on a new field or after a quarter ring (capped
+at 512 source frames), whichever comes first. The timer also covers
+playback without a live field hook. No audio work runs in the interrupt.
+
+This is cooperative: a blocked owner cannot refill. Audio-only service
+does not read the disc, advance video, or start or stop the stream.
+Keep running full playback turns to supply compressed data and drain
+the title. Retire submitted tickets and complete checked STOP before
+reusing storage. Remeasure opaque workspaces when rebuilding callers.
+
 After setting the display through KOS, pass its properties to
 `kosdec_sfd_present_set_display_mode`. This optional profile supplies
 the window/auto viewport and paces new pictures from qualified display

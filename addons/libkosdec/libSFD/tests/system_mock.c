@@ -1,11 +1,19 @@
 #include "system_mock.h"
 #include <dc/vblank.h>
 #include <kos/irq.h>
+#include <kos/timer.h>
 #include <assert.h>
 #include <errno.h>
 #include <stddef.h>
 
 bool sfd_test_in_irq;
+uint64_t sfd_test_now;
+unsigned sfd_test_tick_ms;
+uint64_t timer_ms_gettime64(void) {
+    assert(!sfd_test_in_irq);
+    sfd_test_now += sfd_test_tick_ms;
+    return sfd_test_now;
+}
 unsigned sfd_test_adds, sfd_test_removes;
 int sfd_test_add_error, sfd_test_remove_error;
 static int irq_mask;

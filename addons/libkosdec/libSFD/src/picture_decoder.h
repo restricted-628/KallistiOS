@@ -360,6 +360,13 @@ static bool sfd_zero_pad(struct sfd_bits *bits) {
     return true;
 }
 
+/* A slice can cover an entire picture. Check between completed macroblocks,
+   including long runs of predicted blocks, outside IDCT/FPU state changes. */
+static inline void sfd_video_checkpoint(struct context *ctx, unsigned next) {
+    if(!(next & 15u) && ctx->checkpoint)
+        ctx->checkpoint->run(ctx->checkpoint->context);
+}
+
 static unsigned sfd_decode_slice(const struct sfd_picture_decoder *dec,
     struct sfd_picture *target, struct sfd_slice *slice,
     unsigned row, unsigned next, unsigned type) {
@@ -375,6 +382,7 @@ static unsigned sfd_decode_slice(const struct sfd_picture_decoder *dec,
         media_mpeg_fail(bits->context, KOSDEC_SFD_MPEG_TRUNCATED);
     for(;;) {
         sfd_macroblock(dec, target, slice, next++, type);
+        sfd_video_checkpoint(bits->context, next);
         if(next == count || (sfd_peek16(bits) >> 5) == 0)
             break;
         jump = sfd_advance_mb(bits, count - next);
@@ -386,8 +394,10 @@ static unsigned sfd_decode_slice(const struct sfd_picture_decoder *dec,
             sfd_reset_dc(slice);
             if(type == SFD_P)
                 slice->vector[0].x = slice->vector[0].y = 0;
-            for(; jump > 1; --jump)
+            for(; jump > 1; --jump) {
                 sfd_predict(bits->context, dec, target, slice, next++, type);
+                sfd_video_checkpoint(bits->context, next);
+            }
         }
     }
     if(!sfd_zero_pad(bits))

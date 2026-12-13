@@ -781,6 +781,16 @@ Key-on begins a fresh phase; it does not promise continuity of fractional
 interpolation across silence. Public sample time remains at nominal
 source Hz. The libADX guide records the qualified rate range.
 
+### KOSdec playback ownership (2026-12-13)
+
+Media service is cooperative, not a fixed assignment of sibling fibers.
+Only the sound owner services buffered output. Full player turns still
+drive input, start, drain and stop. Do not make codec behavior depend on
+a particular game's loop. TM2X opens metadata synchronously; the direct
+examples then use asynchronous ISO9660 playback and retire the reader
+before releasing its file and cache. Keep blocking and VFS paths available.
+Simulated drive latency is not a physical playback guarantee.
+
 ### KOSdec compiler settings (2026-12-13)
 
 Use `-O3` for the MPEG picture decoder and bounded two-way loop unrolling

@@ -1,12 +1,22 @@
 # KOSdec media addon
 
 KOSdec owns `addons/libkosdec`: independent `libADX`, `libSFD`, `libAHX`,
-`libAFS`, `libACX` and `libMP2` components plus host tools. libADX playback qualification
+`libAFS`, `libACX`, `libMP2`, `libDuck` and `libTM2X` components plus host tools. libADX playback qualification
 applies to the documented Flycast profiles on KOS Experimental. Stock KOS is a
 separate target. libSFD has independent video and optional synchronized audio
 paths. Its standalone OIX/AMX example owns startup cache/MMU state; the archive
 does not. Preserve the documented profiles, numerical contracts, source notices
 and separate hardware/runtime gates.
+
+The standalone [libDuck](../../addons/libkosdec/libDuck/README.md) owns
+DK3/DK4 block decoding and frame counts. Keep it free of video and devices.
+
+The standalone [libTM2X decoder](../../addons/libkosdec/libTM2X/README.md)
+owns TM2X packet decoding, audio block reassembly and bounded AVI traversal.
+Use `make tm2x-test tm2x-sanitize` in KOSdec to include libDuck and libAFS. Preserve
+the last good reference on rejection. The optional player owns sound, texture
+DMA and render tickets, not global device initialization or the reader.
+Test and build from the component directory.
 
 The opt-in [libAHX decoder](../../addons/libkosdec/libAHX/README.md)
 provides finite-source mono PCM16.

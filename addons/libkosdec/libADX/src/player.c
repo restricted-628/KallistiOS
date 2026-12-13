@@ -1760,6 +1760,34 @@ int kosdec_adx_player_poll(struct kosdec_adx_player *p) {
     return p->compat_service ? busy() : poll_player(p);
 }
 
+int kosdec_adx_player_service_output(struct kosdec_adx_player *p) {
+    if(!valid(p)) return bad();
+    if(p->compat_service && p->compat_service->servicing) return busy();
+    if(p->info.state == KOSDEC_ADX_PLAYER_FAILED) {
+        errno = p->info.first_error;
+        return -1;
+    }
+    if(p->info.state >= KOSDEC_ADX_PLAYER_STOPPING) return bad();
+    if(!has_output(p)) return 0;
+
+    /* The producer may be waiting for input. Only consume its published
+       PCM here. A normal pass still owns START, source-end and sealing. */
+    uint64_t callbacks = p->info.callbacks, starvations = p->info.starvations;
+    int result = poll_output(p);
+    if(result < 0) return failed(p,errno);
+    if(p->callback_failed) return failed(p,p->info.first_error);
+    if(!result) {
+        errno = EAGAIN;
+        return -1;
+    }
+    if(p->info.state == KOSDEC_ADX_PLAYER_PLAYING && !p->compat_service &&
+       input_stalled(p,callbacks,starvations)) {
+        p->info.input_stalled = true;
+        return failed(p,ETIMEDOUT);
+    }
+    return 0;
+}
+
 static enum kosdec_adx_compat_state player_compat_state(const struct kosdec_adx_player *p) {
     if(p->compat_playend.completed)
         return KOSDEC_ADX_COMPAT_PLAYEND;

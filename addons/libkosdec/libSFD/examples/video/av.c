@@ -45,7 +45,9 @@ static int display_init(void) {
     return 0;
 }
 
-static int display(void) {
+/* Keep the one texture and the same ticket until DISPLAYED. A sound fault
+   stops further audio service, not retirement of an already submitted frame. */
+static int display(struct kosdec_sfd_system *system, struct kosdec_sfd_playback *playback) {
     static alignas(32) const pvr_vertex_t vertices[4] = {
         { .flags = PVR_CMD_VERTEX, .z = 1.0f, .argb = 0xffffffff },
         { .flags = PVR_CMD_VERTEX, .x = 640, .z = 1.0f,
@@ -56,10 +58,23 @@ static int display(void) {
           .u = (float)WIDTH / TEX_W, .v = (float)HEIGHT / TEX_H, .argb = 0xffffffff }
     };
     if(display_fault)
-        return -1;
+        return EIO;
+    uint64_t deadline = timer_ms_gettime64() + 2000;
+    while(pvr_check_ready()) {
+        if(timer_ms_gettime64() >= deadline) {
+            display_fault = true;
+            return ETIMEDOUT;
+        }
+        if(playback) {
+            int result = kosdec_sfd_system_service_audio(system, playback);
+            if(result)
+                return result;
+        }
+        thd_sleep(1);
+    }
     if(pvr_wait_ready()) {
         display_fault = true;
-        return -1;
+        return EIO;
     }
     for(size_t y = 0; y < HEIGHT; ++y)
         memcpy(texture + y * TEX_W, rgb + y * WIDTH, WIDTH * sizeof(*rgb));
@@ -68,12 +83,28 @@ static int display(void) {
     pvr_render_ticket_t ticket;
     if(pvr_list_begin(PVR_LIST_OP_POLY) || pvr_prim(&thead, sizeof(thead)) ||
        pvr_prim(vertices, sizeof(vertices)) || pvr_list_finish() ||
-       pvr_scene_finish_tracked(&ticket) ||
-       pvr_render_ticket_wait(&ticket, PVR_RENDER_STAGE_DISPLAYED, 2000)) {
+       pvr_scene_finish_tracked(&ticket)) {
         display_fault = true;
-        return -1;
+        return EIO;
     }
-    return 0;
+    deadline = timer_ms_gettime64() + 2000;
+    int audio_error = 0;
+    for(;;) {
+        pvr_render_stage_t stage;
+        if(pvr_render_ticket_get_stage(&ticket, &stage) < 0) {
+            display_fault = true;
+            return audio_error ? audio_error : EIO;
+        }
+        if(stage == PVR_RENDER_STAGE_DISPLAYED)
+            return audio_error;
+        if(timer_ms_gettime64() >= deadline) {
+            display_fault = true;
+            return audio_error ? audio_error : ETIMEDOUT;
+        }
+        if(playback && !audio_error)
+            audio_error = kosdec_sfd_system_service_audio(system, playback);
+        thd_sleep(1);
+    }
 }
 
 static bool display_mode(struct kosdec_sfd_display_mode *mode) {
@@ -102,7 +133,7 @@ static void read_frames(struct kosdec_sfd_fx *fx, struct kosdec_sfd_player *play
     uint64_t started = timer_ms_gettime64();
     while(!*error && !cancelled() && !kosdec_sfd_playback_finished(playback)) {
         int service_error;
-        *error = kosdec_sfd_fx_dispatch(fx, KOSDEC_SFD_FX_USER_IDLE,
+        *error = kosdec_sfd_fx_dispatch(fx, KOSDEC_SFD_FX_MIDDLEWARE,
             playback_slice, playback, &service_error);
         if(!*error)
             *error = service_error;
@@ -126,9 +157,9 @@ static void read_frames(struct kosdec_sfd_fx *fx, struct kosdec_sfd_player *play
         unsigned decoded_fps10 = elapsed ? info.video_frames * UINT64_C(10000) / elapsed : 0;
         kosdec_sfd_rgb565(frame.y, rgb);
         kosdec_sfd_overlay(rgb, info.video_frames, shown_fps10, decoded_fps10);
-        int video_error = display();
+        int video_error = display(kosdec_sfd_fx_system(fx), playback);
         if(kosdec_sfd_present_release(present) != KOSDEC_SFD_PRESENT_OK || video_error) {
-            *error = EIO;
+            *error = video_error ? video_error : EIO;
             break;
         }
         ++shown;
@@ -172,7 +203,7 @@ int main(void) {
         return 1;
     memset(rgb, 0, sizeof(rgb));
     bfont_draw_str(rgb + WIDTH * 112 + 16, WIDTH, true, "SFD A/V STARTUP");
-    if(display())
+    if(display(NULL, NULL))
         return 1;
 
     struct playback_scope scope = {0};
@@ -190,7 +221,7 @@ int main(void) {
         .audio_coded_bytes = 4096, .pcm_frames = PCM_FRAMES, .ring_frames = RING_FRAMES,
         .cadence = mode.cadence
     };
-    int error = kosdec_sfd_fx_set_fiber_level(&fx, KOSDEC_SFD_FX_USER_IDLE);
+    int error = kosdec_sfd_fx_set_fiber_level(&fx, KOSDEC_SFD_FX_MIDDLEWARE);
     if(!error)
         error = kosdec_sfd_playback_measure(&config, &scope.work) ?
             kosdec_sfd_fx_init(&fx, &fx_config) : EINVAL;
@@ -238,7 +269,7 @@ int main(void) {
         snprintf(message, sizeof(message), "SFD A/V ERROR %d", error);
         memset(rgb, 0, sizeof(rgb));
         bfont_draw_str(rgb + WIDTH * 112 + 16, WIDTH, true, message);
-        (void)display();
+        (void)display(NULL, NULL);
         printf("KOSDEC_SFD_AV_FAIL errno=%d\n", error);
     }
     while(!cancelled()) thd_sleep(20);

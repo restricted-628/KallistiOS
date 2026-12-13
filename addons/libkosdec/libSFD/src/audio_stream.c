@@ -102,6 +102,18 @@ static bool final_audio(const struct kosdec_sfd_audio_stream *s) {
     return s->status.codec_end && (!s->linked || s->final_record);
 }
 
+/* Called after successful START. Leave another service opportunity before
+   a half-ring expires, even for small rings or a missing VBlank. */
+uint32_t sfd_audio_poll_period_ms(const struct kosdec_sfd_audio_stream *s) {
+    uint32_t frames = s->ring / 4u;
+    /* Allow for partial ADX groups at chunk boundaries. */
+    const uint32_t budget = SFD_AUDIO_CHECK_GROUPS * ADX_GROUP_FRAMES / 2u;
+    if(frames > budget)
+        frames = budget;
+    uint32_t period = frames * 1000u / s->sample_rate;
+    return period ? period : 1;
+}
+
 void sfd_audio_stream_link(struct kosdec_sfd_audio_stream *s, bool read_ahead) {
     s->linked = true;
     s->read_ahead = read_ahead;

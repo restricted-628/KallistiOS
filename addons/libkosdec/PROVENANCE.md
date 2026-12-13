@@ -9,3 +9,12 @@ SH4ZAM is an independent pinned dependency with its own license.
 libSFD uses native MPEG-1 picture decoding and the format codewords from
 ISO/IEC 11172-2, Annex B. libAHX and libMP2 use synthesis tables generated
 from ISO/IEC 11172-3, Annex B.
+
+libTM2X and libDuck are independent implementations. Format and test references:
+[TrueMotion 2X notes](https://codecs.multimedia.cx/2019/04/),
+[NihAV decoder and frame checksums](https://git.nihav.org/?p=nihav.git;a=blob;f=nihav-duck/src/codecs/truemotion2x.rs),
+[AVI RIFF](https://learn.microsoft.com/en-us/windows/win32/directshow/avi-riff-file-reference),
+[Duck DK3](https://wiki.multimedia.cx/index.php/Duck_DK3_IMA_ADPCM)
+and [Duck DK4](https://wiki.multimedia.cx/index.php/Duck_DK4_IMA_ADPCM).
+FFmpeg was used for independent DK3, DK4 and PCM16 comparisons. Only synthetic
+fixtures are included; no third-party decoder or media is linked or shipped.

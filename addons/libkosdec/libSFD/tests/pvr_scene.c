@@ -1821,8 +1821,12 @@ void sfd_test_managed_playback(const uint8_t *source, size_t source_bytes,
     if(full_alpha)
         assert(mask.width == 256 && mask.height == 256);
     else {
+        /* The mock also fits larger profiles. Only the selected matte is
+           uploaded; the unused storage must retain its initial zeroes. */
+        size_t bytes = kosdec_sfd_pvr_matte_bytes(IMAGE_WIDTH, IMAGE_HEIGHT);
+        assert(bytes == 512u * 512u);
         for(size_t i = 0; i < sizeof(vram.mask); ++i)
-            assert(vram.mask[i] == 0x5a);
+            assert(vram.mask[i] == (i < bytes ? 0x5a : 0));
     }
     mock.stop_timeout = true;
     assert(kosdec_sfd_pvr_playback_destroy(owner, 2000) == ETIMEDOUT && mock.stops == stops + 1);

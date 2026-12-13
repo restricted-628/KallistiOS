@@ -155,7 +155,19 @@ struct kosdec_adx_joint_read_result kosdec_sfd_audio_read(struct kosdec_sfd_audi
         return (struct kosdec_adx_joint_read_result) {
             .status = KOSDEC_ADX_BAD_ARGUMENT, .joint_status = KOSDEC_ADX_JOINT_BAD_ARGUMENT
         };
+    uint64_t before = a->reader.consumed_bytes;
     struct kosdec_adx_joint_read_result result = kosdec_adx_joint_reader_read(&a->reader, pcm, frames);
+    /* A group may straddle adjacent joint chunks. Consuming the first
+       fragment isn't an input stall if the next one is already buffered. */
+    if(result.status == KOSDEC_ADX_NEED_INPUT && !result.frames &&
+       a->reader.consumed_bytes != before) {
+        struct kosdec_adx_joint_info info;
+        result.joint_status = kosdec_adx_joint_query(&a->joint, &info);
+        if(result.joint_status != KOSDEC_ADX_JOINT_OK)
+            result.status = KOSDEC_ADX_IO_ERROR;
+        else if(info.available[KOSDEC_ADX_JOINT_DATA])
+            result.status = KOSDEC_ADX_MORE;
+    }
     if(result.status >= KOSDEC_ADX_DONE && result.status != KOSDEC_ADX_BAD_ARGUMENT)
         a->terminal = result.status;
     return result;

@@ -266,6 +266,13 @@ tail/silence. Explicit stop joins CPU users and retains sound allocations. It do
 not use a guessed tail delay, claim audible completion, or reclaim sound RAM.
 The example leaves output rate unchanged and does not exercise live-rate changes.
 
+During a long application wait, call `kosdec_adx_player_service_output`
+on the sound owner between full passes. It services queued PCM without
+advancing the title or scheduling file reads. Service output before live
+gain/pan changes; defer the change on `EAGAIN`. This is not an interrupt
+handler. Keep calling the full player or compatibility server for prefill,
+transport, source completion and recovery.
+
 The host `file_player` regression runs the real file/stream/sequence/service/player
 composition with a pthread producer and modeled output sink. Mono/stereo,
 22.05/44.1 kHz, short reads/retries, once/loop/repeat, release, seek/rebind, source
