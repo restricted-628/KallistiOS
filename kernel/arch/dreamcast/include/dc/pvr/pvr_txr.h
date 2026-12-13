@@ -666,6 +666,7 @@ int pvr_txr_surface_upload_codebook(const pvr_txr_surface_t *surface,
     The byte count must equal the complete encoded surface size, including a VQ
     codebook and mip padding where present. If the surface is a render target,
     wait for its render ticket to reach PVR_RENDER_STAGE_COMPLETE first.
+    For optional asynchronous Holly DMA see <dc/pvr/pvr_readback.h>.
 
     \return 0 on success, or -1 with errno set.
 */

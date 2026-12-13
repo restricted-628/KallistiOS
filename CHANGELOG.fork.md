@@ -8,6 +8,14 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-12 — Opt-in Holly texture readback
+
+- Add [Holly PVR-DMA readback](doc/pvr-readback.md) for completed render
+  targets and movable textures. Keep channel-2 uploads and CPU readback
+  as before. CPU compaction can move other textures during readback.
+  The two DMA paths are serialized, not run concurrently.
+  Hardware comparison targets are provided; console validation is pending.
+
 ## 2026-12-12 — SH4DER and KOSMOS Maths
 
 - Advance SH4DER to `2e128b0a` and KOSMOS Maths to `3e2b2d96`. Expose

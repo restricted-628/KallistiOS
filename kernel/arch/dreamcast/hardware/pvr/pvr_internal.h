@@ -197,6 +197,7 @@ typedef struct {
     int     render_busy;                // >0 if a render is in progress
     int     render_completed;           // >1 if a render has recently finished
     bool    scene_active;               // Scene accepts list data until finish
+    bool    readback_busy;              // Holly owns the maintenance interval
     uint32_t status_sequence;           // Software-visible pipeline transitions
     pvr_fault_status_t fault_status;    // Persistent interrupt fault record
 
@@ -362,6 +363,7 @@ void pvr_event_dispatch(pvr_event_t event, uint32_t detail);
 
 /* Completion observations consumed by checked texture requests. */
 size_t pvr_dma_completion_remaining(void);
+bool pvr_dma_ch2_idle(void);
 uint32_t pvr_dma_completion_detail(void);
 
 /* Complete or cancel the optional per-use texture request object. */

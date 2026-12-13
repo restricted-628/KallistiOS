@@ -363,7 +363,7 @@ int pvr_shutdown(void) {
 
     {
         irq_disable_scoped();
-        if(pvr_flush_borrowed()) {
+        if(pvr_state.readback_busy || pvr_flush_borrowed()) {
             errno = EBUSY;
             return -1;
         }

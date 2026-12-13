@@ -51,6 +51,9 @@ new standing policy from an implementation convenience.
 
 ## Fork policy and dependencies
 
+- Use the KallistiOS Handbook for Dreamcast hardware rules. Use versioned
+  SDKs to check implementation behavior, not as the hardware specification.
+
 - Files containing adaptations of Daniel Fairchild's upstream PVR PRs must
   carry his copyright notice at the top, alongside existing notices.
   Attribute the adapted portion; API use alone is not a derivation.

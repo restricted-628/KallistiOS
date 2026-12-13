@@ -1,6 +1,9 @@
 /* A mirrored scene captured and sampled by Compact without vendor GPU calls.
    Run as an ELF; serial PASS checks both renders, not just the math. */
 #include <kos.h>
+#ifdef TEST_HOLLY_READBACK
+#include <dc/pvr/pvr_readback.h>
+#endif
 #include <sh4der/sh4der_guard.h>
 #include <sh4der_kos_geometry.h>
 #include <sh4der_kos_world.h>
@@ -15,6 +18,29 @@
         }                                                                                          \
     } while(0)
 enum { W = 64, H = 64 };
+#ifdef TEST_HOLLY_READBACK
+static int compare_readback(const pvr_txr_surface_t *surface, const pvr_render_ticket_t *ticket) {
+    static _Alignas(32) uint16_t cpu[W * H], dma[W * H];
+    pvr_readback_id_t id;
+    int result;
+    /* Poison cached lines. Never consult or recycle them on a timeout. */
+    memset(dma, 0x5a, sizeof(dma));
+    CHECK(pvr_readback_begin(surface, ticket, dma, sizeof(dma), &id) == 0);
+    uint64_t deadline = timer_ms_gettime64() + 1000;
+    while((result = pvr_readback_poll(id)) == 0) {
+        if(deadline && timer_ms_gettime64() >= deadline) {
+            puts("HOLLY DMA overdue; retaining RAM and VRAM until retirement");
+            deadline = 0;
+        }
+        thd_pass();
+    }
+    CHECK(result == 1);
+    CHECK(pvr_txr_surface_readback(surface, cpu, sizeof(cpu)) == 0);
+    CHECK(!memcmp(cpu, dma, sizeof(cpu)));
+    puts("HOLLY DMA RTT byte comparison PASS");
+    return 0;
+}
+#endif
 static const float receiver[4][3] = {{-3, -3, 0}, {-3, 3, 0}, {3, -3, 0}, {3, 3, 0}};
 static const uint16_t polys[] = {PVR_CHUNK_STRIP_INDEX, 6, 1, 4, 0, 1, 2, 3, 0xff};
 static uint32_t words[15] = {PVR_CHUNK_VERTEX_XYZ | (13u << 16), 4u << 16};
@@ -213,6 +239,9 @@ int main(void) {
     CHECK(pvr_render_ticket_wait(&reader, PVR_RENDER_STAGE_COMPLETE, 1000) == 0);
     sh4der_kos_frame_id_t id;
     CHECK(sh4der_kos_frame_read(&readback, &reader, 2, pixels, NULL, 4800, &id) == 0);
+#ifdef TEST_HOLLY_READBACK
+    CHECK(compare_readback(&dst, &reader) == 0);
+#endif
     unsigned red = 0, green = 0;
     for(unsigned i = 0; i < 4800; ++i) {
         red += (pixels[i] >> 11) > 4 && !(pixels[i] & 0x07ff);
@@ -235,6 +264,9 @@ int main(void) {
     CHECK(pvr_render_ticket_wait(&reader, PVR_RENDER_STAGE_COMPLETE, 1000) == 0);
     CHECK(sh4der_kos_frame_read(&readback, &reader, 2, pixels, NULL, 4800, &id) == 0);
     CHECK(pixels[30 * 80 + 40] == 0x07e0 && pixels[0] == 0);
+#ifdef TEST_HOLLY_READBACK
+    CHECK(compare_readback(&dst, &reader) == 0);
+#endif
     printf("WORLD guarded water kept=2 dropped=2 center=%04x\n", pixels[30 * 80 + 40]);
     sh4der_kos_trail_invalidate(&capture);
     CHECK(sh4der_kos_mirror_header(&draw.header, &capture, capture.id, dest, false) == -1);

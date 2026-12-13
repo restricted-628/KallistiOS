@@ -13,8 +13,13 @@ all: $(TARGET)
 
 include $(KOS_BASE)/Makefile.rules
 
+.PHONY: readback
+readback: heap-readback.elf
+heap-readback.elf: texture_compaction.c $(KOS_BASE)/lib/$(KOS_ARCH)/libkallisti.a
+	kos-cc -DTEST_HOLLY_READBACK -o $@ texture_compaction.c
+
 clean:
-	-rm -f $(TARGET) $(OBJS)
+	-rm -f $(TARGET) $(OBJS) heap-readback.elf
 
 $(TARGET): $(OBJS) $(KOS_BASE)/lib/$(KOS_ARCH)/libkallisti.a
 	kos-cc -o $(TARGET) $(OBJS)

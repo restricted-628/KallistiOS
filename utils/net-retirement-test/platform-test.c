@@ -158,6 +158,8 @@ void hardware_shutdown(void);
 void hardware_shutdown_after_spu_retired(void);
 void arch_wave_shutdown_wait(int error) __noreturn;
 static void arch_shutdown_wait(const char *message) __noreturn;
+static int (*pvr_readback_stop_admission)(void);
+static int readback_busy(void) { errno = EBUSY; return -1; }
 #include "platform.inc"
 #include "hardware.inc"
 
@@ -185,6 +187,7 @@ static void platform_libc_terminate(int code) {
 #undef exit
 
 static void reset(void) {
+    pvr_readback_stop_admission=NULL;
     mask=0;in_irq=false;current=&main_thread;net_shutdown_runtime_live=true;destructive=0;
     worker_thread.state=STATE_RUNNING;
     serial_calls=sleeps=cpu_sleeps=net_checks=bba_checks=0;serial_result=1;
@@ -213,6 +216,10 @@ static void check_wave_platform(void) {
         arch_shutdown, arch_auto_shutdown, hardware_shutdown, exit_with_callbacks
     };
     for(unsigned i=0;i<sizeof(entries)/sizeof(entries[0]);++i) {
+        reset();
+        pvr_readback_stop_admission = readback_busy;
+        if(!setjmp(terminal)) entries[i]();
+        CHECK(!destructive && !net_checks && sleeps == 1);
         for(unsigned writing=0;writing<2;++writing) {
             reset();
             idle_reservations = !writing;

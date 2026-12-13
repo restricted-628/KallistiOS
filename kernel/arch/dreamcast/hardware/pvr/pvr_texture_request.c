@@ -238,14 +238,15 @@ static int start_request(const pvr_txr_surface_t *surface, size_t offset,
        stale or extremely fast YUV interrupt cannot observe a half-admitted
        request, and the DMA callback cannot beat output publication. */
     irq_state = irq_disable();
-    if(!pvr_state.valid || active_request) {
+    if(!pvr_state.valid || active_request || pvr_state.readback_busy) {
         bool unavailable = !pvr_state.valid;
+        bool reading = pvr_state.readback_busy;
 
         irq_restore(irq_state);
         sem_signal((semaphore_t *)&pvr_state.dma_lock);
         request->magic = 0;
         free(request);
-        errno = unavailable ? ENODEV : EIO;
+        errno = unavailable ? ENODEV : reading ? EBUSY : EIO;
         return -1;
     }
 

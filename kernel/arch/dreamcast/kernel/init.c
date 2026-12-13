@@ -198,6 +198,10 @@ void arch_shutdown_prepare(void) {
     if(arch_shutdown_require_main_thread() < 0 || snd_mem_reconfigure_begin() < 0)
         arch_wave_shutdown_wait(errno);
 
+    /* Close before destructors or exit callbacks can free the destination. */
+    if(pvr_readback_stop_admission && pvr_readback_stop_admission() < 0)
+        arch_shutdown_wait("KOS: unretired PVR readback; resources retained.\r\n");
+
     platform_shutdown_owner = thd_get_current();
 }
 

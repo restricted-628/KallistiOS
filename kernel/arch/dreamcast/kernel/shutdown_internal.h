@@ -8,6 +8,8 @@
 void arch_shutdown_prepare(void);
 bool arch_shutdown_owns_wave_gate(void);
 int arch_shutdown_require_main_thread(void);
+/* Only resolved for applications using the optional Holly readback owner. */
+extern int pvr_readback_stop_admission(void) __attribute__((weak));
 void arch_wave_shutdown_wait(int error) __attribute__((noreturn));
 
 /* Early stock boot already excludes runtime admission. */

@@ -125,6 +125,8 @@ static void hardware_shutdown_common(bool spu_retired) {
         arch_wave_shutdown_wait(errno);
     if(hardware_shutdown_active)
         arch_wave_shutdown_wait(EALREADY);
+    if(standalone && pvr_readback_stop_admission && pvr_readback_stop_admission() < 0)
+        arch_wave_shutdown_wait(errno);
     hardware_shutdown_active = true;
 
     if(arch_net_shutdown_preflight() < 0)

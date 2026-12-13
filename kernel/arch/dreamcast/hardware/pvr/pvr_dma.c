@@ -143,7 +143,7 @@ int pvr_dma_transfer(const void *src, uintptr_t dest, size_t count,
     irq_disable_scoped();
 
     /* Make sure we're not already DMA'ing */
-    if(dma_irq_pending || pvr_dma[PVR_DST] != 0 ||
+    if(pvr_state.readback_busy || !pvr_dma_ch2_idle() ||
        pvr_flush_blocks_transfer(callback)) {
         dbglog(DBG_ERROR, "pvr_dma: Previous DMA has not finished\n");
         errno = EINPROGRESS;
@@ -188,8 +188,12 @@ int pvr_dma_yuv_conv(const void *src, size_t count, bool block,
     return pvr_dma_transfer(src, (uintptr_t)0, count, PVR_DMA_YUV, block, callback, cbdata);
 }
 
+bool pvr_dma_ch2_idle(void) {
+    return !dma_irq_pending && pvr_dma[PVR_DST] == 0;
+}
+
 bool pvr_dma_ready(void) {
-    return pvr_dma[PVR_DST] == 0;
+    return !pvr_state.readback_busy && pvr_dma[PVR_DST] == 0;
 }
 
 size_t pvr_dma_completion_remaining(void) {

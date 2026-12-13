@@ -385,6 +385,16 @@ static int begin_scene(void) {
         }
     }
 
+    /* Reserve against a readback after any wait, before changing banks. */
+    {
+        irq_disable_scoped();
+        if(pvr_state.readback_busy || pvr_state.scene_active) {
+            errno = EBUSY;
+            return -1;
+        }
+        pvr_state.scene_active = true;
+    }
+
     ++pvr_state.next_render_id;
 
     if(pvr_state.next_render_id == PVR_RENDER_ID_INVALID)
@@ -406,7 +416,6 @@ static int begin_scene(void) {
                              (uint32_t)vid_mode->height);
     set_next_default_background((uint32_t)vid_mode->width,
                                 (uint32_t)vid_mode->height);
-    pvr_state.scene_active = true;
     pvr_state.ta_checked_ready = 0;
     pvr_state.lists_closed = 0;
 

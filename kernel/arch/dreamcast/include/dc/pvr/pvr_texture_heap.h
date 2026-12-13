@@ -14,7 +14,7 @@ typedef struct pvr_texture_heap_slot {
     uint64_t generation;
     pvr_render_ticket_t ticket;
     pvr_txr_request_t *upload;
-    bool fixed, ready, pinned;
+    bool fixed, ready, pinned, reading;
 } pvr_texture_heap_slot_t;
 
 typedef struct pvr_texture_heap {

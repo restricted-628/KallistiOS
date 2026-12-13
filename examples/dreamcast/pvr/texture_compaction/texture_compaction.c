@@ -2,6 +2,9 @@
    independent fixed-size allocation as the render target. */
 #include <kos.h>
 #include <dc/pvr/pvr_texture_heap.h>
+#ifdef TEST_HOLLY_READBACK
+#include <dc/pvr/pvr_readback.h>
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +23,29 @@ static pvr_texture_heap_slot_t slots[5];
 static pvr_texture_handle_t textures[COUNT];
 static pvr_txr_surface_t target;
 static pvr_ptr_t sample_base[COUNT];
+
+#ifdef TEST_HOLLY_READBACK
+static alignas(32) uint8_t result[sizeof(encoded)];
+static pvr_readback_id_t read_id;
+
+static void start_compare(unsigned i, size_t n) {
+    const pvr_txr_surface_t *view;
+    CHECK(n <= sizeof(result));
+    CHECK(pvr_texture_heap_pin(&heap, textures[i], &view) == 0);
+    CHECK(pvr_txr_surface_readback(view, encoded, n) == 0);
+    CHECK(pvr_texture_heap_discard(&heap, textures[i]) == 0);
+    memset(result, 0xa5, n);
+    CHECK(pvr_texture_heap_readback_begin(&heap, textures[i], result, n, &read_id) == 0);
+    CHECK(pvr_texture_heap_free(&heap, textures[i]) < 0 && errno == EBUSY);
+}
+
+static void finish_compare(size_t n) {
+    int status;
+    while((status = pvr_readback_poll(read_id)) == 0)
+        thd_pass();
+    CHECK(status == 1 && !memcmp(result, encoded, n));
+}
+#endif
 
 static void draw(unsigned i, bool relocated) {
     const pvr_txr_surface_t *s;
@@ -114,7 +140,17 @@ int main(void) {
     CHECK(pvr_texture_heap_free(&heap, hole) == 0);
     CHECK(pvr_texture_heap_alloc(&heap, &big, false, &large) < 0 && errno == ENOSPC);
     pvr_texture_move_t move;
+#ifdef TEST_HOLLY_READBACK
+    /* Keep the twiddled texture pinned while both VQ textures move. */
+    start_compare(2, layout[2].byte_size);
+#endif
     for(unsigned i = 0; i < COUNT; ++i) {
+#ifdef TEST_HOLLY_READBACK
+        if(i == 2) {
+            CHECK(pvr_texture_heap_compact_step(&heap, &move) == 0);
+            finish_compare(layout[2].byte_size);
+        }
+#endif
         CHECK(pvr_texture_heap_compact_step(&heap, &move) == 1);
         CHECK(move.before.generation == textures[i].generation);
         const pvr_txr_surface_t *stale;
@@ -126,6 +162,13 @@ int main(void) {
     CHECK(pvr_texture_heap_upload(&heap, large, encoded, sizeof(encoded), false) == 0);
     capture(true);
     CHECK(!memcmp(reference, image, sizeof(image)));
+#ifdef TEST_HOLLY_READBACK
+    for(unsigned i = 0; i < COUNT; ++i) {
+        start_compare(i, layout[i].byte_size);
+        finish_compare(layout[i].byte_size);
+    }
+    puts("HOLLY DMA relocated full VQ, compact VQ and twiddled texture PASS");
+#endif
     for(unsigned i = 0; i < COUNT; ++i)
         CHECK(pvr_texture_heap_free(&heap, textures[i]) == 0);
     CHECK(pvr_texture_heap_free(&heap, large) == 0);

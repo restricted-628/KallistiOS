@@ -140,6 +140,8 @@ int pvr_texture_heap_track(pvr_texture_heap_t *heap, pvr_texture_handle_t handle
     pvr_texture_heap_slot_t *s = lookup(heap, handle);
     if(!s)
         return -1;
+    if(s->reading)
+        return fail(EBUSY);
     if(!ticket || !ticket->id || !s->pinned || s->ticket.id)
         return fail(EINVAL);
     s->ticket = *ticket;
@@ -150,7 +152,7 @@ int pvr_texture_heap_discard(pvr_texture_heap_t *heap, pvr_texture_handle_t hand
     pvr_texture_heap_slot_t *s = lookup(heap, handle);
     if(!s)
         return -1;
-    if(!s->pinned || s->ticket.id)
+    if(!s->pinned || s->ticket.id || s->reading)
         return fail(EBUSY);
     s->pinned = false;
     return 0;

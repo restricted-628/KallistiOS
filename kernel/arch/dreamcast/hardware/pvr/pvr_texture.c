@@ -317,6 +317,11 @@ int pvr_txr_surface_upload_part(const pvr_txr_surface_t *surface,
 
     destination = (uint8_t *)surface->vram + offset;
 
+    if(pvr_state.readback_busy) {
+        errno = EBUSY;
+        return -1;
+    }
+
     if(transfer == PVR_TXR_TRANSFER_CPU) {
         memcpy(destination, src, byte_size);
         return 0;

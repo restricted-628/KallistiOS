@@ -170,11 +170,14 @@ static void fragmented(void) {
     printf("256 KiB: 16 KiB denied then admitted, %d moves, 16 retained payloads match\n", count);
 }
 
+#include "readback-test.h"
+
 int main(void) {
     for(size_t i = 0; i < sizeof(input); ++i)
         input[i] = (unsigned char)(i * 17 + i / 57);
     check_vq(256);
     check_vq(16);
     fragmented();
+    check_readback();
     puts("PASS full/compact VQ, copy failure, stale handle, fixed, render and upload custody");
 }
