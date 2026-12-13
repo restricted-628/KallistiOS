@@ -70,9 +70,22 @@ enum kosdec_duck_result kosdec_dk4_decode(const void *block, size_t bytes,
     }
     for(unsigned i = 0; i < channels; ++i)
         *pcm++ = ch[i].sample;
-    for(size_t i = channels*4; i < bytes; ++i, ++p) {
-        *pcm++ = expand(&ch[0], *p >> 4);
-        *pcm++ = expand(&ch[channels-1], *p & 15);
+    /* Stereo updates independent predictors. Mono feeds the high
+       nibble's sample and index into the low nibble. */
+    const uint8_t *end = (const uint8_t *)block + bytes;
+    if(channels == 2) {
+        for(; p < end; ++p) {
+            unsigned code = *p;
+            *pcm++ = expand(&ch[0], code >> 4);
+            *pcm++ = expand(&ch[1], code & 15);
+        }
+    }
+    else {
+        for(; p < end; ++p) {
+            unsigned code = *p;
+            *pcm++ = expand(&ch[0], code >> 4);
+            *pcm++ = expand(&ch[0], code & 15);
+        }
     }
     *written = frames;
     return KOSDEC_DUCK_OK;

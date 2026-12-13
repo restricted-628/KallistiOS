@@ -2,10 +2,13 @@
 SH_CC ?= kos-cc
 SH_AR ?= sh-elf-ar
 HOST_CC ?= cc
-# Fold the two interleaved DK3 groups together. Keep explicit overrides.
+BUILD ?= .build
+# The table-based predictor favors -O2 for stereo DK4. Preserve overrides.
+ifeq ($(origin SH_CFLAGS),undefined)
+$(BUILD)/sh4/duck.o: private SH_CFLAGS := -O2
+endif
 SH_CFLAGS ?= -O3
 HOST_CFLAGS ?= -O2
-BUILD ?= .build
 PREFIX ?= $(KOS_BASE)/addons
 FLAGS = -std=gnu17 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fno-lto -Iinclude
 HEADER = include/kosdec/duck.h

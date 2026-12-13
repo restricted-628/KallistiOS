@@ -1,9 +1,37 @@
 /* Copyright (C) 2026 Joseph Black */
 #include <kosdec/duck.h>
+#include "../src/quantizer.h"
 #include <stdio.h>
 #include <string.h>
 
 #define CHECK(x) do { if(!(x)) return __LINE__; } while(0)
+
+/* Compare each table entry and both signs against the IMA arithmetic,
+   including the two samples immediately around each clipping point. */
+static int predictor(void) {
+    for(int i = 0; i <= 88; ++i) {
+        for(int code = 0; code < 16; ++code) {
+            int mag = code & 7;
+            int delta = (2*mag + 1) * scale[i] / 8;
+            if(code & 8)
+                delta = -delta;
+            int index = i + (mag < 4 ? -1 : 2*mag - 6);
+            int limit = (delta < 0 ? -32768 : 32767) - delta;
+            int samples[] = {-32768, 0, 32767, limit-1, limit, limit+1};
+            for(unsigned j = 0; j < sizeof(samples)/sizeof(samples[0]); ++j) {
+                int value = samples[j];
+                if(value < -32768 || value > 32767)
+                    continue;
+                channel_t ch = {value, i};
+                int next = value + delta;
+                next = next < -32768 ? -32768 : next > 32767 ? 32767 : next;
+                CHECK(expand(&ch, code) == next && ch.sample == next);
+                CHECK(ch.index == (index < 0 ? 0 : index > 88 ? 88 : index));
+            }
+        }
+    }
+    return 0;
+}
 
 static int audio(void) {
     uint8_t block[18] = {0};
@@ -52,7 +80,9 @@ static int audio(void) {
 
 
 int main(void) {
-    int rc = audio();
+    int rc = predictor();
+    if(!rc)
+        rc = audio();
     if(rc)
         printf("failed line %d\n", rc);
     else

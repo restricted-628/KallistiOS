@@ -32,8 +32,8 @@ make sanitize
 make install PREFIX=/path/to/isolated/addons
 ```
 
-SH-4 builds default to `-O2`. GCC builds libDuck and the MPEG picture decoder at `-O3`
-and enables at most two-way loop unrolling in the ADX predictor. An explicit
+SH-4 builds default to `-O2`. GCC builds the MPEG and TM2X picture decoders
+at `-O3` and enables at most two-way loop unrolling in the ADX predictor. An explicit
 `SH_CFLAGS` replaces these optimization defaults. Keep strict floating-point
 options, including disabled contraction; ADX requests FMAC explicitly.
 Use a fresh build directory when comparing flags. For example, to omit

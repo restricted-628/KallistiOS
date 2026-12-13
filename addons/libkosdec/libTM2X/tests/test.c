@@ -115,6 +115,39 @@ static int paired_rows(void) {
     return 0;
 }
 
+/* Two previous-picture blocks share dy=-1. The top reference is a
+   single neutral block, not a full-width row from the reference plane. */
+static int neutral_run(void) {
+    alignas(8) uint8_t planes[2][256];
+    const uint8_t *out;
+    CHECK(!kosdec_tm2x_init(&c, 16, 8, planes[0], planes[1], 256));
+    for(unsigned inter = 0; inter <= 1; ++inter) {
+        used = 0;
+        uint8_t key[] = {0,0,0,10, 0,0,0,0, 1,2,1,1,2,1};
+        uint8_t motion[] = {0,0,0,6, 0,2,0,1, 0,0};
+        if(inter)
+            record(6, motion, sizeof(motion));
+        else
+            record(6, key, sizeof(key));
+        record(21, (uint8_t[18]){0,8,0,16,1,25,0,0,inter ? 2 : 0}, 18);
+        record(9, (uint8_t[]){8,2,1}, 3);
+        record(2, (uint8_t[]){0,3,0,0,0,7,0,8}, 8);
+        record(2, (uint8_t[]){1,3,0,0,0,1,255,255}, 8);
+        record(11, (uint8_t[]){inter ? 0 : 12,0,1,0}, 4);
+        uint8_t book[520] = {8,0,0,2,0,1,0,1};
+        for(unsigned i = 0; i < 256; ++i) {
+            book[8+2*i] = 1;
+            book[9+2*i] = i;
+        }
+        record(10, book, sizeof(book));
+        CHECK(!kosdec_tm2x_decode(&c, buf, used, &out));
+    }
+    for(unsigned j = 0; j < 32; ++j)
+        CHECK(out[j] == 128);
+    CHECK(!memcmp(out + 32, planes[0], 224));
+    return 0;
+}
+
 static int video(void) {
     const uint8_t *out;
     CHECK(!kosdec_tm2x_bytes(0, 8) && !kosdec_tm2x_bytes(7, 8));
@@ -572,7 +605,9 @@ static int split_audio(void) {
 }
 
 int main(void) {
-    int rc = paired_rows();
+    int rc = neutral_run();
+    if(!rc)
+        rc = paired_rows();
     if(!rc)
         rc = video();
     if(!rc)

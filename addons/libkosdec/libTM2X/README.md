@@ -66,9 +66,13 @@ After player close, including on skip or failure, poll
 `kosdec_tm2x_disc_close(&disc)` until zero **before** closing the descriptor
 or recycling the cache. The core decoder and libDuck do not link the disc driver.
 
-The SH-4 decoder combines consecutive equal-motion previous-picture blocks
-within one tile row. It uses the pinned SH4ZAM copy API on aligned spans and
-preserves the byte-safe path for unaligned pictures. It does not borrow XMTRX.
+The decoder groups previous-picture copies within each tile row. It also
+groups plain subsampled blocks on repeated rows when they share the same
+reference surface, displacement and vertical period. Contoured blocks stay
+separate. On SH-4, single blocks use a fixed 16-byte copy and longer aligned
+runs use the pinned SH4ZAM copy API. Unaligned pictures and odd pitches
+remain supported. The decoder does not borrow XMTRX. The SH-4 build uses
+`-O3` for `tm2x.o` and `-O2` for the remaining units unless you set `SH_CFLAGS`.
 
 ## Picture size is not screen size
 

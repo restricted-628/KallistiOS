@@ -5,9 +5,13 @@ HOST_CC ?= cc
 DUCK_ROOT ?= ../libDuck
 AFS_ROOT ?= ../libAFS
 SHZ_ROOT ?= ../../libsh4zam/upstream
+BUILD ?= .build
+# Tune only picture reconstruction. Explicit SH_CFLAGS still win.
+ifeq ($(origin SH_CFLAGS),undefined)
+$(BUILD)/sh4/tm2x.o: private SH_CFLAGS := -O3
+endif
 SH_CFLAGS ?= -O2
 HOST_CFLAGS ?= -O2
-BUILD ?= .build
 PREFIX ?= $(KOS_BASE)/addons
 FLAGS = -std=gnu17 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fno-lto \
     -Iinclude -I$(DUCK_ROOT)/include -I$(AFS_ROOT)/include

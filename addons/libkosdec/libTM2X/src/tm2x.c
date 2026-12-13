@@ -247,12 +247,11 @@ static const grid_t grid[25] = {
     {1,1,8,8}, {2,2,8,8}, {4,4,4,4}, {4,4,8,8}, {8,8,8,8}
 };
 
-static int headers(picture_t *f, unsigned x, unsigned y, unsigned n) {
+static int headers(picture_t *f, unsigned x, unsigned y, unsigned n, int top) {
     kosdec_tm2x_t *c = f->ctx;
     int dx = 0, dy = -1;
     int right = (int)(x + n*8);
-    int top = (int)(y / (8*f->rows) * (8*f->rows));
-    unsigned prior = 0, run = 0;
+    unsigned prior = 0, run = 0, period = 0;
     for(unsigned i = 0; i < n; i++, x += 8) {
         unsigned k = token(f), kind = token(f);
         if(k >= 25 || f->mode[k] == 255 || kind > 2)
@@ -269,20 +268,26 @@ static int headers(picture_t *f, unsigned x, unsigned y, unsigned n) {
            sy + 8 > (int)c->height || (!prior && dy >= 0) ||
            (prior && !f->inter) || (!prior && sy + 8 > top && sx + 8 > right))
             return BAD;
-        c->blocks[i].mode = f->mode[k];
+        unsigned mode = f->mode[k];
+        c->blocks[i].mode = mode;
         c->blocks[i].previous = prior;
         c->blocks[i].dx = dx;
         c->blocks[i].dy = dy;
-        /* Only the previous picture is fully available. Do not fold
-           intra-picture copies or cross a tile row. */
-        if(prior && !f->mode[k]) {
-            if(!run || dx != c->blocks[i-1].dx || dy != c->blocks[i-1].dy)
+        /* A mode-zero reference can copy every row. Plain subsampled
+           modes copy only between coded rows of the same period. */
+        unsigned step = 0;
+        if(!mode)
+            step = prior;
+        else if(mode < 22 && grid[mode].yr > 1)
+            step = grid[mode].yr;
+        if(step) {
+            if(!i || step != period || prior != c->blocks[i-1].previous ||
+               dx != c->blocks[i-1].dx || dy != c->blocks[i-1].dy)
                 run = 0;
             c->blocks[i-run].copies = run + 1;
             ++run;
         }
-        else
-            run = 0;
+        period = step;
     }
     return OK;
 }
@@ -314,16 +319,14 @@ static int line(picture_t *f, unsigned i, unsigned row, uint8_t *out,
     if(!chroma)
         acc[0] = acc[2] = 0;
     if(ystep) {
+        /* Only contours remain here. Plain repeats were copied as a run. */
         copy_row(out, src);
-        acc[1] = 0;
-        if(m >= 22) {
-            for(unsigned x = 0; x < 8; x += g.ys) {
-                unsigned v = c->blocks[i].vertical[x != 0];
-                const int16_t *s = c->shape[g.ys == 8][v];
-                acc[1] = s[ystep] - s[ystep - 1];
-                for(unsigned j = x; j < x + g.ys; ++j)
-                    out[2*j+1] += acc[1];
-            }
+        for(unsigned x = 0; x < 8; x += g.ys) {
+            unsigned v = c->blocks[i].vertical[x != 0];
+            const int16_t *s = c->shape[g.ys == 8][v];
+            acc[1] = s[ystep] - s[ystep - 1];
+            for(unsigned j = x; j < x + g.ys; ++j)
+                out[2*j+1] += acc[1];
         }
         return OK;
     }
@@ -348,13 +351,23 @@ static int line(picture_t *f, unsigned i, unsigned row, uint8_t *out,
             acc[1] += f->table[0][code];
             uint32_t y = (uint8_t)(src[2*x+1] + acc[1]);
             uint32_t yy = (y << 8) | (y << 24);
-            for(unsigned j = x; j < x + g.ys; j += 2) {
-                if(!chroma) {
-                    memcpy(&uv, __builtin_assume_aligned(src + 2*j, 4), 4);
-                    uv &= 0x00ff00ff;
-                }
+            if(chroma) {
                 uint32_t pair = uv | yy;
-                memcpy(__builtin_assume_aligned(out + 2*j, 4), &pair, 4);
+                uint8_t *p = __builtin_assume_aligned(out + 2*x, 4);
+                memcpy(p, &pair, 4);
+                if(g.ys >= 4)
+                    memcpy(p+4, &pair, 4);
+                if(g.ys == 8) {
+                    memcpy(p+8, &pair, 4);
+                    memcpy(p+12, &pair, 4);
+                }
+            }
+            else {
+                for(unsigned j = x; j < x + g.ys; j += 2) {
+                    memcpy(&uv, __builtin_assume_aligned(src + 2*j, 4), 4);
+                    uint32_t pair = (uv & 0x00ff00ff) | yy;
+                    memcpy(__builtin_assume_aligned(out + 2*j, 4), &pair, 4);
+                }
             }
         }
         return OK;
@@ -397,11 +410,15 @@ static int line(picture_t *f, unsigned i, unsigned row, uint8_t *out,
     return OK;
 }
 
-/* The two history surfaces are disjoint. Misaligned caller buffers
+/* Spans read the other surface or a strictly earlier row. Misaligned buffers
    and non-default FPU modes remain valid. Never borrow XMTRX. */
 static inline void copy_span(uint8_t *dst, const uint8_t *src, unsigned bytes) {
 #ifdef __sh__
     uintptr_t alignment = (uintptr_t)dst | (uintptr_t)src;
+    if(bytes == 16) {
+        copy_row(dst, src);
+        return;
+    }
     if(!(alignment & 7) && !(__builtin_sh_get_fpscr() & (3u << 19))) {
         shz_memcpy8(dst, src, bytes);
         return;
@@ -435,7 +452,7 @@ static int reconstruct(picture_t *f, uint8_t *out,
                     blocks = 0;
                 }
                 blocks += n;
-                if(headers(f, x, y, n))
+                if(headers(f, x, y, n, top))
                     return BAD;
                 for(unsigned r = 0; r < 8; ++r) {
                     int acc[3] = {0};
@@ -446,17 +463,27 @@ static int reconstruct(picture_t *f, uint8_t *out,
                         int sy = (int)(y+r) + c->blocks[i].dy;
                         int sx = (int)(x+i*8) + c->blocks[i].dx;
                         const uint8_t *src = sy < 0 ? neutral : base + sy*stride + sx*2;
-                        if(!c->blocks[i].mode && c->blocks[i].previous) {
+                        unsigned mode = c->blocks[i].mode;
+                        /* Chroma periods are multiples of luma periods, so
+                           a plain repeat consumes no symbols for either. */
+                        if(mode ? mode < 22 && (r & (grid[mode].yr - 1)) :
+                                  c->blocks[i].previous) {
                             unsigned count = c->blocks[i].copies;
-                            copy_span(dst, src, count*16);
+                            /* neutral holds just one block. */
+                            if(sy < 0)
+                                memset(dst, 128, count * 16);
+                            else
+                                copy_span(dst, src, count * 16);
                             i += count - 1;
                             dst += (count - 1)*16;
                             if(i+1 == n)
                                 break;
+                            if(mode)
+                                acc[0] = acc[1] = acc[2] = 0;
                         }
                         else if(line(f, i, r, dst, src, acc))
                             return BAD;
-                        if(!c->blocks[i].mode) {
+                        if(!mode) {
                             const uint8_t *above = y+r ? dst-stride : neutral;
                             for(unsigned j = 0; j < 3; ++j) {
                                 unsigned at = j == 1 ? 15 : 12+j;
