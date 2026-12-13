@@ -1,5 +1,10 @@
 # Caller-owned glow regression
 
+The transfer test also runs the KOS heap and readback driver against
+controlled device boundaries. It exercises deferred starts, cancellation,
+paired publication, queued relocation and IRQ/idle retirement. The native
+glow test uses the batch API for its DMA cycle.
+
 `make test` runs real CPU preparation and packet construction with mocked PVR
 admission/compiler/upload/ticket boundaries. It checks weighted source maps,
 block means, padding, in-place temporal easing, history generation, pending

@@ -57,6 +57,49 @@ upload path. It depends on its own scene hooks. A failed queue job can
 still have an active transfer; do not treat its callback as permission
 to reuse either buffer. The adapter does not install those hooks.
 
+### Scheduling transfers
+
+Use [sh4der_kos_transfer.h](../include/sh4der_kos_transfer.h) for a FIFO
+of whole textures. The addon borrows your job array. KOS submits checked
+channel-2 uploads and [Holly readbacks](../../doc/pvr-readback.md) one at
+a time. Example for a completed render target and a prepared focus image:
+
+```c
+sh4der_kos_batch_t batch = {0};
+sh4der_kos_transfer_t jobs[] = {
+    {.kind=SH4DER_KOS_CAPTURE, .ticket=writer, .surface=&target,
+     .dst=copy, .bytes=target.byte_size, .frame=&binding, .snapshot=&id},
+    {.kind=SH4DER_KOS_UPLOAD, .ticket=last_reader, .surface=image.surface,
+     .src=blur, .bytes=sizeof(blur)}
+};
+int rc = sh4der_kos_batch_begin(&batch, jobs, 2);
+if(rc == 0) {
+    do {
+        rc = sh4der_kos_batch_poll(&batch);
+        if(batch.jobs)
+            thd_pass(); /* or do independent CPU work */
+    } while(batch.jobs);
+    /* rc == 1: both outputs valid. Otherwise check errno and batch.completed. */
+}
+```
+
+Keep the jobs, bindings, IDs and aligned payloads alive until `batch.jobs`
+is NULL. The render ticket for a capture identifies its writer; the ticket
+for an upload covers the destination's **last reader or writer**. Submit
+glow as one `SH4DER_KOS_GLOW_PAIR` job; neither map is published alone.
+Sample an existing snapshot with `sh4der_kos_frame_sample_ram`. If only
+the sparse grid is needed, keep using `sh4der_kos_frame_read` directly.
+
+Poll on the scene owner thread. Starts wait for the entire scene, not
+just a TMMP pass. Retire list flush tickets yourself. Do not begin another
+scene during a transfer. On a deadline call `sh4der_kos_batch_cancel`
+and keep polling: cancellation skips unstarted work, never aborts DMA.
+Use heap jobs for movable textures. `sh4der_kos_batch_compact` updates
+queued handles; the caller still updates its own handles and headers.
+Run `make transfers` in [sh4der_scene](../../examples/dreamcast/pvr/sh4der_scene)
+for the two-pass atlas check and `make readback` in
+[sh4der_world](../../examples/dreamcast/pvr/sh4der_world) for RTT sampling.
+
 ### Material lighting and effects
 
 For independently lit Compact material volumes, include

@@ -3,6 +3,7 @@
    Original retained sample -> glow -> upload -> halo RTT regression. */
 #include <kos.h>
 #include <sh4der_kos_glow.h>
+#include <sh4der_kos_transfer.h>
 #include <errno.h>
 #include <stdio.h>
 
@@ -61,8 +62,20 @@ int main(void) {
         CHECK(sh4der_kos_frame_read(&frame_binding,&producer,1,grid,NULL,4800,&source)==0);
         CHECK(sh4der_kos_glow_prepare(&maps,grid,4800,lut,source,NULL,0)==0);
         /* reader is the last use of the DESTINATION MAPS; producer is not. */
-        CHECK(sh4der_kos_glow_upload(&glow,&maps,cycle ? &reader : NULL,
-                                    (pvr_txr_transfer_t)cycle)==0);
+        if(cycle == PVR_TXR_TRANSFER_DMA) {
+            sh4der_kos_transfer_t job = {
+                .kind = SH4DER_KOS_GLOW_PAIR, .ticket = reader, .maps = &maps, .glow = &glow
+            };
+            sh4der_kos_batch_t batch = {0};
+            int rc;
+            CHECK(sh4der_kos_batch_begin(&batch, &job, 1) == 0);
+            while((rc = sh4der_kos_batch_poll(&batch)) == 0 || batch.jobs)
+                thd_pass();
+            CHECK(rc == 1 && glow.ready);
+        }
+        else
+            CHECK(sh4der_kos_glow_upload(&glow,&maps,cycle ? &reader : NULL,
+                                        (pvr_txr_transfer_t)cycle)==0);
         CHECK(pvr_txr_surface_readback(&small,small_copy,sizeof(small_copy))==0);
         CHECK(small_copy[0]==(cycle==1 ? 0 : 0xffff));
         CHECK(small_copy[19]==0 && small_copy[20]==0);

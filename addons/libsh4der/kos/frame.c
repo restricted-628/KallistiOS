@@ -50,6 +50,39 @@ int sh4der_kos_frame_bind(sh4der_kos_frame_binding_t *out,
     return 0;
 }
 
+static void sample_grid(const sh4der_kos_frame_binding_t *binding,
+    const volatile uint16_t *pixels, uint16_t *raw, uint16_t *dark) {
+    for(unsigned y = 0; y < SH4DER_FRAME_GRID_Y; ++y) {
+        const volatile uint16_t *row = pixels + binding->row[y];
+        const volatile uint16_t *neighbor = pixels + binding->neighbor_row[y];
+        for(unsigned x = 0; x < SH4DER_FRAME_GRID_X; ++x) {
+            unsigned i = y * SH4DER_FRAME_GRID_X + x;
+            uint16_t pixel = row[binding->x[x]];
+            raw[i] = pixel;
+            if(dark)
+                dark[i] = sh4der_frame_min565(pixel, neighbor[binding->neighbor_x[x]]);
+        }
+    }
+}
+
+int sh4der_kos_frame_sample_ram(const sh4der_kos_frame_binding_t *binding,
+    sh4der_kos_frame_id_t snapshot, const uint16_t *pixels, size_t bytes,
+    uint16_t *raw, uint16_t *dark, size_t capacity) {
+    if(!binding || !pixels || ((uintptr_t)pixels & 1u) || !raw ||
+       !snapshot.render || !snapshot.generation || snapshot.generation != binding->generation ||
+       !binding->stride || !binding->height) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(capacity < SH4DER_KOS_FRAME_SAMPLES ||
+       binding->height > bytes / sizeof(*pixels) / binding->stride) {
+        errno = ENOSPC;
+        return -1;
+    }
+    sample_grid(binding, pixels, raw, dark);
+    return 0;
+}
+
 int sh4der_kos_frame_read(const sh4der_kos_frame_binding_t *binding,
     const pvr_render_ticket_t *ticket, uint64_t generation,
     uint16_t *raw, uint16_t *dark, size_t capacity, sh4der_kos_frame_id_t *id) {
@@ -72,17 +105,7 @@ int sh4der_kos_frame_read(const sh4der_kos_frame_binding_t *binding,
         errno = EAGAIN;
         return -1;
     }
-    for(unsigned y = 0; y < SH4DER_FRAME_GRID_Y; ++y) {
-        const volatile uint16_t *row = binding->pixels + binding->row[y];
-        const volatile uint16_t *neighbor = binding->pixels + binding->neighbor_row[y];
-        for(unsigned x = 0; x < SH4DER_FRAME_GRID_X; ++x) {
-            unsigned i = y * SH4DER_FRAME_GRID_X + x;
-            uint16_t pixel = row[binding->x[x]];
-            raw[i] = pixel;
-            if(dark)
-                dark[i] = sh4der_frame_min565(pixel, neighbor[binding->neighbor_x[x]]);
-        }
-    }
+    sample_grid(binding, binding->pixels, raw, dark);
     *id = (sh4der_kos_frame_id_t){generation, ticket->id};
     return 0;
 }

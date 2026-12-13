@@ -32,6 +32,9 @@ Compact models/scenes, transforms, culling, collision, deformation, skeleton/ski
 - `addons/include/sh4der_kos_frame.h`, `addons/libsh4der/kos/frame.c` —
   retained RGB565 sampling and generation-tagged metadata;
   `utils/sh4der-frame-test` provides host and native RTT regressions.
+- `addons/include/sh4der_kos_transfer.h`, `addons/libsh4der/kos/transfer.c` —
+  caller-polled texture batches. Test with `utils/sh4der-glow-test` and the
+  `transfers` target in `examples/dreamcast/pvr/sh4der_scene`.
 - `addons/include/sh4der_kos_glow.h`, `addons/libsh4der/kos/glow.c` —
   caller-owned glow maps, uploads and halo/ray/shaft packets;
   `utils/sh4der-glow-test` covers CPU failure paths and a native RTT consumer.

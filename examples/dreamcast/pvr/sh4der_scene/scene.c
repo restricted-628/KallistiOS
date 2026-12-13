@@ -2,6 +2,10 @@
 #include <kos.h>
 #include <dc/pvr/pvr_texture_heap.h>
 #include <sh4der_kos_scene.h>
+#ifdef TEST_SH4DER_TRANSFERS
+#include <sh4der_kos_transfer.h>
+static sh4der_kos_batch_t batch;
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +21,7 @@
     } while(0)
 enum { W = 128, H = 128, N = SH4DER_IMPACT_SHEET };
 static uint16_t pixels[W * H], previous[W * H], depth[64 * 64];
-static const uint16_t atlas[N * N] = {
+static alignas(32) const uint16_t atlas[N * N] = {
 #include "atlas.inc"
 };
 static pvr_txr_surface_t target;
@@ -200,6 +204,12 @@ static void draw(bool display, bool shadow, bool effects, bool shaken) {
         CHECK(pvr_txr_surface_begin_render(&target, W, H) == 0);
     }
     ground(&projection, &frustum, shadow);
+#ifdef TEST_SH4DER_TRANSFERS
+    CHECK(pvr_scene_next_pass() == 0);
+    /* Sealing opaque geometry does not open an upload window. */
+    if(batch.jobs)
+        CHECK(sh4der_kos_batch_poll(&batch) == 0 && !batch.heap_upload);
+#endif
     if(effects) {
         const pvr_txr_surface_t *surface;
         CHECK(pvr_texture_heap_pin(&heap, texture, &surface) == 0);
@@ -232,7 +242,16 @@ int main(void) {
     vid_set_mode(DM_640x480, PM_RGB565);
     pvr_init_params_t init = {.opb_sizes = {PVR_BINSIZE_16, 0, PVR_BINSIZE_16, 0, PVR_BINSIZE_16},
                               .vertex_buf_size = 256 * 1024};
+#ifdef TEST_SH4DER_TRANSFERS
+    const pvr_pass_config_t passes[] = {
+        {.opb_sizes = {PVR_BINSIZE_16}},
+        {.opb_sizes = {0, 0, PVR_BINSIZE_16, 0, PVR_BINSIZE_16}}
+    };
+    const pvr_pass_depth_t depth_policy[] = {PVR_PASS_DEPTH_CLEAR, PVR_PASS_DEPTH_PRESERVE};
+    CHECK(pvr_init_multipass_depth(&init, passes, depth_policy, 2) == 0);
+#else
     CHECK(pvr_init(&init) == 0);
+#endif
     pvr_set_bg_color(0, 0, 0);
     CHECK(pvr_txr_surface_alloc(&target, W, H, PVR_TXR_SURFACE_RGB565, PVR_TXR_SURFACE_LINEAR, false) ==
           0);
@@ -252,15 +271,44 @@ int main(void) {
                                false) == 0);
     CHECK(pvr_texture_heap_alloc(&heap, &layout, false, &hole) == 0);
     CHECK(pvr_texture_heap_alloc(&heap, &layout, false, &texture) == 0);
+#ifdef TEST_SH4DER_TRANSFERS
+    sh4der_kos_transfer_t upload = {
+        .kind=SH4DER_KOS_HEAP_UPLOAD, .heap=&heap, .handle=texture,
+        .src=atlas, .bytes=sizeof(atlas)
+    };
+    CHECK(sh4der_kos_batch_begin(&batch, &upload, 1) == 0);
+#else
     CHECK(pvr_texture_heap_upload(&heap, texture, atlas, sizeof(atlas), false) == 0);
+#endif
     CHECK(render(false, false, false) > 0);
+#ifdef TEST_SH4DER_TRANSFERS
+    int rc;
+    while((rc = sh4der_kos_batch_poll(&batch)) == 0 || batch.jobs)
+        thd_pass();
+    CHECK(rc == 1);
+#endif
     CHECK(render(true, false, false) > 0);
     CHECK(render(true, true, false) > 0);
     CHECK(render(true, true, true) > 0);
     CHECK(pvr_texture_heap_free(&heap, hole) == 0);
     pvr_texture_move_t move;
+#ifdef TEST_SH4DER_TRANSFERS
+    static alignas(32) uint16_t copy[N * N];
+    sh4der_kos_transfer_t fetch = {
+        .kind=SH4DER_KOS_HEAP_READ, .heap=&heap, .handle=texture, .dst=copy, .bytes=sizeof(copy)
+    };
+    CHECK(sh4der_kos_batch_begin(&batch, &fetch, 1) == 0);
+    CHECK(sh4der_kos_batch_compact(&batch, &heap, &move) == 1 &&
+          move.before.generation == texture.generation);
+    CHECK(fetch.handle.generation == move.after.generation);
+    while((rc = sh4der_kos_batch_poll(&batch)) == 0 || batch.jobs)
+        thd_pass();
+    CHECK(rc == 1 && !memcmp(copy, atlas, sizeof(copy)));
+    puts("SH4DER TMMP transfer and relocated atlas PASS");
+#else
     CHECK(pvr_texture_heap_compact_step(&heap, &move) == 1 &&
           move.before.generation == texture.generation);
+#endif
     texture = move.after;
     CHECK(pvr_texture_heap_alloc(&heap, &layout, false, &hole) == 0);
     memset(pixels, 0, sizeof(atlas));

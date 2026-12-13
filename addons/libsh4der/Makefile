@@ -17,7 +17,12 @@ KOS_CFLAGS += -Iupstream/include
 KOS_CFLAGS += -DSHZ_TLS_MODEL=SHZ_TLS_IMPLICIT
 
 OBJS += .build/scene.o .build/world.o .build/water_strip.o .build/routed_lighting.o .build/spotlight.o .build/chunk.o
+OBJS += .build/transfer.o
 $(OBJS): Makefile $(wildcard upstream/include/*.h)
+
+.build/transfer.o: kos/transfer.c ../include/sh4der_kos_transfer.h
+	@mkdir -p $(@D)
+	kos-cc $(CFLAGS) $(CPPFLAGS) -MD -MP -c $< -o $@
 
 .build/chunk.o: kos/chunk.c ../include/sh4der_kos_chunk.h
 	@mkdir -p $(@D)

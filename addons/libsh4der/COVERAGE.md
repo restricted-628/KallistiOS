@@ -6,6 +6,7 @@ Availability of a math header alone does not establish renderer integration.
 
 | Capability | Native integration | Remaining work |
 | --- | --- | --- |
+| Transfer batches | KOS async uploads, paired glow publication, heap relocation tracking, full RTT capture and RAM sampling after complete TMMP scenes | Console byte comparisons and scheduling cost |
 | Short strips | Ordinary Compact cache to RAM with per-corner UV/color and near clipping | Compare with standard draw on hardware |
 | Runtime PAL4 | Linear indices to a twiddled Compact image, KOS surface upload | Run the native DMA/readback test |
 | Core, blade, holo | CPU archive; reusable `sh4der_kos_vertex`; native sparse Compact/posed consumer | Hardware visibility/performance |

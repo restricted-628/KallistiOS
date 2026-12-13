@@ -93,6 +93,14 @@ int main(void) {
     unchanged(id); stage = PVR_RENDER_STAGE_COMPLETE;
     assert(sh4der_kos_frame_read(&binding, &ticket, 5, raw, dark, 4800, &id) == 0);
     assert(id.generation == 5 && id.render == 9);
+    sh4der_kos_frame_id_t stale_snapshot = {4, 9};
+    assert(sh4der_kos_frame_sample_ram(&binding, stale_snapshot, pixels, sizeof(pixels),
+                                       oldraw, olddark, 4800) < 0 && errno == EINVAL);
+    assert(sh4der_kos_frame_sample_ram(&binding, id, pixels, 128 * 61 * 2 - 1,
+                                       oldraw, olddark, 4800) < 0 && errno == ENOSPC);
+    assert(sh4der_kos_frame_sample_ram(&binding, id, pixels, sizeof(pixels),
+                                       oldraw, olddark, 4800) == 0);
+    assert(!memcmp(raw, oldraw, sizeof(raw)) && !memcmp(dark, olddark, sizeof(dark)));
     for(unsigned y = 0; y < 60; ++y)
         for(unsigned x = 0; x < 80; ++x) {
             unsigned px = 93 * (2 * x + 1) / 160, py = 61 * (2 * y + 1) / 120;

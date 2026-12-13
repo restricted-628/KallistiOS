@@ -2,7 +2,7 @@
    Run as an ELF; serial PASS checks both renders, not just the math. */
 #include <kos.h>
 #ifdef TEST_HOLLY_READBACK
-#include <dc/pvr/pvr_readback.h>
+#include <sh4der_kos_transfer.h>
 #endif
 #include <sh4der/sh4der_guard.h>
 #include <sh4der_kos_geometry.h>
@@ -18,23 +18,34 @@
         }                                                                                          \
     } while(0)
 enum { W = 64, H = 64 };
+static sh4der_kos_frame_binding_t readback;
 #ifdef TEST_HOLLY_READBACK
-static int compare_readback(const pvr_txr_surface_t *surface, const pvr_render_ticket_t *ticket) {
+static int compare_readback(const pvr_txr_surface_t *surface, const pvr_render_ticket_t *ticket,
+                            const uint16_t *sparse) {
     static _Alignas(32) uint16_t cpu[W * H], dma[W * H];
-    pvr_readback_id_t id;
+    static uint16_t grid[SH4DER_KOS_FRAME_SAMPLES];
+    sh4der_kos_frame_id_t id = {0};
+    sh4der_kos_batch_t batch = {0};
+    sh4der_kos_transfer_t job = {
+        .kind = SH4DER_KOS_CAPTURE, .surface = surface, .ticket = *ticket,
+        .dst = dma, .bytes = sizeof(dma), .frame = &readback, .snapshot = &id
+    };
     int result;
     /* Poison cached lines. Never consult or recycle them on a timeout. */
     memset(dma, 0x5a, sizeof(dma));
-    CHECK(pvr_readback_begin(surface, ticket, dma, sizeof(dma), &id) == 0);
+    CHECK(sh4der_kos_batch_begin(&batch, &job, 1) == 0);
     uint64_t deadline = timer_ms_gettime64() + 1000;
-    while((result = pvr_readback_poll(id)) == 0) {
+    while((result = sh4der_kos_batch_poll(&batch)) == 0 || batch.jobs) {
         if(deadline && timer_ms_gettime64() >= deadline) {
             puts("HOLLY DMA overdue; retaining RAM and VRAM until retirement");
             deadline = 0;
         }
         thd_pass();
     }
-    CHECK(result == 1);
+    CHECK(result == 1 && id.render == ticket->id && id.generation == readback.generation);
+    CHECK(sh4der_kos_frame_sample_ram(&readback, id, dma, sizeof(dma), grid, NULL,
+                                      SH4DER_KOS_FRAME_SAMPLES) == 0);
+    CHECK(!memcmp(grid, sparse, sizeof(grid)));
     CHECK(pvr_txr_surface_readback(surface, cpu, sizeof(cpu)) == 0);
     CHECK(!memcmp(cpu, dma, sizeof(cpu)));
     puts("HOLLY DMA RTT byte comparison PASS");
@@ -49,7 +60,6 @@ static pvr_vertex_t geo[48], projected[48], work[4];
 static pvr_vertex_t guarded_water[6];
 static sh4der_spark_pool_t sparks;
 static uint16_t pixels[SH4DER_KOS_FRAME_SAMPLES];
-static sh4der_kos_frame_binding_t readback;
 typedef struct draw {
     pvr_poly_hdr_t header;
     sh4der_kos_mirror_draw_t layer;
@@ -240,7 +250,7 @@ int main(void) {
     sh4der_kos_frame_id_t id;
     CHECK(sh4der_kos_frame_read(&readback, &reader, 2, pixels, NULL, 4800, &id) == 0);
 #ifdef TEST_HOLLY_READBACK
-    CHECK(compare_readback(&dst, &reader) == 0);
+    CHECK(compare_readback(&dst, &reader, pixels) == 0);
 #endif
     unsigned red = 0, green = 0;
     for(unsigned i = 0; i < 4800; ++i) {
@@ -265,7 +275,7 @@ int main(void) {
     CHECK(sh4der_kos_frame_read(&readback, &reader, 2, pixels, NULL, 4800, &id) == 0);
     CHECK(pixels[30 * 80 + 40] == 0x07e0 && pixels[0] == 0);
 #ifdef TEST_HOLLY_READBACK
-    CHECK(compare_readback(&dst, &reader) == 0);
+    CHECK(compare_readback(&dst, &reader, pixels) == 0);
 #endif
     printf("WORLD guarded water kept=2 dropped=2 center=%04x\n", pixels[30 * 80 + 40]);
     sh4der_kos_trail_invalidate(&capture);

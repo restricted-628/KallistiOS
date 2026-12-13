@@ -171,6 +171,9 @@ static void fragmented(void) {
 }
 
 #include "readback-test.h"
+#ifdef TEST_SH4DER_TRANSFER
+#include "../sh4der-glow-test/transfer-test.h"
+#endif
 
 int main(void) {
     for(size_t i = 0; i < sizeof(input); ++i)
@@ -178,6 +181,10 @@ int main(void) {
     check_vq(256);
     check_vq(16);
     fragmented();
+#ifdef TEST_SH4DER_TRANSFER
+    check_transfers();
+    cache_ops = 0;
+#endif
     check_readback();
     puts("PASS full/compact VQ, copy failure, stale handle, fixed, render and upload custody");
 }

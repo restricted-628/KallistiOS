@@ -8,6 +8,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-12 — SH4DER transfer batches
+
+- Add [caller-polled transfer batches](addons/libsh4der/README.md#scheduling-transfers)
+  for full images, heap textures, glow pairs and retained RGB565 snapshots.
+  Compaction refreshes queued handles. New transfers wait for complete
+  scenes; cancellation drains active requests. Console checks are pending.
+
 ## 2026-12-12 — Opt-in Holly texture readback
 
 - Add [Holly PVR-DMA readback](doc/pvr-readback.md) for completed render

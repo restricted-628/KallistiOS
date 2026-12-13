@@ -2,6 +2,7 @@
    Copyright (C) 2026 Joseph Black. Compact cache to RAM and PAL4 upload. */
 #ifdef __DREAMCAST__
 #include <kos.h>
+#include <sh4der_kos_transfer.h>
 #endif
 #include <sh4der_kos_chunk.h>
 #include <assert.h>
@@ -43,18 +44,21 @@ static void pal4(void) {
     assert(bytes[0] == 0x31 && bytes[1] == 0x42 && bytes[32] == 5 && bytes[33] == 6);
 #ifdef __DREAMCAST__
     pvr_txr_surface_t surface;
-    pvr_txr_request_t *request;
-    pvr_txr_request_status_t status;
-    alignas(32) uint8_t back[64];
+    static alignas(32) uint8_t back[64];
     assert(pvr_init_defaults() == 0);
     assert(pvr_chunk_texture_image_surface_init(&im, &surface) == 0);
     assert(pvr_txr_surface_alloc(&surface, im.width, im.height, im.format,
                                  im.layout, im.mipmapped) == 0);
-    assert(pvr_txr_surface_upload_async(&surface, im.data, im.data_size, &request) == 0);
-    assert(pvr_txr_request_wait(request, 0, &status) == 0);
-    assert(status.state == PVR_TXR_REQUEST_COMPLETE);
-    assert(pvr_txr_request_destroy(request) == 0);
-    assert(pvr_txr_surface_readback(&surface, back, sizeof(back)) == 0);
+    sh4der_kos_transfer_t jobs[] = {
+        {.kind=SH4DER_KOS_UPLOAD, .surface=&surface, .src=im.data, .bytes=im.data_size},
+        {.kind=SH4DER_KOS_READ, .surface=&surface, .dst=back, .bytes=sizeof(back)}
+    };
+    sh4der_kos_batch_t batch = {0};
+    assert(sh4der_kos_batch_begin(&batch, jobs, 2) == 0);
+    int rc;
+    while((rc = sh4der_kos_batch_poll(&batch)) == 0 || batch.jobs)
+        thd_pass();
+    assert(rc == 1 && batch.completed == 2);
     assert(!memcmp(bytes, back, sizeof(back)));
     pvr_txr_surface_release(&surface);
     pvr_shutdown();

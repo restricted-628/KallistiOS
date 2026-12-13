@@ -3,6 +3,7 @@
 #include <kos.h>
 #include <sh4der_kos_focus.h>
 #include <sh4der_kos_frame.h>
+#include <sh4der_kos_transfer.h>
 #include <errno.h>
 #include <stdio.h>
 KOS_INIT_FLAGS(INIT_DEFAULT);
@@ -49,7 +50,21 @@ int main(void) {
         sh4der_focus_mask_default(&mask,shape);
         CHECK(sh4der_kos_focus_prepare(&plan,&mask)==0);
         CHECK(sh4der_kos_focus_mesh(&plan,rect,10,mesh,408)==408);
-        CHECK(sh4der_kos_image_upload(&image,blur,sizeof(blur),shape?&reader:NULL,(pvr_txr_transfer_t)shape)==0);
+        if(shape == PVR_TXR_TRANSFER_DMA) {
+            sh4der_kos_batch_t batch = {0};
+            sh4der_kos_transfer_t job = {
+                .kind=SH4DER_KOS_UPLOAD, .surface=image.surface,
+                .src=blur, .bytes=sizeof(blur), .ticket=reader
+            };
+            int rc;
+            CHECK(sh4der_kos_batch_begin(&batch, &job, 1) == 0);
+            while((rc = sh4der_kos_batch_poll(&batch)) == 0 || batch.jobs)
+                thd_pass();
+            CHECK(rc == 1);
+        }
+        else
+            CHECK(sh4der_kos_image_upload(&image,blur,sizeof(blur),shape?&reader:NULL,
+                                         (pvr_txr_transfer_t)shape)==0);
         CHECK(pvr_wait_ready()==0);
         CHECK(pvr_txr_surface_begin_render(&target,96,64)==0);
         CHECK(pvr_list_begin(PVR_LIST_OP_POLY)==0);

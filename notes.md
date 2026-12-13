@@ -791,6 +791,11 @@ contents, not the original physical layout.
 
 ## D22 — SH4DER/SH4DOW integration and strip partition default
 
+**Transfer integration, 2026-12-12:** Use caller-owned batches over KOS
+requests, not a second DMA or scene owner. Schedule whole surfaces between
+scenes; keep sparse sampling available without a full copy. A deadline
+does not return storage. List flush retirement remains separate (D23).
+
 **Dependency refresh, 2026-11-27:** Track the reviewed SH4DER main tree
 `63e686b3` and pristine SH4ZAM `9c2d0d77`. SH4DER's previous pin and new
 main have no common Git ancestor; this is a submodule replacement, not

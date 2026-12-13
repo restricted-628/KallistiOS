@@ -50,6 +50,14 @@ int sh4der_kos_frame_read(const sh4der_kos_frame_binding_t *binding,
     const pvr_render_ticket_t *ticket, uint64_t generation,
     uint16_t *raw, uint16_t *dark, size_t capacity, sh4der_kos_frame_id_t *id);
 
+/* Sample an already completed RGB565 RAM snapshot using the same grid.
+   Supply the SH4DER_KOS_CAPTURE identity and matching original binding.
+   bytes includes pitch padding; capacity counts entries in each output.
+   No VRAM access. Keep the captured image and binding immutable. */
+int sh4der_kos_frame_sample_ram(const sh4der_kos_frame_binding_t *binding,
+    sh4der_kos_frame_id_t snapshot, const uint16_t *pixels, size_t bytes,
+    uint16_t *raw, uint16_t *dark, size_t capacity);
+
 typedef struct sh4der_kos_frame_metadata {
     sh4der_kos_frame_id_t id;
     float gain, gain_ln, glow;
