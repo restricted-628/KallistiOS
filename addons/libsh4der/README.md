@@ -1,7 +1,7 @@
 # SH4DER-PVR for KOS Experimental
 
 Pinned dependency: [JiltedValkyrie/SH4DER-PVR](https://github.com/JiltedValkyrie/SH4DER-PVR)
-at `d190519b5fcbab9f9b4e09aa3efa5d19e8315754`. Initialize these dependencies
+at `2e128b0afd57dba995c7ce975281f5ca3fbd19d3`. Initialize these dependencies
 from the KOS root:
 
 ```sh
@@ -11,12 +11,15 @@ git -C addons/libsh4der/upstream submodule update --init -- third_party/kosmaths
 
 The addon and its consumers use KOS's SH4ZAM pin. The public upstream colour,
 PSM raster, SQ sender and view-cull headers also use KOSMOS Maths at
-`586612738eb4ab74766a3b4815ec3f24870f76af`. Use the flat header names
+`3e2b2d963a3cfe75f67cdfdc66e0c01529313a73`. Use the flat header names
 (for example, `<ksma_colour.h>`); older `<kosmaths/...>` includes still work.
-Their five KOSMOS Maths headers
-and shared definitions resolve through the existing KOS addon include directory. The SQ sender exposes
-low-level device operations. Applications using the KOS renderer submit through
-KOS and retain its scene, list and DMA ownership.
+
+Use `<ksma_twiddle.h>` to prepare a 4-bit paletted texture in RAM before
+upload. `<ksma_strips.h>` provides short-strip projection and clipping
+handoff; use `ksma_strips_capture` for RAM output. Its vertex helpers are
+available in `<ksma_vertex.h>`. Direct store-queue senders require an
+appropriate submission context. KOS retains scene, list and DMA ownership;
+the addon does not link SH4DER's standalone PVR transfer queue or scene hooks.
 
 Rebuild the addon and consumers of its inline headers after updating the pins.
 The upstream weather effects and device backend are not enabled by this update.

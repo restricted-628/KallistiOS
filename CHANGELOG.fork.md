@@ -8,6 +8,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-12 — SH4DER and KOSMOS Maths
+
+- Advance SH4DER to `2e128b0a` and KOSMOS Maths to `3e2b2d96`. Expose
+  short-strip and clipped-fan helpers, vertex math and 4-bit texture
+  twiddling through the flat and `kosmaths/` include paths. KOS retains
+  PVR DMA ownership. The SH4ZAM pin and build flags are unchanged.
+
 ## 2026-12-10 — KOSdec movie sizes and playback copies
 
 - Add native 320×224, 352×240, 320×448, 640×448, 320×480 and 352×480

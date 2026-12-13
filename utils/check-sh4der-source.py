@@ -5,9 +5,9 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBMODULE = "addons/libsh4der/upstream"
-PIN = "d190519b5fcbab9f9b4e09aa3efa5d19e8315754"
+PIN = "2e128b0afd57dba995c7ce975281f5ca3fbd19d3"
 MATHS_PATH = "third_party/kosmaths"
-MATHS_PIN = "586612738eb4ab74766a3b4815ec3f24870f76af"
+MATHS_PIN = "3e2b2d963a3cfe75f67cdfdc66e0c01529313a73"
 URL = "https://github.com/JiltedValkyrie/SH4DER-PVR.git"
 
 
@@ -36,7 +36,8 @@ def verify():
         raise ValueError("KOSMOS Maths checkout is not the clean reviewed pin")
     links = [("sh4der", "include"), ("sh4dow_dc.h", "include/sh4dow_dc.h")]
     for header in ("ksma_cdefs.h", "ksma_colour.h", "ksma_planes.h",
-                   "ksma_shadow.h", "ksma_sqsend.h", "ksma_tri_row.h"):
+                   "ksma_shadow.h", "ksma_sqsend.h", "ksma_strips.h",
+                   "ksma_tri_row.h", "ksma_twiddle.h", "ksma_vertex.h"):
         links.append((header, f"{MATHS_PATH}/include/{header}"))
         links.append((f"kosmaths/{header}", f"{MATHS_PATH}/include/{header}"))
     for name, target in links:
