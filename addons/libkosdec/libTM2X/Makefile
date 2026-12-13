@@ -13,7 +13,7 @@ FLAGS = -std=gnu17 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fno-l
     -Iinclude -I$(DUCK_ROOT)/include -I$(AFS_ROOT)/include
 SOURCES = src/tm2x.c src/avi.c src/afs.c
 PUBLIC = include/kosdec/tm2x.h include/kosdec/tm2x_avi.h include/kosdec/tm2x_player.h include/kosdec/tm2x_afs.h include/kosdec/tm2x_disc.h
-HEADERS = $(PUBLIC) src/audio.h src/input.h src/picture.h $(DUCK_ROOT)/include/kosdec/duck.h $(AFS_ROOT)/include/kosdec/afs.h
+HEADERS = $(PUBLIC) src/audio.h src/input.h src/picture.h $(DUCK_ROOT)/include/kosdec/duck.h $(AFS_ROOT)/include/kosdec/afs.h $(DUCK_ROOT)/src/quantizer.h
 HOST_SOURCES = $(SOURCES) $(DUCK_ROOT)/src/duck.c $(AFS_ROOT)/src/afs.c
 OBJECTS = $(patsubst src/%.c,$(BUILD)/sh4/%.o,$(SOURCES) src/player.c src/disc.c)
 DEPS = $(abspath $(BUILD))/deps
@@ -46,7 +46,7 @@ $(BUILD)/host/decode: examples/decode.c $(HOST_SOURCES) $(HEADERS) Makefile
 
 example: $(BUILD)/host/decode
 example-sh4: $(BUILD)/sh4/decode.elf $(BUILD)/sh4/play.elf $(BUILD)/sh4/play-afs.elf
-$(DEPS)/duck/sh4/libDuck.a: $(DUCK_ROOT)/src/duck.c $(DUCK_ROOT)/include/kosdec/duck.h $(DUCK_ROOT)/Makefile
+$(DEPS)/duck/sh4/libDuck.a: $(DUCK_ROOT)/src/duck.c $(DUCK_ROOT)/include/kosdec/duck.h $(DUCK_ROOT)/Makefile $(DUCK_ROOT)/src/quantizer.h
 	$(MAKE) -C $(DUCK_ROOT) sh4 BUILD=$(DEPS)/duck
 $(DEPS)/afs/sh4/libAFS.a: $(AFS_ROOT)/src/afs.c $(AFS_ROOT)/include/kosdec/afs.h $(AFS_ROOT)/Makefile
 	$(MAKE) -C $(AFS_ROOT) sh4 BUILD=$(DEPS)/afs

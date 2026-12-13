@@ -8,6 +8,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-13 — Offline movie authoring
+
+- Add optional host TM2X video and stereo DK4 audio encoders for 30 fps AVI.
+  Round-trip generated movies through libTM2X and libDuck, including malformed
+  input checks. No change to the installed decoder interface.
+
 ## 2026-12-13 — Movie playback and checked audio service
 
 - Let movie players advance checked sound refills cooperatively while retaining

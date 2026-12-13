@@ -1,5 +1,33 @@
 # Host tools
 
+## Author a TrueMotion 2X movie with Duck audio
+
+From this directory, use a host C compiler and a C++17 compiler:
+
+```sh
+make tm2x-tools
+.build/dk4enc stereo.s16le audio.dk4
+.build/tm2xenc 512 352 frames.yuv audio.dk4 movie.avi
+make tm2x-test tm2x-sanitize
+```
+
+This experimental **encoder** targets one sequential AVI profile, not every
+format the decoder can play. Supply headerless, tightly packed YUV420p (Y, U,
+V planes) at 30 fps, with both dimensions multiples of 8 up to 1024. Supply
+48 kHz stereo signed 16-bit little-endian PCM, interleaved left then right.
+For each picture provide exactly 1,600 stereo frames (6,400 bytes). Trim or
+pad before encoding: the tools reject partial blocks and mismatched lengths.
+Each independently predicted DK4 block is 1,607 bytes. Use new output paths.
+
+The optional last argument to `tm2xenc` is a soft video byte target per
+picture (default 33,100; range 4,096–4,194,304). Raising it can preserve
+detail at the cost of more disc traffic. Check the reported peak against
+the player's packet buffer. Output must fit a single 32-bit RIFF file.
+Check playback and memory on the target; an accepted encode is not a
+real-time guarantee.
+
+## ADX validation
+
 `adxcheck` validates assets against the current libADX admission rules before a
 port attempts playback. It reads files without modifying them, decodes/discards
 PCM through the existing validation model and checks the complete end record and

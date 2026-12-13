@@ -13,7 +13,7 @@ ARCHIVE = $(BUILD)/sh4/libDuck.a
 
 .PHONY: sh4 install test example example-sh4 sanitize clean
 sh4: $(ARCHIVE)
-$(BUILD)/sh4/duck.o: src/duck.c $(HEADER) Makefile
+$(BUILD)/sh4/duck.o: src/duck.c $(HEADER) Makefile src/quantizer.h
 	@mkdir -p $(@D)
 	$(SH_CC) $(SH_CFLAGS) $(FLAGS) -c $< -o $@
 
@@ -30,11 +30,11 @@ $(BUILD)/sh4/decode.elf: examples/decode.c $(ARCHIVE) Makefile
 	$(SH_CC) $(SH_CFLAGS) $(FLAGS) $< $(ARCHIVE) -o $@
 
 example: $(BUILD)/host/decode
-$(BUILD)/host/decode: examples/decode.c src/duck.c $(HEADER) Makefile
+$(BUILD)/host/decode: examples/decode.c src/duck.c $(HEADER) Makefile src/quantizer.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(FLAGS) $< src/duck.c -o $@
 
-$(BUILD)/host/test: tests/test.c src/duck.c $(HEADER) Makefile
+$(BUILD)/host/test: tests/test.c src/duck.c $(HEADER) Makefile src/quantizer.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(FLAGS) $< src/duck.c -o $@
 

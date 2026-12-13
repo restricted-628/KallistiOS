@@ -34,6 +34,10 @@ ordinal archives independently. Preserve big-endian offsets and exact payload
 sizes, including empty members. The existing libADX lookup owns its
 cooperative transport and stays an independent entry point.
 
+The optional [host encoders](../../addons/libkosdec/tools/README.md) share
+libDuck’s private quantizer. Run `make -C addons/libkosdec/tools tm2x-test
+tm2x-sanitize` for the AVI and DK4 round trip. Keep host tools out of SH-4 builds.
+
 The optional host `tools/adxcheck` validates standalone assets with the unchanged
 decoder's explicit host math model. Its declared fields are not admitted metadata;
 compatibility requires the full body/footer and physical file EOF. Keep it read-only,

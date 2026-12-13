@@ -5,6 +5,8 @@ mono/stereo to native PCM16. The optional Dreamcast player uses the fork's
 checked stream, texture and render APIs. The decoder, AVI reader and audio
 decoder are independently linkable without the player.
 
+For offline movie creation, see [TM2X and DK4 host tools](../tools/README.md).
+
 ## Build and try
 
 From this directory with the KOS environment loaded:

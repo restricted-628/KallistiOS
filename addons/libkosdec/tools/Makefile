@@ -20,5 +20,24 @@ test: $(BUILD)/adxcheck
 	python3 test_adxcheck.py $(BUILD)/adxcheck
 sanitize: $(BUILD)/sanitize/adxcheck
 	python3 test_adxcheck.py $(BUILD)/sanitize/adxcheck
+# Offline movie authoring is optional. Neither compiler runs on Dreamcast.
+HOST_CXX ?= c++
+HOST_CXXFLAGS ?= -O2
+.PHONY: tm2x-tools tm2x-test tm2x-sanitize
+tm2x-tools: $(BUILD)/dk4enc $(BUILD)/tm2xenc
+$(BUILD)/dk4enc: dk4enc.c ../libDuck/src/quantizer.h Makefile
+	mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) $(STRICT) $< -o $@
+$(BUILD)/tm2xenc: tm2xenc.cpp Makefile
+	mkdir -p $(@D)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -std=c++17 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off $< -o $@
+tm2x-test: tm2x-tools
+	$(MAKE) -C ../libTM2X example BUILD=$(abspath $(BUILD))/reader HOST_CC='$(HOST_CC)' HOST_CFLAGS='$(HOST_CFLAGS)'
+	python3 test_tm2x.py $(BUILD)
+tm2x-sanitize:
+	$(MAKE) tm2x-test BUILD=$(BUILD)/sanitize \
+	    HOST_CFLAGS='-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer' \
+	    HOST_CXXFLAGS='-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer'
+
 clean:
 	rm -rf $(BUILD)
