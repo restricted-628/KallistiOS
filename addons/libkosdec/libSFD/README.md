@@ -12,9 +12,10 @@ the combined A/V profiles still need end-to-end runtime qualification.
 - MPEG-1 video: 320×240, 30 fps, default quantization matrices, I/P/B pictures,
   at most 4 MiB and 360 pictures. The caller supplies the expected picture count.
   The resident example requires exactly 360 pictures.
-- Float32 coefficient production, inverse quantization, SH4ZAM IDCT, motion
-  interpolation, reconstruction and SH4ZAM RGB565 conversion. Syntax, indexing,
-  counters and final pixel storage retain their integer representations.
+- Bounded integer inverse quantization and half-pixel interpolation, with
+  float32 coefficients, SH4ZAM IDCT and reconstruction. RGB565 conversion
+  shares one SH4ZAM chroma transform across each 2×2 cell, including when
+  applying a display luma curve.
 - The resident picture decoder uses synchronous callbacks. The incremental
   decoder keeps separate state and accepts bounded compressed input with
   explicit frame loans. The standalone resident path does not play audio;
@@ -31,6 +32,10 @@ Dreamcast test that displays the clip once per kernel and labels each run.
 
 ## Build and use
 
+The host tests include all 8,388,608 level/scale/weight/mode combinations,
+all 24-bit YCbCr inputs and filtered 640×480 output with padded stride.
+No movie is required for these checks.
+
 Initialize this fork's pinned SH4ZAM dependency, then source this isolated
 checkout's KOS environment. From this directory:
 
@@ -40,6 +45,10 @@ make test
 make sanitize
 make install PREFIX=/path/to/isolated/addons
 ```
+
+For a smaller decoder, use `make sh4 BUILD=.build/o2 SH_CFLAGS=-O2`.
+With SH GCC 16.2 this saves about 5 KiB in the decoder object compared to
+the default `-O3`. Both builds retain strict floating-point settings.
 
 Installed headers are `<kosdec/sfd.h>` (container extraction and packet input),
 `<kosdec/sfd_mpeg.h>` (bounded video decoding), `<kosdec/sfd_player.h>`

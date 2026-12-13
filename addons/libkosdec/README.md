@@ -30,6 +30,17 @@ make sanitize
 make install PREFIX=/path/to/isolated/addons
 ```
 
+SH-4 builds default to `-O2`. GCC builds the MPEG picture decoder at `-O3`
+and enables at most two-way loop unrolling in the ADX predictor. An explicit
+`SH_CFLAGS` replaces these optimization defaults. Keep strict floating-point
+options, including disabled contraction; ADX requests FMAC explicitly.
+Use a fresh build directory when comparing flags. For example, to omit
+SH4ZAM debug assertions in a release build while retaining per-file tuning:
+
+```sh
+make -C libSFD sh4 BUILD=.build/release SH_CC='kos-cc -DNDEBUG'
+```
+
 Use `make tools` and `tools/.build/adxcheck FILE...` to validate a port's standalone
 ADX assets against the current decoder before target playback. See
 [`tools/README.md`](tools/README.md) for JSON results and validation limits.

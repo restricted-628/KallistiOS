@@ -113,9 +113,13 @@ struct kosdec_adx_stream_result media_adx_pipe_pump_limited(
         size_t index = head & (p->capacity - 1);
         int16_t scratch[64];
         bool job = p->joint && p->joint->job.pcm;
-        int16_t *pcm = job ? p->joint->job.pcm : scratch;
         if(frame_limit && room > frame_limit) room = (uint32_t)frame_limit;
         if(!job && room > 32) room = 32;
+        /* The producer owns this contiguous free span until release-store.
+           Keep wrapped reads and the separate joint job buffer unchanged. */
+        bool direct = p->stream && p->channels && room <= p->capacity - index;
+        int16_t *pcm = direct ? p->pcm + index * p->channels :
+            job ? p->joint->job.pcm : scratch;
         if(job) {
             struct kosdec_adx_joint_read_result s =
                 media_adx_joint_reader_read_pipe(p->joint, room, p->capacity - index, separate_transport);
@@ -172,10 +176,12 @@ struct kosdec_adx_stream_result media_adx_pipe_pump_limited(
         }
         if(r.frames) {
             size_t first = r.frames < p->capacity - index ? r.frames : p->capacity - index;
-            memcpy(p->pcm + index * p->channels, pcm, first * p->channels * sizeof(*pcm));
-            if(first < r.frames)
-                memcpy(p->pcm, pcm + first * p->channels,
-                       (r.frames - first) * p->channels * sizeof(*pcm));
+            if(!direct) {
+                memcpy(p->pcm + index * p->channels, pcm, first * p->channels * sizeof(*pcm));
+                if(first < r.frames)
+                    memcpy(p->pcm, pcm + first * p->channels,
+                           (r.frames - first) * p->channels * sizeof(*pcm));
+            }
             if(p->source_offsets) {
                 uint32_t frame = job ? p->joint->job.first_frame :
                     source_end(p) - (uint32_t)r.frames;

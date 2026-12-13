@@ -8,6 +8,14 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-13 — KOSdec video and audio
+
+- Reduce MPEG block processing and reuse chroma across four RGB565 pixels.
+  Filtered wide frames no longer use a fixed 320-byte row buffer.
+- Decode full ADX groups into contiguous PCM space and halve the AHX
+  cosine table. Document [per-file SH-4 build settings](addons/libkosdec/README.md#build-the-current-component).
+  Hardware playback timing remains unmeasured.
+
 ## 2026-12-12 — Compact Chunk and PVR math
 
 - Share SH4ZAM transforms and billboard checks across host and Dreamcast.

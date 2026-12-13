@@ -15,6 +15,10 @@ ordered FMAC synthesis. The two modes have separate object
 and archive directories. Choose the same mode when installing with
 `make install PREFIX=/path/to/addons`.
 
+Both modes compute 32 cosine rows per synthesis step. The generator checks
+the zero, reflected and sign-reversed rows after binary32 rounding. This
+removes 4 KiB of constants without changing the history layout.
+
 `make test` and `make sanitize` exercise the parser, decoder and stream
 on the host. Run each with `AHX_SYNTH=fmac` to cover the other mode. The
 decoder test also takes pairs of AHX and matching little-endian PCM16 files.

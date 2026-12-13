@@ -72,6 +72,11 @@ static unsigned sfd_peek16(const struct sfd_bits *bits) {
 static unsigned sfd_bits_take(struct sfd_bits *bits, unsigned width) {
     if(width > bits->end - bits->position)
         media_mpeg_fail(bits->context, KOSDEC_SFD_MPEG_TRUNCATED);
+    if(width == 1) {
+        size_t pos = bits->position++;
+        media_mpeg_tick(bits->context);
+        return (bits->bytes[pos >> 3] >> (7 - (pos & 7))) & 1;
+    }
     unsigned word = sfd_peek16(bits);
     bits->position += width;
     media_mpeg_tick(bits->context);
@@ -185,7 +190,7 @@ static void sfd_motion_plane(const uint8_t *src, uint8_t *dst,
             int sx = left + (int)col;
             unsigned l = interior ? (unsigned)sx : sfd_at_edge(sx, width);
             unsigned r = interior ? l + fraction_x : sfd_at_edge(sx + fraction_x, width);
-            float sample = first[l];
+            unsigned sample = first[l];
             if(fraction_y && fraction_x)
                 sample = fast ? media_mpeg_average2(sample, second[r])
                               : media_mpeg_average4(sample, first[r], second[l], second[r]);
@@ -278,16 +283,23 @@ static void sfd_block(struct sfd_slice *slice, uint8_t *dst, unsigned stride,
         if(next + run >= 64)
             media_mpeg_fail(b->context, KOSDEC_SFD_MPEG_INVALID);
         unsigned index = sfd_scan_order[next + run];
-        coef[index] = media_mpeg_dequantize((float)level, slice->scale,
+        coef[index] = media_mpeg_dequantize(level, slice->scale,
             intra ? slice->intra_weights[index] : slice->inter_weights[index], intra);
         next += run + 1;
     }
-    media_mpeg_transform(b->context, coef);
+    float residual[64];
+    media_mpeg_transform(b->context, coef, next, residual);
     const float bias = intra && !plane && b->context->controls.adjust_y16 ? 16 : 0;
+    if(intra && next == 1) {
+        uint8_t sample = sfd_sample(residual[0] - bias);
+        for(unsigned row = 0; row < 8; ++row)
+            memset(dst + row * stride, sample, 8);
+        return;
+    }
     for(unsigned row = 0; row < 8; ++row) {
         uint8_t *output = dst + row * stride;
         for(unsigned col = 0; col < 8; ++col)
-            output[col] = sfd_sample(coef[row * 8 + col] + (intra ? -bias : output[col]));
+            output[col] = sfd_sample(residual[row * 8 + col] + (intra ? -bias : output[col]));
     }
 }
 

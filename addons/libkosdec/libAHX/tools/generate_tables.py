@@ -82,8 +82,15 @@ def generate():
     yield 'static const float ahx_scale[64] = {'
     yield from floats([2 ** (1 - index / 3) for index in range(63)] + [1e-20])
     yield '};'
-    yield 'static const float ahx_cosine[64][32] = {'
-    for row in range(64):
+    # Verify the exact binary32 rows used by both synthesis modes.
+    for band in range(32):
+        assert cosine(16, band) == 0
+        for row in range(16):
+            assert binary32(cosine(32 - row, band)) == -binary32(cosine(row, band))
+        for row in range(33, 48):
+            assert binary32(cosine(96 - row, band)) == binary32(cosine(row, band))
+    yield 'static const float ahx_cosine[32][32] = {'
+    for row in (*range(16), *range(33, 49)):
         yield '    {'
         yield from floats([cosine(row, band) for band in range(32)], '        ')
         yield '    },'

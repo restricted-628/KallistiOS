@@ -7,23 +7,26 @@
 #include <stdio.h>
 
 #include <sh4zam/shz_matrix.h>
-#include <sh4zam/shz_scalar.h>
 
-/* Same declared BT.601 approximation, represented as binary32 dyadic values.
-   Columns map centered Y,Cb,Cr,1 into R,G,B,0. */
-static const shz_mat4x4_t color_matrix = {.elem = {
-    298.0f / 256.0f, 298.0f / 256.0f, 298.0f / 256.0f, 0.0f,
+/* One centered Cb/Cr transform per 2x2 cell. All BT.601 numerators
+   and their partial sums are exactly representable in binary32. */
+static const shz_mat4x4_t chroma_matrix = {.elem = {
+    0.0f, 0.0f, 0.0f, 0.0f,
     0.0f, -100.0f / 256.0f, 516.0f / 256.0f, 0.0f,
     409.0f / 256.0f, -208.0f / 256.0f, 0.0f, 0.0f,
     0.0f, 0.0f, 0.0f, 0.0f
 }};
 static unsigned channel(float value) {
-    /* Byte inputs and fixed matrix guarantee finite, bounded values. Keep
-       strict-mode builtin min/max from introducing libm calls per pixel. */
-    value = shz_floorf(value + 0.5f);
-    if(value < 0.0f) value = 0.0f;
-    if(value > 255.0f) value = 255.0f;
-    return (unsigned)value;
+    /* Truncation differs from floor only below the clamp. */
+    int rounded = (int)(value + 0.5f);
+    return rounded < 0 ? 0u : rounded > 255 ? 255u : (unsigned)rounded;
+}
+
+static inline uint16_t rgb565(uint8_t y, shz_vec4_t chroma) {
+    float luma = ((float)y - 16.0f) * (298.0f / 256.0f);
+    unsigned r = channel(luma + chroma.x), g = channel(luma + chroma.y);
+    unsigned b = channel(luma + chroma.z);
+    return (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
 }
 /* Hand-authored rows for the small diagnostic alphabet; no BIOS font needed. */
 static const struct { char c; uint8_t row[7]; } glyphs[] = {
@@ -68,23 +71,21 @@ void sfd_rgb565_frame(const struct kosdec_sfd_mpeg_frame *frame, uint16_t *pixel
     size_t stride, const uint8_t *display_y) {
     shz_mat4x4_t saved;
     shz_xmtrx_store_4x4(&saved);
-    shz_xmtrx_load_4x4(&color_matrix);
+    shz_xmtrx_load_4x4(&chroma_matrix);
     const struct sfd_picture_layout layout = sfd_picture_layout(frame->profile);
-    uint8_t remapped[KOSDEC_SFD_MPEG_WIDTH];
-    for(unsigned y = 0; y < layout.height; ++y) {
+    /* All admitted 4:2:0 layouts have even display dimensions. */
+    unsigned c = 0;
+    for(unsigned y = 0; y < layout.height; y += 2) {
         const uint8_t *row = frame->y + y * layout.width;
-        if(display_y) {
-            for(unsigned x = 0; x < layout.width; ++x)
-                remapped[x] = display_y[row[x]];
-            row = remapped;
-        }
-        for(unsigned x = 0; x < layout.width; ++x) {
-            unsigned c = (y / 2) * (layout.width / 2) + x / 2;
-            shz_vec4_t rgb = shz_xmtrx_transform_vec4(shz_vec4_init(
-                (float)row[x] - 16.0f,
-                (float)frame->cb[c] - 128.0f, (float)frame->cr[c] - 128.0f, 1.0f));
-            unsigned r = channel(rgb.x), g = channel(rgb.y), b = channel(rgb.z);
-            pixels[y * stride + x] = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+        for(unsigned x = 0; x < layout.width; x += 2, ++c) {
+            shz_vec4_t chroma = shz_xmtrx_transform_vec4(shz_vec4_init(
+                0.0f, (float)frame->cb[c] - 128.0f, (float)frame->cr[c] - 128.0f, 0.0f));
+            for(unsigned dy = 0; dy < 2; ++dy) {
+                const uint8_t *src = row + dy * layout.width + x;
+                uint16_t *dst = pixels + (y + dy) * stride + x;
+                dst[0] = rgb565(display_y ? display_y[src[0]] : src[0], chroma);
+                dst[1] = rgb565(display_y ? display_y[src[1]] : src[1], chroma);
+            }
         }
     }
     shz_xmtrx_load_4x4(&saved);

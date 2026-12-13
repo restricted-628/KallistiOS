@@ -1026,6 +1026,11 @@ The original 500 Hz pairs remain `{7334, -3283}` for 44100 Hz and
 `{6569, -2634}` for 22050 Hz. See [coefficient certification](COEFFICIENTS.md)
 for the quantization contracts, tables and validation.
 
+Full 32-frame stream groups can decode directly into contiguous free pipe
+space. The producer still filters before publication. Wrapped writes use
+scratch, and partial reads or groups crossing a loop end keep the PCM tail
+so releasing a loop does not lose samples.
+
 The reviewed scalar math uses SH4ZAM definitions and a narrow native FMAC
 primitive. A generic multiply-add expression is not substituted for one-round
 FMAC. Strict compiler flags are enforced after caller optimization flags.

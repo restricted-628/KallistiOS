@@ -72,6 +72,11 @@ BUILD ?= .build/retained-clock
 $(BUILD)/sh4/player.o: PRIVATE_PLAYER_FLAGS = $(RETAINED_CLOCK_FLAGS)
 endif
 BUILD ?= .build
+# Two samples share one packed byte. Limit GCC's unrolling to the predictor;
+# explicit SH_CFLAGS (including debug and size builds) replace this default.
+ifeq ($(origin SH_CFLAGS),undefined)
+$(BUILD)/sh4/adx_math.o: private SH_CFLAGS := -O2 -funroll-loops --param=max-unroll-times=2
+endif
 SH_CFLAGS ?= -O2
 HOST_CFLAGS ?= -O2
 SAN_CFLAGS ?= -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer

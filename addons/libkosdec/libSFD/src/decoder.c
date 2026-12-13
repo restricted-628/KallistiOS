@@ -8,26 +8,25 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdalign.h>
-#include <sh4zam/shz_scalar.h>
 
-/* Syntax levels/scales enter numeric processing once; bounded products are
-   exactly representable in binary32. Keep negative floor and oddification. */
-static float media_mpeg_dequantize(float level, unsigned scale, unsigned weight, int intra) {
-    float value = level * 2.0f;
-    if(!intra) value += value < 0.0f ? -1.0f : 1.0f;
-    value = shz_floorf(value * (float)scale * (float)weight * 0.0625f);
-    if(value == 2.0f * shz_floorf(value * 0.5f))
-        value -= value > 0.0f ? 1.0f : -1.0f;
-    /* Syntax bounds guarantee finite values; avoid strict-mode libm min/max. */
-    if(value < -2048.0f) value = -2048.0f;
-    if(value > 2047.0f) value = 2047.0f;
-    return value;
+/* Escape level -256..255, five-bit scale, byte weight: the product is
+   bounded by 513*31*255. Floor negatives before oddifying (zero maps
+   to +1). Convert once at the SH4ZAM coefficient boundary. */
+static float media_mpeg_dequantize(int level, unsigned scale, unsigned weight, int intra) {
+    int value = level * 2;
+    if(!intra) value += level < 0 ? -1 : 1;
+    value *= (int)(scale * weight);
+    value = value < 0 ? -((15 - value) / 16) : value / 16;
+    if(value % 2 == 0) value += value > 0 ? -1 : 1;
+    if(value < -2048) value = -2048;
+    if(value > 2047) value = 2047;
+    return (float)value;
 }
-static float media_mpeg_average2(float a, float b) {
-    return shz_floorf((a + b + 1.0f) * 0.5f);
+static unsigned media_mpeg_average2(unsigned a, unsigned b) {
+    return (a + b + 1) >> 1;
 }
-static float media_mpeg_average4(float a, float b, float c, float d) {
-    return shz_floorf((a + b + c + d + 2.0f) * 0.25f);
+static unsigned media_mpeg_average4(unsigned a, unsigned b, unsigned c, unsigned d) {
+    return (a + b + c + d + 2) >> 2;
 }
 static int media_mpeg_dc_coefficient(float predictor, int differential, float *out) {
     float value = (predictor + (float)differential) * 8.0f;
@@ -96,29 +95,25 @@ static void *arena_alloc(struct context *ctx, size_t n) {
     ctx->stats.allocated = start + n;
     return ctx->arena + start;
 }
-static void media_mpeg_transform(struct context *ctx, float *values) {
-    float residual[64];
-    unsigned nonzero = 0, ac = 0;
+static void media_mpeg_transform(struct context *ctx, const float *values,
+                                 unsigned next, float *residual) {
     if(ctx->stats.blocks == ctx->block_limit)
         media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_LIMIT);
     ++ctx->stats.blocks;
-    for(unsigned i = 0; i < 64; ++i) {
-        if(!(values[i] >= -2048.0f && values[i] <= 2047.0f))
-            media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_COEFFICIENT);
-        if(values[i]) { ++nonzero; if(i) ++ac; }
-    }
+    /* DC was range checked and every run/level was clamped and nonzero.
+       The scan starts at DC, so crossing slot zero proves AC is present. */
     enum kosdec_sfd_idct_class kind;
-    if(!nonzero) {
+    if(next > 1) {
+        ++ctx->stats.general_blocks;
+        kind = KOSDEC_SFD_IDCT_DENSE;
+    }
+    else if(!values[0]) {
         ++ctx->stats.zero_blocks;
         kind = KOSDEC_SFD_IDCT_ZERO;
     }
-    else if(!ac) {
+    else {
         ++ctx->stats.dc_blocks;
         kind = KOSDEC_SFD_IDCT_DC;
-    }
-    else {
-        ++ctx->stats.general_blocks;
-        kind = KOSDEC_SFD_IDCT_DENSE;
     }
     if(kosdec_sfd_private_idct_block_f32(values, residual, kind))
         media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_COEFFICIENT);
@@ -129,7 +124,6 @@ static void media_mpeg_transform(struct context *ctx, float *values) {
         for(unsigned i = 0; i < 64; ++i) diagnostic[i] = (int16_t)residual[i];
         if(ctx->block(values, diagnostic, ctx->user)) media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_CALLBACK);
     }
-    memcpy(values, residual, sizeof(residual));
 }
 #define SFD_PTS_WRAP (UINT64_C(1) << 33)
 
@@ -323,11 +317,13 @@ static enum kosdec_sfd_mpeg_status decode_profile(const uint8_t *input, size_t b
         while((f = sfd_picture_next(ctx, &video, &buffer))) {
             if(ctx->stats.frames >= expected_frames) media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_INVALID);
             if(video.width != 320 || video.height != 240) media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_INVALID);
-            memcpy(resident->pixels, f->plane[0], 320 * 240);
-            memcpy(resident->pixels + 320 * 240, f->plane[1], 160 * 120);
-            memcpy(resident->pixels + 320 * 240 + 160 * 120, f->plane[2], 160 * 120);
-            if(frame && frame(resident->pixels, ctx->stats.frames, user))
-                media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_CALLBACK);
+            if(frame) {
+                memcpy(resident->pixels, f->plane[0], 320 * 240);
+                memcpy(resident->pixels + 320 * 240, f->plane[1], 160 * 120);
+                memcpy(resident->pixels + 320 * 240 + 160 * 120, f->plane[2], 160 * 120);
+                if(frame(resident->pixels, ctx->stats.frames, user))
+                    media_mpeg_fail(ctx, KOSDEC_SFD_MPEG_CALLBACK);
+            }
             ++ctx->stats.frames;
         }
         if(ctx->stats.frames != expected_frames || buffer.consumed != bytes)
@@ -651,7 +647,9 @@ static enum kosdec_sfd_mpeg_stream_result write_coded(
     if(packet && s->saw_end)
         return consume_end_padding(s, packet, 0, consumed);
 
-    if(s->buffer.consumed) {
+    /* Keep the consumed prefix while the incoming fragment fits. Only
+       slide the unread suffix when the writer actually needs the room. */
+    if(s->buffer.consumed && bytes > s->coded_capacity - s->buffer.length) {
         s->buffer.length -= s->buffer.consumed;
         memmove(s->coded, s->coded + s->buffer.consumed, s->buffer.length);
         s->buffer.consumed = 0;

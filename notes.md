@@ -781,6 +781,14 @@ Key-on begins a fresh phase; it does not promise continuity of fractional
 interpolation across silence. Public sample time remains at nominal
 source Hz. The libADX guide records the qualified rate range.
 
+### KOSdec compiler settings (2026-12-13)
+
+Use `-O3` for the MPEG picture decoder and bounded two-way loop unrolling
+for the ADX predictor. Keep other units at `-O2` and preserve explicit
+`SH_CFLAGS` overrides. These choices reduce simulated instruction counts
+on focused workloads; they do not relax floating-point rules or establish
+console throughput.
+
 ### Standalone AHX and AFS addons
 
 Build libAHX and libAFS independently; neither changes the dependencies of

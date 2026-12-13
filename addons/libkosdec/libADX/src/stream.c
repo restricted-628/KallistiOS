@@ -130,6 +130,7 @@ static struct kosdec_adx_stream_result read_step(
         s->cache_position = s->cache_frames = 0;
         ++s->wraps;
     }
+    bool direct = false;
     if(cached_pcm(s)) goto emit;
     if(s->input_used == s->input_count && s->byte_position < s->input_bytes) {
         if(s->staged_error) {
@@ -221,9 +222,14 @@ static struct kosdec_adx_stream_result read_step(
         if(group[ch * 18] & 0x80) {
             result.status = KOSDEC_ADX_INVALID; goto terminal;
         }
+    /* A split group or one crossing a loop end needs its unfiltered tail
+       even if the caller releases the loop before the next read. */
+    direct = capacity >= 32 && !s->seeking &&
+        (s->repeat ? d->loop.end_frame : d->total_frames) - s->source_frame >= 32;
+    int16_t *decoded = direct ? output : s->pcm;
     for(unsigned ch = 0; ch < d->channels; ++ch) {
         int clips = media_adx_channel_group(group + ch * 18, 32,
-            d->coefficient, d->history[ch], s->pcm + ch, d->channels);
+            d->coefficient, d->history[ch], decoded + ch, d->channels);
         if(clips < 0) { result.status = KOSDEC_ADX_INVALID; goto terminal; }
         d->clips += (uint32_t)clips;
     }
@@ -234,8 +240,9 @@ emit:;
     size_t frames = s->cache_frames - s->cache_position;
     if(frames > endpoint - s->source_frame) frames = endpoint - s->source_frame;
     if(frames > capacity) frames = capacity;
-    memcpy(output, s->pcm + s->cache_position * d->channels,
-           frames * d->channels * sizeof(*output));
+    if(!direct)
+        memcpy(output, s->pcm + s->cache_position * d->channels,
+               frames * d->channels * sizeof(*output));
     s->cache_position += (unsigned)frames;
     s->source_frame += (uint32_t)frames; s->returned_frames += frames;
     result.frames = frames;

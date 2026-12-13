@@ -141,8 +141,21 @@ static int16_t pcm16(float sample) {
 
 static void synthesize(struct kosdec_ahx_decoder *d, const float *subband, int16_t *pcm) {
     d->head = (d->head - 64u) & (HISTORY_LENGTH - 1);
-    for(unsigned row = 0; row < 64; ++row)
-        d->history[d->head + row] = dot(ahx_cosine[row], subband, AHX_SUBBANDS);
+    /* The generator checks the mirrored rows after binary32 rounding.
+       Both dot orders use sign-symmetric rounding toward zero. Preserve
+       the positive zero of the original sum on exact cancellation. */
+    float *current = d->history + d->head;
+    for(unsigned row = 0; row < 16; ++row) {
+        float value = dot(ahx_cosine[row], subband, AHX_SUBBANDS);
+        current[row] = value;
+        current[32 - row] = value == 0.0f ? 0.0f : -value;
+    }
+    current[16] = 0.0f;
+    for(unsigned row = 33; row <= 48; ++row) {
+        float value = dot(ahx_cosine[row - 17], subband, AHX_SUBBANDS);
+        current[row] = value;
+        current[96 - row] = value;
+    }
     for(unsigned i = 0; i < AHX_SUBBANDS; ++i) {
         float taps[16];
         for(unsigned tap = 0; tap < 16; ++tap) {

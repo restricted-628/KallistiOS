@@ -62,6 +62,12 @@ struct predictor {
     float latest, preceding;
 };
 
+/* Signed four-bit residuals in the predictor's exact Q16 domain. */
+static const float residual_q16[16] = {
+     0x0p16f,  0x1p16f,  0x2p16f,  0x3p16f,  0x4p16f,  0x5p16f,  0x6p16f,  0x7p16f,
+    -0x8p16f, -0x7p16f, -0x6p16f, -0x5p16f, -0x4p16f, -0x3p16f, -0x2p16f, -0x1p16f
+};
+
 SHZ_FORCE_INLINE void expand_block(struct predictor *p, const uint8_t block[18],
                                   unsigned frames, unsigned visible, int16_t *pcm,
                                   unsigned stride, unsigned *clips) {
@@ -72,9 +78,7 @@ SHZ_FORCE_INLINE void expand_block(struct predictor *p, const uint8_t block[18],
     float h2 = p->preceding;
     for(unsigned i = 0; i < frames; ++i) {
         unsigned packed = block[2 + i / 2];
-        int nibble = (int)((packed >> ((i & 1) ? 0 : 4)) & 15);
-        if(nibble >= 8) nibble -= 16;
-        float residual = (float)nibble * 0x1p16f;
+        float residual = residual_q16[(packed >> ((i & 1) ? 0 : 4)) & 15];
         float value = multiply(p->c1, h2);
         value = multiply_add(p->c0, h1, value);
         value = multiply_add(scale, residual, value);

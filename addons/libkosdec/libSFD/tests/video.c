@@ -1,6 +1,7 @@
 #include <kosdec/sfd.h>
 #include <kosdec/sfd_video.h>
 #include <kosdec/sfd_mpeg.h>
+#include "../src/convert_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +41,34 @@ static uint16_t color_oracle(unsigned y, unsigned u, unsigned v) {
     unsigned b = component(l + 516.0 / 256 * cb);
     return (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
 }
+static void check_wide_conversion(void) {
+    enum { width = 640, height = 480, stride = width + 3, size = width * height };
+    uint8_t *yuv = malloc(size * 3 / 2);
+    uint16_t *rgb = malloc(stride * height * sizeof(*rgb));
+    if(!yuv || !rgb) { ++failures; free(yuv); free(rgb); return; }
+    uint8_t curve[256];
+    for(unsigned i = 0; i < 256; ++i) curve[i] = (uint8_t)(255 - i);
+    for(unsigned i = 0; i < size * 3 / 2; ++i) yuv[i] = (uint8_t)(i * 37 + i / 17);
+    const struct kosdec_sfd_mpeg_frame frame = {
+        .y = yuv, .cb = yuv + size, .cr = yuv + size + size / 4,
+        .profile = KOSDEC_SFD_PICTURE_640X480
+    };
+    memset(rgb, 0xa5, stride * height * sizeof(*rgb));
+    sfd_rgb565_frame(&frame, rgb, stride, curve);
+    for(unsigned y = 0; y < height; ++y) {
+        for(unsigned x = 0; x < width; ++x) {
+            unsigned c = (y / 2) * (width / 2) + x / 2;
+            REQUIRE(rgb[y * stride + x] ==
+                color_oracle(curve[frame.y[y * width + x]], frame.cb[c], frame.cr[c]));
+        }
+        for(unsigned x = width; x < stride; ++x)
+            REQUIRE(rgb[y * stride + x] == 0xa5a5);
+    }
+    free(yuv);
+    free(rgb);
+}
 static void check_conversion(void) {
+    check_wide_conversion();
     uint8_t *yuv = malloc(KOSDEC_SFD_MPEG_FRAME_BYTES);
     uint16_t *rgb = malloc(320 * 240 * sizeof(*rgb));
     if(!yuv || !rgb) { ++failures; free(yuv); free(rgb); return; }
@@ -130,20 +158,20 @@ static void numeric_tests(void) {
     REQUIRE(kosdec_sfd_mpeg_test_predict(true, true, false, 0, 1) == 57);
     REQUIRE(kosdec_sfd_mpeg_test_predict(true, false, false, 1, 1) == 47);
     REQUIRE(kosdec_sfd_mpeg_test_predict(false, true, false, -1, -1) == 4);
-    static const unsigned weights[] = {8,16,19,22,24,26,27,29,32,34,35,37,38,40,46,48,56,58,69,83};
     unsigned cases = 0;
     for(int level = -256; level <= 255; ++level)
         for(unsigned q = 0; q <= 31; ++q)
-            for(unsigned w = 0; w < sizeof(weights) / sizeof(weights[0]); ++w)
+            for(unsigned w = 0; w <= 255; ++w)
                 for(int intra = 0; intra < 2; ++intra) {
-                    int value = level * 2;
-                    if(!intra) value += value < 0 ? -1 : 1;
-                    value *= (int)(q * weights[w]);
-                    value = value >= 0 ? value / 16 : -((-value + 15) / 16);
-                    if(value % 2 == 0) value -= value > 0 ? 1 : -1;
+                    /* Reference: original binary32 inverse quantization. */
+                    float value = level * 2.0f;
+                    if(!intra) value += value < 0 ? -1.0f : 1.0f;
+                    value = floorf(value * q * w * 0.0625f);
+                    if(value == 2.0f * floorf(value * 0.5f))
+                        value -= value > 0 ? 1.0f : -1.0f;
                     if(value < -2048) value = -2048;
                     if(value > 2047) value = 2047;
-                    REQUIRE(kosdec_sfd_mpeg_test_dequant((float)level, q, weights[w], intra) == (float)value);
+                    REQUIRE(kosdec_sfd_mpeg_test_dequant((float)level, q, w, intra) == value);
                     ++cases;
                 }
     for(int p = -256; p <= 255; ++p) for(int d = -255; d <= 255; ++d) {
@@ -444,6 +472,11 @@ cleanup:
 }
 
 int main(int argc, char **argv) {
+    if(argc == 2 && !strcmp(argv[1], "--numeric")) {
+        numeric_tests();
+        check_classified_idct();
+        return failures ? 1 : 0;
+    }
     if(argc == 3 && !strcmp(argv[1], "--halfpel"))
         return check_fast_picture_stream(argv[2]);
     if(argc != 2) { fprintf(stderr, "usage: sfd-test fixture-directory\n"); return 2; }

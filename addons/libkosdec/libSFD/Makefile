@@ -19,6 +19,11 @@ AV_FIXTURES ?= $(FIXTURES)
 AV_TAIL_FIXTURES ?= $(AV_FIXTURES)/tail
 ADX_ARCHIVE ?= ../libADX/.build/sh4/libADX.a
 PREFIX ?= $(KOS_BASE)/addons
+# Specialize the repeated motion and reconstruction loops, not the player,
+# demux or floating-point kernels. Respect explicit debug/size profiles.
+ifeq ($(origin SH_CFLAGS),undefined)
+$(BUILD)/sh4/decoder.o: private SH_CFLAGS := -O3
+endif
 SH_CFLAGS ?= -O2
 HOST_CFLAGS ?= -O2
 STRICT = -std=gnu17 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fno-lto
@@ -166,7 +171,8 @@ present-test: $(BUILD)/host/present $(BUILD)/host/render $(BUILD)/host/pvr-scene
 	$(abspath $(BUILD))/host/present
 	$(abspath $(BUILD))/host/render
 	$(abspath $(BUILD))/host/pvr-scene
-test: $(BUILD)/host/color $(BUILD)/host/demux present-test
+test: $(BUILD)/host/color $(BUILD)/host/demux $(BUILD)/host/video present-test
+	$(abspath $(BUILD))/host/video --numeric
 	python3 tests/selector.py $(BUILD)/host --cc '$(HOST_CC)'
 	$(abspath $(BUILD))/host/color
 	$(abspath $(BUILD))/host/demux
