@@ -6,6 +6,7 @@
 
 #include <dc/collision.h>
 
+#include <sh4zam/shz_scalar.h>
 #include <sh4zam/shz_vector.h>
 
 #include <errno.h>
@@ -34,9 +35,14 @@ static int finite_radius(float radius) {
     return isfinite(radius) && radius >= 0.0f;
 }
 
+static float largest_extent(const collision_obb_t *box) {
+    return shz_fmaxf(box->half_extents.x,
+                     shz_fmaxf(box->half_extents.y, box->half_extents.z));
+}
+
 static float point_scale(const point_t *point) {
-    return fmaxf(fabsf(point->x),
-                 fmaxf(fabsf(point->y), fabsf(point->z)));
+    return shz_fmaxf(shz_fabsf(point->x),
+                     shz_fmaxf(shz_fabsf(point->y), shz_fabsf(point->z)));
 }
 
 static xyz_t subtract(const point_t *lhs, const point_t *rhs) {
@@ -109,7 +115,8 @@ static int unit_xyz(xyz_t input, xyz_t *output) {
         errno = EINVAL;
         return -1;
     }
-    scale = fmaxf(fabsf(input.x), fmaxf(fabsf(input.y), fabsf(input.z)));
+    scale = shz_fmaxf(shz_fabsf(input.x),
+                      shz_fmaxf(shz_fabsf(input.y), shz_fabsf(input.z)));
     if(scale == 0.0f) {
         errno = EDOM;
         return -1;
@@ -154,9 +161,9 @@ static int triangle_basis(const collision_triangle_t *triangle, xyz_t *first,
         errno = EINVAL;
         return -1;
     }
-    scale = fmaxf(point_scale(&triangle->first),
-                  fmaxf(point_scale(&triangle->second),
-                        point_scale(&triangle->third)));
+    scale = shz_fmaxf(point_scale(&triangle->first),
+                      shz_fmaxf(point_scale(&triangle->second),
+                                point_scale(&triangle->third)));
     if(scale == 0.0f) {
         errno = EDOM;
         return -1;
@@ -194,12 +201,12 @@ static int obb_valid(const collision_obb_t *box) {
                            box->axes[i].z };
         length = magnitude_squared(axes[i]);
         if(!isfinite(length) ||
-           fabsf(length - 1.0f) > 64.0f * FLT_EPSILON)
+           shz_fabsf(length - 1.0f) > 64.0f * FLT_EPSILON)
             return 0;
     }
     for(i = 0; i < 3; ++i) {
         for(j = i + 1; j < 3; ++j) {
-            if(fabsf(dot(axes[i], axes[j])) > 64.0f * FLT_EPSILON)
+            if(shz_fabsf(dot(axes[i], axes[j])) > 64.0f * FLT_EPSILON)
                 return 0;
         }
     }
@@ -289,9 +296,9 @@ static xyz_t scaled_subtract(const point_t *lhs, const point_t *rhs,
 static int point_segment_parameter(const point_t *point,
                                    const collision_segment_t *segment,
                                    float *output) {
-    float scale = geometry_scale(fmaxf(point_scale(point),
-                                       fmaxf(point_scale(&segment->start),
-                                             point_scale(&segment->end))));
+    float scale = geometry_scale(shz_fmaxf(
+        point_scale(point), shz_fmaxf(point_scale(&segment->start),
+                                     point_scale(&segment->end))));
     xyz_t direction = scaled_subtract(&segment->end, &segment->start, scale);
     xyz_t from_start = scaled_subtract(point, &segment->start, scale);
     float denominator = magnitude_squared(direction);
@@ -317,9 +324,9 @@ static int point_segment_parameter(const point_t *point,
 static int segment_parameters(const collision_segment_t *first,
                               const collision_segment_t *second,
                               float *first_output, float *second_output) {
-    float scale = geometry_scale(
-        fmaxf(fmaxf(point_scale(&first->start), point_scale(&first->end)),
-              fmaxf(point_scale(&second->start), point_scale(&second->end))));
+    float scale = geometry_scale(shz_fmaxf(
+        shz_fmaxf(point_scale(&first->start), point_scale(&first->end)),
+        shz_fmaxf(point_scale(&second->start), point_scale(&second->end))));
     xyz_t first_direction = scaled_subtract(&first->end, &first->start, scale);
     xyz_t second_direction = scaled_subtract(&second->end, &second->start,
                                              scale);
@@ -409,8 +416,8 @@ static int point_distance_within_radii(const point_t *first,
                                        const point_t *second,
                                        float first_radius,
                                        float second_radius) {
-    float scale = fmaxf(fmaxf(point_scale(first), point_scale(second)),
-                        fmaxf(first_radius, second_radius));
+    float scale = shz_fmaxf(shz_fmaxf(point_scale(first), point_scale(second)),
+                            shz_fmaxf(first_radius, second_radius));
     xyz_t delta;
     float radius;
 
@@ -440,8 +447,8 @@ int collision_plane_from_points(const point_t *first, const point_t *second,
 
     /* Scaling both edges by one common value preserves the cross-product
        direction while preventing valid large coordinates from overflowing. */
-    scale = fmaxf(point_scale(first),
-                  fmaxf(point_scale(second), point_scale(third)));
+    scale = shz_fmaxf(point_scale(first),
+                      shz_fmaxf(point_scale(second), point_scale(third)));
     if(scale == 0.0f) {
         errno = ERANGE;
         return -1;
@@ -539,7 +546,7 @@ int collision_point_plane_project(const point_t *point,
     normal = (xyz_t){ plane->normal.x, plane->normal.y, plane->normal.z };
     normal_length = magnitude_squared(normal);
     if(!isfinite(normal_length) ||
-       fabsf(normal_length - 1.0f) > 32.0f * FLT_EPSILON) {
+       shz_fabsf(normal_length - 1.0f) > 32.0f * FLT_EPSILON) {
         errno = EDOM;
         return -1;
     }
@@ -745,7 +752,7 @@ int collision_ray_intersects_triangle(
         errno = ERANGE;
         return -1;
     }
-    if(fabsf(determinant) <= limit)
+    if(shz_fabsf(determinant) <= limit)
         return 0;
 
     inverse = 1.0f / determinant;
@@ -786,7 +793,7 @@ int collision_ray_intersects_triangle(
     result.first_weight = 1.0f - second_weight - third_weight;
     result.second_weight = second_weight;
     result.third_weight = third_weight;
-    result.distance = fmaxf(0.0f, scaled_distance) * scale;
+    result.distance = shz_fmaxf(0.0f, scaled_distance) * scale;
     if(!isfinite(result.distance) || unit_xyz(normal, &normal) < 0) {
         errno = ERANGE;
         return -1;
@@ -830,10 +837,9 @@ int collision_ray_intersects_obb(const collision_ray_t *ray,
     }
     if(ray_direction(ray, &direction) < 0)
         return -1;
-    scale = geometry_scale(fmaxf(
-        fmaxf(point_scale(&ray->origin), point_scale(&box->center)),
-        fmaxf(box->half_extents.x,
-              fmaxf(box->half_extents.y, box->half_extents.z))));
+    scale = geometry_scale(shz_fmaxf(
+        shz_fmaxf(point_scale(&ray->origin), point_scale(&box->center)),
+        largest_extent(box)));
     center_delta = scaled_subtract(&ray->origin, &box->center, scale);
     if(!difference_valid(center_delta)) {
         errno = ERANGE;
@@ -850,7 +856,7 @@ int collision_ray_intersects_obb(const collision_ray_t *ray,
             errno = ERANGE;
             return -1;
         }
-        if(fabsf(slope) <= 64.0f * FLT_EPSILON) {
+        if(shz_fabsf(slope) <= 64.0f * FLT_EPSILON) {
             if(origin < -extent || origin > extent)
                 return 0;
         }
@@ -863,8 +869,8 @@ int collision_ray_intersects_obb(const collision_ray_t *ray,
                 first = second;
                 second = temporary;
             }
-            entry = fmaxf(entry, first);
-            exit = fminf(exit, second);
+            entry = shz_fmaxf(entry, first);
+            exit = shz_fminf(exit, second);
             if(exit < entry)
                 return 0;
         }
@@ -987,9 +993,9 @@ int collision_aabb_intersects_sphere(const collision_aabb_t *box,
         return -1;
     }
     closest = (point_t){
-        fminf(fmaxf(sphere->center.x, box->minimum.x), box->maximum.x),
-        fminf(fmaxf(sphere->center.y, box->minimum.y), box->maximum.y),
-        fminf(fmaxf(sphere->center.z, box->minimum.z), box->maximum.z),
+        shz_clampf(sphere->center.x, box->minimum.x, box->maximum.x),
+        shz_clampf(sphere->center.y, box->minimum.y, box->maximum.y),
+        shz_clampf(sphere->center.z, box->minimum.z, box->maximum.z),
         1.0f
     };
     return point_distance_within_radii(&sphere->center, &closest,
@@ -1008,11 +1014,9 @@ int collision_obb_intersects_sphere(const collision_obb_t *box,
         errno = EINVAL;
         return -1;
     }
-    scale = geometry_scale(fmaxf(
-        fmaxf(point_scale(&box->center), point_scale(&sphere->center)),
-        fmaxf(sphere->radius,
-              fmaxf(box->half_extents.x,
-                    fmaxf(box->half_extents.y, box->half_extents.z)))));
+    scale = geometry_scale(shz_fmaxf(
+        shz_fmaxf(point_scale(&box->center), point_scale(&sphere->center)),
+        shz_fmaxf(sphere->radius, largest_extent(box))));
     center_delta = scaled_subtract(&sphere->center, &box->center, scale);
     if(!difference_valid(center_delta)) {
         errno = ERANGE;
@@ -1020,9 +1024,9 @@ int collision_obb_intersects_sphere(const collision_obb_t *box,
     }
     for(i = 0; i < 3; ++i) {
         xyz_t axis = { box->axes[i].x, box->axes[i].y, box->axes[i].z };
-        float projection = fabsf(dot(center_delta, axis));
+        float projection = shz_fabsf(dot(center_delta, axis));
         float extent = obb_extent(box, i) / scale;
-        float excess = fmaxf(projection - extent, 0.0f);
+        float excess = shz_fmaxf(projection - extent, 0.0f);
 
         squared_distance += excess * excess;
     }
@@ -1052,13 +1056,9 @@ int collision_obb_intersects_obb(const collision_obb_t *first,
         errno = EINVAL;
         return -1;
     }
-    scale = geometry_scale(fmaxf(
-        fmaxf(point_scale(&first->center), point_scale(&second->center)),
-        fmaxf(fmaxf(first->half_extents.x, first->half_extents.y),
-              fmaxf(first->half_extents.z,
-                    fmaxf(fmaxf(second->half_extents.x,
-                                second->half_extents.y),
-                          second->half_extents.z)))));
+    scale = geometry_scale(shz_fmaxf(
+        shz_fmaxf(point_scale(&first->center), point_scale(&second->center)),
+        shz_fmaxf(largest_extent(first), largest_extent(second))));
     centers = scaled_subtract(&second->center, &first->center, scale);
     if(!difference_valid(centers)) {
         errno = ERANGE;
@@ -1077,7 +1077,7 @@ int collision_obb_intersects_obb(const collision_obb_t *first,
     for(i = 0; i < 3; ++i) {
         for(j = 0; j < 3; ++j) {
             rotation[i][j] = dot(first_axes[i], second_axes[j]);
-            absolute[i][j] = fabsf(rotation[i][j]) +
+            absolute[i][j] = shz_fabsf(rotation[i][j]) +
                              16.0f * FLT_EPSILON;
         }
     }
@@ -1090,11 +1090,11 @@ int collision_obb_intersects_obb(const collision_obb_t *first,
                               second_extents[1] * absolute[i][1] +
                               second_extents[2] * absolute[i][2];
 
-        if(fabsf(translation[i]) > first_extents[i] + second_radius)
+        if(shz_fabsf(translation[i]) > first_extents[i] + second_radius)
             return 0;
     }
     for(j = 0; j < 3; ++j) {
-        float projected = fabsf(translation[0] * rotation[0][j] +
+        float projected = shz_fabsf(translation[0] * rotation[0][j] +
                                  translation[1] * rotation[1][j] +
                                  translation[2] * rotation[2][j]);
         float first_radius = first_extents[0] * absolute[0][j] +
@@ -1111,7 +1111,7 @@ int collision_obb_intersects_obb(const collision_obb_t *first,
         for(j = 0; j < 3; ++j) {
             int second_next = (j + 1) % 3;
             int second_last = (j + 2) % 3;
-            float projected = fabsf(
+            float projected = shz_fabsf(
                 translation[first_last] * rotation[first_next][j] -
                 translation[first_next] * rotation[first_last][j]);
             float first_radius =
@@ -1175,15 +1175,15 @@ int collision_capsule_bounds(const collision_capsule_t *capsule,
         return -1;
     }
     bounds.minimum = (point_t){
-        fminf(capsule->start.x, capsule->end.x) - capsule->radius,
-        fminf(capsule->start.y, capsule->end.y) - capsule->radius,
-        fminf(capsule->start.z, capsule->end.z) - capsule->radius,
+        shz_fminf(capsule->start.x, capsule->end.x) - capsule->radius,
+        shz_fminf(capsule->start.y, capsule->end.y) - capsule->radius,
+        shz_fminf(capsule->start.z, capsule->end.z) - capsule->radius,
         1.0f
     };
     bounds.maximum = (point_t){
-        fmaxf(capsule->start.x, capsule->end.x) + capsule->radius,
-        fmaxf(capsule->start.y, capsule->end.y) + capsule->radius,
-        fmaxf(capsule->start.z, capsule->end.z) + capsule->radius,
+        shz_fmaxf(capsule->start.x, capsule->end.x) + capsule->radius,
+        shz_fmaxf(capsule->start.y, capsule->end.y) + capsule->radius,
+        shz_fmaxf(capsule->start.z, capsule->end.z) + capsule->radius,
         1.0f
     };
     if(!finite_xyz(&bounds.minimum) || !finite_xyz(&bounds.maximum)) {
@@ -1206,14 +1206,12 @@ int collision_obb_bounds(const collision_obb_t *box,
         errno = EINVAL;
         return -1;
     }
-    scale = geometry_scale(fmaxf(box->half_extents.x,
-                                 fmaxf(box->half_extents.y,
-                                       box->half_extents.z)));
+    scale = geometry_scale(largest_extent(box));
     for(component = 0; component < 3; ++component) {
         float sum = 0.0f;
 
         for(axis = 0; axis < 3; ++axis) {
-            sum += fabsf(axis_component(&box->axes[axis], component)) *
+            sum += shz_fabsf(axis_component(&box->axes[axis], component)) *
                    (obb_extent(box, axis) / scale);
         }
         extent[component] = sum * scale;
@@ -1269,12 +1267,12 @@ int collision_aabb_from_points(const void *points, size_t point_count,
             errno = EDOM;
             return -1;
         }
-        bounds.minimum.x = fminf(bounds.minimum.x, point.x);
-        bounds.minimum.y = fminf(bounds.minimum.y, point.y);
-        bounds.minimum.z = fminf(bounds.minimum.z, point.z);
-        bounds.maximum.x = fmaxf(bounds.maximum.x, point.x);
-        bounds.maximum.y = fmaxf(bounds.maximum.y, point.y);
-        bounds.maximum.z = fmaxf(bounds.maximum.z, point.z);
+        bounds.minimum.x = shz_fminf(bounds.minimum.x, point.x);
+        bounds.minimum.y = shz_fminf(bounds.minimum.y, point.y);
+        bounds.minimum.z = shz_fminf(bounds.minimum.z, point.z);
+        bounds.maximum.x = shz_fmaxf(bounds.maximum.x, point.x);
+        bounds.maximum.y = shz_fmaxf(bounds.maximum.y, point.y);
+        bounds.maximum.z = shz_fmaxf(bounds.maximum.z, point.z);
     }
     bounds.minimum.w = 1.0f;
     bounds.maximum.w = 1.0f;

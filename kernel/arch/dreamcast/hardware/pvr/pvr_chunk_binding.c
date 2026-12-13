@@ -5,16 +5,13 @@
 */
 
 #include <dc/pvr_chunk_binding.h>
+#include <dc/sh4zam.h>
 
 #include <errno.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
-
-#ifdef __DREAMCAST__
-#include <dc/sh4zam.h>
-#endif
 
 #include "pvr_lighting_internal.h"
 #include "pvr_chunk_layer_internal.h"
@@ -985,7 +982,7 @@ static int canonical_position_apply(
        !isfinite(attributes->position.y) ||
        !isfinite(attributes->position.z) ||
        !isfinite(attributes->position.w) ||
-       fabsf(attributes->position.w) <= FLT_MIN) {
+       shz_fabsf(attributes->position.w) <= FLT_MIN) {
         errno = EDOM;
         return -1;
     }
@@ -1011,7 +1008,6 @@ static int point_transform(const matrix_t *matrix, const point_t *source,
     float y;
     float z;
     float w;
-#ifdef __DREAMCAST__
     shz_mat4x4_t transform;
     shz_vec4_t transformed;
 
@@ -1025,18 +1021,8 @@ static int point_transform(const matrix_t *matrix, const point_t *source,
     y = transformed.y;
     z = transformed.z;
     w = transformed.w;
-#else
-    x = (*matrix)[0][0] * source->x + (*matrix)[1][0] * source->y +
-        (*matrix)[2][0] * source->z + (*matrix)[3][0];
-    y = (*matrix)[0][1] * source->x + (*matrix)[1][1] * source->y +
-        (*matrix)[2][1] * source->z + (*matrix)[3][1];
-    z = (*matrix)[0][2] * source->x + (*matrix)[1][2] * source->y +
-        (*matrix)[2][2] * source->z + (*matrix)[3][2];
-    w = (*matrix)[0][3] * source->x + (*matrix)[1][3] * source->y +
-        (*matrix)[2][3] * source->z + (*matrix)[3][3];
-#endif
     if(!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(w) ||
-       fabsf(w) <= FLT_MIN) {
+       shz_fabsf(w) <= FLT_MIN) {
         errno = EDOM;
         return -1;
     }

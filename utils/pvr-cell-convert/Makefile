@@ -24,6 +24,8 @@ SOURCES = pvr-cell-convert.c \
 
 all: $(TARGET)
 
+$(TARGET): ../../kernel/arch/dreamcast/hardware/pvr/pvr_billboard_internal.h \
+           ../../kernel/arch/dreamcast/hardware/pvr/pvr_2d_rotation.h
 $(TARGET): $(SOURCES)
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(SOURCES) $(LDLIBS) -o $@
 

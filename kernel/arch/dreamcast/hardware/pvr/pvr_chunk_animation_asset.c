@@ -5,6 +5,7 @@
 */
 
 #include <dc/pvr_chunk_animation_asset.h>
+#include <dc/sh4zam.h>
 
 #include <errno.h>
 #include <float.h>
@@ -133,10 +134,8 @@ static int quaternion_valid(const anim_quaternion_t *quaternion) {
     if(!isfinite(quaternion->w) || !isfinite(quaternion->x) ||
        !isfinite(quaternion->y) || !isfinite(quaternion->z))
         return 0;
-    magnitude_squared = quaternion->w * quaternion->w +
-                        quaternion->x * quaternion->x +
-                        quaternion->y * quaternion->y +
-                        quaternion->z * quaternion->z;
+    magnitude_squared = shz_quat_magnitude_sqr(shz_quat_init(
+        quaternion->w, quaternion->x, quaternion->y, quaternion->z));
     return isfinite(magnitude_squared) && magnitude_squared > FLT_MIN;
 }
 

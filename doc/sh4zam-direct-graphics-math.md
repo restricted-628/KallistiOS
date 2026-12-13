@@ -1,6 +1,6 @@
 # Direct SH4ZAM graphics math
 
-The new graphics stack uses the official SH4ZAM v0.9.0 submodule directly.
+The graphics stack uses the [pinned SH4ZAM submodule](../addons/libsh4zam/README.md) directly.
 The upstream source and its authorship/history are unchanged. This pass does
 not remove the public legacy KOS math API or rewrite unrelated old examples.
 

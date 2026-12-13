@@ -126,12 +126,14 @@ int pvr_deform_bounds_calculate(const pvr_deform_stream_t *vertices,
         center[component] = (float)midpoint;
         radius_squared += half * half;
     }
-    if(!isfinite(radius_squared) || sqrt(radius_squared) > FLT_MAX) {
+    /* Squared half-extents can exceed FLT_MAX for a valid float radius. */
+    double radius = sqrt(radius_squared);
+    if(!isfinite(radius) || radius > FLT_MAX) {
         errno = ERANGE;
         return -1;
     }
     calculated.center.w = 1.0f;
-    calculated.radius = (float)sqrt(radius_squared);
+    calculated.radius = (float)radius;
     *bounds = calculated;
     return 0;
 }

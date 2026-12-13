@@ -8,6 +8,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-12 — Compact Chunk and PVR math
+
+- Share SH4ZAM transforms and billboard checks across host and Dreamcast.
+  Route lighting, particle, animation, collision and tile bounds math through
+  the pinned APIs. Add a [graphics archive check](doc/sh4zam-consumer-audit.md#graphics-archive-check-2026-12-12)
+  for unexpected libm calls while retaining wide-range calculations.
+
 ## 2026-12-12 — SH4DER transfer batches
 
 - Add [caller-polled transfer batches](addons/libsh4der/README.md#scheduling-transfers)

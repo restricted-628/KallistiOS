@@ -3,6 +3,7 @@
 #include <sh4der_kos_focus.h>
 #include <errno.h>
 #include <math.h>
+#include <sh4zam/shz_scalar.h>
 
 int sh4der_kos_focus_prepare(sh4der_kos_focus_plan_t *out,
     const sh4der_focus_mask_t *m) {
@@ -21,7 +22,7 @@ int sh4der_kos_focus_prepare(sh4der_kos_focus_plan_t *out,
         next.inverse[i] = sh4der_recip_pos_(outer - extent[i]);
         if(!isfinite(next.inverse[i])) { errno = ERANGE; return -1; }
     }
-    float dx = fabsf(m->cx) + 640, dy = fabsf(m->cy) + 480;
+    float dx = shz_fabsf(m->cx) + 640, dy = shz_fabsf(m->cy) + 480;
     if(!isfinite(dx * dx + dy * dy)) { errno = ERANGE; return -1; }
     *out = next;
     return 0;

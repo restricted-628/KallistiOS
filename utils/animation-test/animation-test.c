@@ -342,6 +342,24 @@ static void test_euler_tracks(void) {
     };
     anim_transform_t transform;
 
+    {
+        const float pi = 3.14159265358979323846f;
+        const anim_vector_key_t turns[] = {
+            { 0.0f, { 0.0f, 0.0f, 0.0f, 0.0f } },
+            /* Near 19 pi, rounding 9 * tau before subtraction would
+               put the remainder above pi and reverse the arc. */
+            { 1.0f, { pi, -pi, 0x1.dd85a8p+5f, 0.0f } }
+        };
+        anim_track_view_t arcs = open_track(
+            ANIM_VALUE_VECTOR, ANIM_INTERPOLATION_LINEAR,
+            turns, 2, sizeof(turns[0]));
+
+        assert(anim_track_sample_euler(&arcs, 0.5f, &sampled, NULL) == 0);
+        assert(close_enough(sampled.x, pi * 0.5f));
+        assert(close_enough(sampled.y, -pi * 0.5f));
+        assert(close_enough(sampled.z, pi * 0.5f));
+    }
+
     assert(anim_track_sample_euler(&track, 0.5f, &sampled, NULL) == 0);
     assert(close_enough(sampled.x, 0.0f) &&
            close_enough(sampled.y, 0.0f) &&

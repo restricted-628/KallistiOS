@@ -136,10 +136,14 @@ static int prepare(const pvr_tilemap_t *map, const pvr_tilemap_view_t *view,
         double my = (window->a * y - window->c * x) / determinant + view->scroll_y;
         if(!isfinite(mx) || !isfinite(my))
             return fail(ERANGE);
-        min_x = fmin(min_x, mx);
-        max_x = fmax(max_x, mx);
-        min_y = fmin(min_y, my);
-        max_y = fmax(max_y, my);
+        if(mx < min_x)
+            min_x = mx;
+        if(mx > max_x)
+            max_x = mx;
+        if(my < min_y)
+            min_y = my;
+        if(my > max_y)
+            max_y = my;
     }
     x0 = floor(min_x / map->tile_width) - 1.0;
     x1 = ceil(max_x / map->tile_width) + 1.0;
@@ -234,10 +238,10 @@ static int tile_geometry(pvr_vertex_t output[TILE_VERTICES], size_t *count,
             return fail(ERANGE);
         quad[i].x = (float)sx;
         quad[i].y = (float)sy;
-        min_x = fminf(min_x, quad[i].x);
-        max_x = fmaxf(max_x, quad[i].x);
-        min_y = fminf(min_y, quad[i].y);
-        max_y = fmaxf(max_y, quad[i].y);
+        min_x = shz_fminf(min_x, quad[i].x);
+        max_x = shz_fmaxf(max_x, quad[i].x);
+        min_y = shz_fminf(min_y, quad[i].y);
+        max_y = shz_fmaxf(max_y, quad[i].y);
         inside &= quad[i].x >= view->left && quad[i].x <= view->right &&
                   quad[i].y >= view->top && quad[i].y <= view->bottom;
     }

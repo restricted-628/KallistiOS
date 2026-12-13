@@ -7,6 +7,7 @@
 #include <dc/pvr_sprite_geometry.h>
 
 #include "pvr_2d_rotation.h"
+#include "pvr_billboard_internal.h"
 
 #include <errno.h>
 #include <float.h>
@@ -69,40 +70,6 @@ static int matrix_valid(const matrix_t *matrix) {
         }
     }
     return 1;
-}
-
-static int basis_valid(const pvr_sprite_billboard_basis_t *basis) {
-    float x_length;
-    float y_length;
-    float cross_x;
-    float cross_y;
-    float cross_z;
-    float cross_length;
-
-    if(!basis || !finite3(basis->x_axis.x, basis->x_axis.y,
-                          basis->x_axis.z) ||
-       !finite3(basis->y_axis.x, basis->y_axis.y, basis->y_axis.z))
-        return 0;
-    x_length = basis->x_axis.x * basis->x_axis.x +
-               basis->x_axis.y * basis->x_axis.y +
-               basis->x_axis.z * basis->x_axis.z;
-    y_length = basis->y_axis.x * basis->y_axis.x +
-               basis->y_axis.y * basis->y_axis.y +
-               basis->y_axis.z * basis->y_axis.z;
-    cross_x = basis->x_axis.y * basis->y_axis.z -
-              basis->x_axis.z * basis->y_axis.y;
-    cross_y = basis->x_axis.z * basis->y_axis.x -
-              basis->x_axis.x * basis->y_axis.z;
-    cross_z = basis->x_axis.x * basis->y_axis.y -
-              basis->x_axis.y * basis->y_axis.x;
-    cross_length = cross_x * cross_x + cross_y * cross_y +
-                   cross_z * cross_z;
-    /* Independent axes make the fourth hardware corner and its inferred
-       depth unambiguous. Orthonormality is intentionally not required: a
-       caller may use the shared basis for an explicit skew or scale. */
-    return isfinite(x_length) && x_length > FLT_MIN &&
-           isfinite(y_length) && y_length > FLT_MIN &&
-           isfinite(cross_length) && cross_length > FLT_MIN;
 }
 
 static int source_preflight(pvr_sprite_txr_t *output, size_t output_capacity,
@@ -273,7 +240,7 @@ static int compile_packets(pvr_sprite_txr_t *output, size_t output_capacity,
     if(source_preflight(output, output_capacity, atlas, stream, screen_space,
                         &visible_count) < 0)
         return -1;
-    if(!basis_valid(basis)) {
+    if(!pvr_billboard_basis_valid(basis)) {
         errno = EINVAL;
         return -1;
     }

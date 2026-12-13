@@ -21,6 +21,8 @@ HEADERS = $(addprefix ../../kernel/arch/dreamcast/include/dc/, \
 .PHONY: all test clean dreamcast
 all: $(TARGET)
 
+$(TARGET): ../../kernel/arch/dreamcast/hardware/pvr/pvr_billboard_internal.h \
+           ../../kernel/arch/dreamcast/hardware/pvr/pvr_2d_rotation.h
 $(TARGET): $(SOURCES) $(HEADERS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(SOURCES) $(LDLIBS) -o $@
 

@@ -11,7 +11,7 @@
    argument reduction: a float approximation of 2*pi accumulates error
    with every turn, and a direct signed FTRC eventually saturates. */
 static inline shz_sincos_t pvr_2d_sincos(float radians) {
-    if(fabsf(radians) <= 64.0f)
+    if(shz_fabsf(radians) <= 64.0f)
         return shz_sincosf(radians);
 
     return (shz_sincos_t){ .sin = sinf(radians), .cos = cosf(radians) };

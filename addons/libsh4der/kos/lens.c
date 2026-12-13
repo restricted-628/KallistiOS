@@ -3,6 +3,7 @@
 #include <sh4der_kos_lens.h>
 #include <errno.h>
 #include <math.h>
+#include <sh4zam/shz_scalar.h>
 #include <string.h>
 static int unit(float x) {return isfinite(x) && x>=0 && x<=1;}
 int sh4der_kos_lens_vignette(const sh4der_lens_vig_t *v, float z,
@@ -83,7 +84,8 @@ int sh4der_kos_lens_hits(const sh4der_kos_overlay_t *overlay,
     for(unsigned i=0;i<count;++i) {
         const sh4der_lens_hit_t *h=&slots[i];if(!h->on) continue;
         if(!isfinite(h->age) || h->age<0 || !isfinite(h->dx) || !isfinite(h->dy) ||
-           fabsf(h->dx)>1.001f || fabsf(h->dy)>1.001f || fabsf(h->dx)+fabsf(h->dy)<.5f) {errno=EDOM;return -1;}
+           shz_fabsf(h->dx)>1.001f || shz_fabsf(h->dy)>1.001f ||
+           shz_fabsf(h->dx)+shz_fabsf(h->dy)<.5f) {errno=EDOM;return -1;}
         float alpha=sh4der_lens_hit_alpha(h->age);if(alpha<=0) continue;
         if(n>=capacity) {errno=ENOSPC;return -1;}
         float depth=z+n*z_step;if(!isfinite(depth) || depth<=last) {errno=ERANGE;return -1;}last=depth;

@@ -1,7 +1,7 @@
 #include <sh4der_kos_routed_lighting.h>
 
 #include <errno.h>
-#include <math.h>
+#include <sh4zam/shz_scalar.h>
 
 int sh4der_kos_routed_lighting_prepare(
     sh4der_kos_routed_lighting_plan_t *plan,
@@ -54,7 +54,8 @@ int sh4der_kos_routed_lighting_prepare(
             continue;
         const sh4der_kos_routed_directional_light_t *light = &lights[i];
         const float length2 = shz_vec3_dot(light->direction, light->direction);
-        if(!(fabsf(length2 - 1.0f) <= 0.001f && fabsf(light->gain) <= 1.0f)) {
+        if(!(shz_fabsf(length2 - 1.0f) <= 0.001f &&
+             shz_fabsf(light->gain) <= 1.0f)) {
             errno = EDOM;
             return -1;
         }

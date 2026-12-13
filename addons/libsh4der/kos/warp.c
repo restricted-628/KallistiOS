@@ -3,6 +3,7 @@
 #include <sh4der_kos_warp.h>
 #include <errno.h>
 #include <math.h>
+#include <sh4zam/shz_scalar.h>
 #include <string.h>
 
 int sh4der_kos_warp_grid_prepare(sh4der_kos_warp_grid_t *out, unsigned nx, unsigned ny) {
@@ -29,7 +30,7 @@ static int sources(const sh4der_warp_frame_t *f) {
            !isfinite(s->strength) || s->strength<0 || s->strength>1) { errno=EDOM;return -1; }
         if(s->kind==SH4DER_WARP_RING) {
             if(!isfinite(s->cx) || !isfinite(s->cy)) { errno=EDOM;return -1; }
-            float dx=fabsf(s->cx)+320,dy=fabsf(s->cy)+240;
+            float dx=shz_fabsf(s->cx)+320,dy=shz_fabsf(s->cy)+240;
             if(!isfinite(dx*dx+dy*dy) || !isfinite(s->age*SH4DER_WARP_RING_SPEED)) { errno=ERANGE;return -1; }
         } else {
             float phase;

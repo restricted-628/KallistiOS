@@ -271,9 +271,8 @@ int pvr_frustum_classify_sphere(const pvr_frustum_t *frustum,
         float extent;
 
         object_plane(frustum, plane, coefficients);
-        normal_length = shz_sqrtf(coefficients[0] * coefficients[0] +
-                              coefficients[1] * coefficients[1] +
-                              coefficients[2] * coefficients[2]);
+        normal_length = shz_sqrtf(shz_mag_sqr3f(
+            coefficients[0], coefficients[1], coefficients[2]));
         distance = coefficients[0] * center->x +
                    coefficients[1] * center->y +
                    coefficients[2] * center->z + coefficients[3];
@@ -499,7 +498,7 @@ static int clip_plane(const pvr_frustum_t *frustum, size_t plane,
             float denominator = previous_distance - current_distance;
             float amount;
 
-            if(!isfinite(denominator) || fabsf(denominator) <= FLT_MIN)
+            if(!isfinite(denominator) || shz_fabsf(denominator) <= FLT_MIN)
                 return -1;
             amount = previous_distance / denominator;
             if(!isfinite(amount) || amount < 0.0f || amount > 1.0f ||
@@ -617,7 +616,7 @@ static int clip_segment(
             float amount;
             clip_vertex_t intersection;
 
-            if(!isfinite(denominator) || fabsf(denominator) <= FLT_MIN) {
+            if(!isfinite(denominator) || shz_fabsf(denominator) <= FLT_MIN) {
                 errno = ERANGE;
                 return -1;
             }

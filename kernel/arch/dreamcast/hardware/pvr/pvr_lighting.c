@@ -81,7 +81,7 @@ int pvr_normal_matrix_build(pvr_normal_matrix_t *output,
 
             if(column >= 3 || row >= 3)
                 continue;
-            magnitude = fabsf((*object_to_world)[column][row]);
+            magnitude = shz_fabsf((*object_to_world)[column][row]);
             if(magnitude > scale)
                 scale = magnitude;
         }
@@ -109,7 +109,7 @@ int pvr_normal_matrix_build(pvr_normal_matrix_t *output,
                   a01 * (a10 * a22 - a12 * a20) +
                   a02 * (a10 * a21 - a11 * a20);
     if(!isfinite(determinant) ||
-       fabsf(determinant) <= 16.0f * FLT_EPSILON) {
+       shz_fabsf(determinant) <= 16.0f * FLT_EPSILON) {
         errno = ERANGE;
         return -1;
     }
@@ -265,10 +265,9 @@ int pvr_environment_map_uv(float output[2], const vector_t *view_normal) {
         return -1;
     }
 
-    length_squared = view_normal->x * view_normal->x +
-                     view_normal->y * view_normal->y +
-                     view_normal->z * view_normal->z;
-    if(!isfinite(length_squared) || fabsf(length_squared - 1.0f) > 0.001f) {
+    length_squared = shz_mag_sqr3f(
+        view_normal->x, view_normal->y, view_normal->z);
+    if(!isfinite(length_squared) || shz_fabsf(length_squared - 1.0f) > 0.001f) {
         errno = EDOM;
         return -1;
     }
@@ -325,9 +324,8 @@ static int light_valid(const pvr_light_t *light, int signed_intensity) {
     if(!finite3(light->source.direction.x, light->source.direction.y,
                 light->source.direction.z))
         return 0;
-    length_squared = light->source.direction.x * light->source.direction.x +
-                     light->source.direction.y * light->source.direction.y +
-                     light->source.direction.z * light->source.direction.z;
+    length_squared = shz_mag_sqr3f(
+        light->source.direction.x, light->source.direction.y, light->source.direction.z);
     return isfinite(length_squared) && length_squared > FLT_MIN;
 }
 
@@ -432,7 +430,7 @@ static int lighting_apply(uint32_t *output, size_t output_capacity,
         normal_length_squared = dot3(&sample->normal, sample->normal.x,
                                      sample->normal.y, sample->normal.z);
         if(!isfinite(normal_length_squared) ||
-           fabsf(normal_length_squared - 1.0f) > 0.002001f) {
+           shz_fabsf(normal_length_squared - 1.0f) > 0.002001f) {
             errno = EDOM;
             goto fail;
         }
@@ -464,9 +462,8 @@ static int lighting_apply(uint32_t *output, size_t output_capacity,
             }
 
             if(!prepared || light->kind != PVR_LIGHT_DIRECTIONAL) {
-                length_squared = direction_x * direction_x +
-                                 direction_y * direction_y +
-                                 direction_z * direction_z;
+                length_squared = shz_mag_sqr3f(
+                    direction_x, direction_y, direction_z);
                 if(!isfinite(length_squared)) {
                     errno = ERANGE;
                     goto fail;
@@ -671,13 +668,12 @@ static int lighting_apply_extended(
         normal_length_squared = dot3(&sample->normal, sample->normal.x,
                                      sample->normal.y, sample->normal.z);
         if(!isfinite(normal_length_squared) ||
-           fabsf(normal_length_squared - 1.0f) > 0.002001f) {
+           shz_fabsf(normal_length_squared - 1.0f) > 0.002001f) {
             errno = EDOM;
             goto fail;
         }
 
-        view_length_squared = view_x * view_x + view_y * view_y +
-                              view_z * view_z;
+        view_length_squared = shz_mag_sqr3f(view_x, view_y, view_z);
         if(!isfinite(view_length_squared)) {
             errno = ERANGE;
             goto fail;
@@ -726,9 +722,8 @@ static int lighting_apply_extended(
             }
 
             if(!prepared || light->kind != PVR_LIGHT_DIRECTIONAL) {
-                length_squared = direction_x * direction_x +
-                                 direction_y * direction_y +
-                                 direction_z * direction_z;
+                length_squared = shz_mag_sqr3f(
+                    direction_x, direction_y, direction_z);
                 if(!isfinite(length_squared)) {
                     errno = ERANGE;
                     goto fail;
@@ -774,8 +769,8 @@ static int lighting_apply_extended(
                 float half_x = direction_x + view_x * view_reciprocal_length;
                 float half_y = direction_y + view_y * view_reciprocal_length;
                 float half_z = direction_z + view_z * view_reciprocal_length;
-                float half_length_squared = half_x * half_x +
-                    half_y * half_y + half_z * half_z;
+                float half_length_squared = shz_mag_sqr3f(
+                    half_x, half_y, half_z);
 
                 if(!isfinite(half_length_squared)) {
                     errno = ERANGE;
@@ -891,8 +886,8 @@ static void prepare_lights(pvr_light_t *storage, const pvr_light_t *lights,
         storage[i] = lights[i];
         if(storage[i].kind == PVR_LIGHT_DIRECTIONAL) {
             vector_t *direction = &storage[i].source.direction;
-            float length_squared = direction->x * direction->x +
-                direction->y * direction->y + direction->z * direction->z;
+            float length_squared = shz_mag_sqr3f(
+                direction->x, direction->y, direction->z);
             float reciprocal_length = shz_inv_sqrtf_fsrra(length_squared);
 
             direction->x *= reciprocal_length;

@@ -7,6 +7,7 @@
 #include <dc/pvr_cell.h>
 
 #include "pvr_2d_rotation.h"
+#include "pvr_billboard_internal.h"
 
 #include <errno.h>
 #include <float.h>
@@ -504,7 +505,7 @@ int pvr_cell_sprite_apply_transform(const pvr_cell_sprite_t *sprite,
         y = rotation.y;
         z_angle = shz_quat_angle_z(rotation);
     }
-    if(fabsf(x) > 0.0001f || fabsf(y) > 0.0001f) {
+    if(shz_fabsf(x) > 0.0001f || shz_fabsf(y) > 0.0001f) {
         errno = ENOTSUP;
         return -1;
     }
@@ -769,37 +770,6 @@ static int atlas_cell_valid(const pvr_sprite_cell_t *cell) {
            cell->u0 < cell->u1 && cell->v0 < cell->v1;
 }
 
-static int billboard_basis_valid(const pvr_sprite_billboard_basis_t *basis) {
-    float x_length;
-    float y_length;
-    float cross_x;
-    float cross_y;
-    float cross_z;
-    float cross_length;
-
-    if(!basis || !finite3(basis->x_axis.x, basis->x_axis.y,
-                          basis->x_axis.z) ||
-       !finite3(basis->y_axis.x, basis->y_axis.y, basis->y_axis.z))
-        return 0;
-    x_length = basis->x_axis.x * basis->x_axis.x +
-               basis->x_axis.y * basis->x_axis.y +
-               basis->x_axis.z * basis->x_axis.z;
-    y_length = basis->y_axis.x * basis->y_axis.x +
-               basis->y_axis.y * basis->y_axis.y +
-               basis->y_axis.z * basis->y_axis.z;
-    cross_x = basis->x_axis.y * basis->y_axis.z -
-              basis->x_axis.z * basis->y_axis.y;
-    cross_y = basis->x_axis.z * basis->y_axis.x -
-              basis->x_axis.x * basis->y_axis.z;
-    cross_z = basis->x_axis.x * basis->y_axis.y -
-              basis->x_axis.y * basis->y_axis.x;
-    cross_length = cross_x * cross_x + cross_y * cross_y +
-                   cross_z * cross_z;
-    return isfinite(x_length) && x_length > FLT_MIN &&
-           isfinite(y_length) && y_length > FLT_MIN &&
-           isfinite(cross_length) && cross_length > FLT_MIN;
-}
-
 static int transform_valid(const matrix_t *matrix) {
     size_t column;
     size_t row;
@@ -972,7 +942,7 @@ static int compile_colored_world(
         *result = compiled;
     if(colored_preflight(output, output_capacity, atlas, cells, cell_count,
                          &visible_count) < 0 ||
-       !billboard_basis_valid(basis)) {
+       !pvr_billboard_basis_valid(basis)) {
         if(errno == 0)
             errno = EINVAL;
         return -1;

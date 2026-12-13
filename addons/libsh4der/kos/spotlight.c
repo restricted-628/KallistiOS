@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <math.h>
+#include <sh4zam/shz_scalar.h>
 
 int sh4der_kos_spotlight_prepare(sh4der_kos_spotlight_plan_t *out,
                                  const sh4der_kos_spotlight_t *light) {
@@ -13,7 +14,8 @@ int sh4der_kos_spotlight_prepare(sh4der_kos_spotlight_plan_t *out,
     const float radius_squared = light->radius * light->radius;
     const float axis_squared = shz_vec3_dot(light->axis, light->axis);
     if(!isfinite(light->position.x) || !isfinite(light->position.y) ||
-       !isfinite(light->position.z) || !(fabsf(axis_squared - 1.0f) <= 0.001f) ||
+       !isfinite(light->position.z) ||
+       !(shz_fabsf(axis_squared - 1.0f) <= 0.001f) ||
        !(light->cutoff_cos >= 0 && light->cutoff_cos < 1) ||
        !(light->radius > 0 && radius_squared > 0 && isfinite(radius_squared)) ||
        !(light->constant > 0 && isfinite(light->constant)) ||

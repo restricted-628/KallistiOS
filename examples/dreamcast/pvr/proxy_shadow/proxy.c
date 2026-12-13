@@ -19,7 +19,7 @@ static void triangle(proxy_volume_t *out, unsigned a, unsigned b, unsigned c) {
 int proxy_extrude(proxy_volume_t *out, size_t capacity, float front_z,
                   shz_vec3_t light, float length) {
     if(!out || !isfinite(front_z) || !(length > 0 && isfinite(length)) ||
-       !(fabsf(shz_vec3_dot(light, light) - 1.0f) <= .001f)) {
+       !(shz_fabsf(shz_vec3_magnitude_sqr(light) - 1.0f) <= .001f)) {
         errno = EINVAL;
         return -1;
     }

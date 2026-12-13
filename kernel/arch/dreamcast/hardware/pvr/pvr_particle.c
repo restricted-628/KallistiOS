@@ -7,6 +7,7 @@
 #include <dc/pvr_particle.h>
 
 #include "pvr_2d_rotation.h"
+#include "pvr_billboard_internal.h"
 
 #include <errno.h>
 #include <float.h>
@@ -123,45 +124,18 @@ static int matrix_valid(const matrix_t *matrix) {
     return 1;
 }
 
-static int basis_valid(const pvr_sprite_billboard_basis_t *basis) {
-    float x_length;
-    float y_length;
-    float cross_x;
-    float cross_y;
-    float cross_z;
-    float cross_length;
-
-    if(!basis || !finite3(basis->x_axis.x, basis->x_axis.y,
-                          basis->x_axis.z) ||
-       !finite3(basis->y_axis.x, basis->y_axis.y, basis->y_axis.z))
-        return 0;
-    x_length = basis->x_axis.x * basis->x_axis.x +
-               basis->x_axis.y * basis->x_axis.y +
-               basis->x_axis.z * basis->x_axis.z;
-    y_length = basis->y_axis.x * basis->y_axis.x +
-               basis->y_axis.y * basis->y_axis.y +
-               basis->y_axis.z * basis->y_axis.z;
-    cross_x = basis->x_axis.y * basis->y_axis.z -
-              basis->x_axis.z * basis->y_axis.y;
-    cross_y = basis->x_axis.z * basis->y_axis.x -
-              basis->x_axis.x * basis->y_axis.z;
-    cross_z = basis->x_axis.x * basis->y_axis.y -
-              basis->x_axis.y * basis->y_axis.x;
-    cross_length = cross_x * cross_x + cross_y * cross_y +
-                   cross_z * cross_z;
-    return isfinite(x_length) && x_length > FLT_MIN &&
-           isfinite(y_length) && y_length > FLT_MIN &&
-           isfinite(cross_length) && cross_length > FLT_MIN;
-}
-
 static int position_projectable(const matrix_t *matrix,
                                 float x, float y, float z) {
-    float tx = (*matrix)[0][0] * x + (*matrix)[1][0] * y +
-               (*matrix)[2][0] * z + (*matrix)[3][0];
-    float ty = (*matrix)[0][1] * x + (*matrix)[1][1] * y +
-               (*matrix)[2][1] * z + (*matrix)[3][1];
-    float tw = (*matrix)[0][3] * x + (*matrix)[1][3] * y +
-               (*matrix)[2][3] * z + (*matrix)[3][3];
+    /* Only X, Y and W are used by this preflight. */
+    shz_vec3_t clip = shz_vec4_dot3(
+        shz_vec4_init(x, y, z, 1.0f),
+        shz_vec4_init((*matrix)[0][0], (*matrix)[1][0],
+                      (*matrix)[2][0], (*matrix)[3][0]),
+        shz_vec4_init((*matrix)[0][1], (*matrix)[1][1],
+                      (*matrix)[2][1], (*matrix)[3][1]),
+        shz_vec4_init((*matrix)[0][3], (*matrix)[1][3],
+                      (*matrix)[2][3], (*matrix)[3][3]));
+    float tx = clip.x, ty = clip.y, tw = clip.z;
     float reciprocal_w;
 
     if(!isfinite(tx) || !isfinite(ty) || !isfinite(tw) || tw <= FLT_MIN)
@@ -503,7 +477,8 @@ int pvr_particle_compile_billboards(
         *result = progress;
     if(!description || !isfinite(description->width) ||
        description->width <= 0.0f || !isfinite(description->height) ||
-       description->height <= 0.0f || !basis_valid(&description->basis) ||
+       description->height <= 0.0f ||
+       !pvr_billboard_basis_valid(&description->basis) ||
        !matrix_valid(description->world_to_screen)) {
         errno = EINVAL;
         return -1;
@@ -569,18 +544,15 @@ static int trail_segment(const pvr_particle_t *first,
                          const pvr_particle_t *second,
                          const pvr_particle_trail_desc_t *description,
                          pvr_vertex_t output[6]) {
-    float dx = second->position.x - first->position.x;
-    float dy = second->position.y - first->position.y;
-    float dz = second->position.z - first->position.z;
-    float length_squared = dx * dx + dy * dy + dz * dz;
-    float side_x = description->facing.y * dz -
-                   description->facing.z * dy;
-    float side_y = description->facing.z * dx -
-                   description->facing.x * dz;
-    float side_z = description->facing.x * dy -
-                   description->facing.y * dx;
-    float side_length_squared = side_x * side_x + side_y * side_y +
-                                side_z * side_z;
+    shz_vec3_t delta = shz_vec3_init(second->position.x - first->position.x,
+                                    second->position.y - first->position.y,
+                                    second->position.z - first->position.z);
+    shz_vec3_t facing = shz_vec3_init(description->facing.x,
+                                     description->facing.y,
+                                     description->facing.z);
+    shz_vec3_t side = shz_vec3_cross(facing, delta);
+    float length_squared = shz_vec3_magnitude_sqr(delta);
+    float side_length_squared = shz_vec3_magnitude_sqr(side);
     float first_half_width;
     float second_half_width;
     point_t corner[4];
@@ -592,41 +564,34 @@ static int trail_segment(const pvr_particle_t *first,
     }
     if(length_squared <= FLT_MIN || side_length_squared <= FLT_MIN)
         return 0;
-    {
-        shz_vec3_t side = shz_vec3_scale(shz_vec3_init(side_x, side_y, side_z),
-                                        shz_inv_sqrtf_fsrra(side_length_squared));
-
-        side_x = side.x;
-        side_y = side.y;
-        side_z = side.z;
-    }
+    side = shz_vec3_scale(side, shz_inv_sqrtf_fsrra(side_length_squared));
     first_half_width = description->width * first->scale_x * 0.5f;
     second_half_width = description->width * second->scale_x * 0.5f;
-    if(!finite3(side_x, side_y, side_z) ||
+    if(!finite3(side.x, side.y, side.z) ||
        !isfinite(first_half_width) || !isfinite(second_half_width)) {
         errno = ERANGE;
         return -1;
     }
 
     corner[0] = (point_t){
-        first->position.x - side_x * first_half_width,
-        first->position.y - side_y * first_half_width,
-        first->position.z - side_z * first_half_width, 1.0f
+        first->position.x - side.x * first_half_width,
+        first->position.y - side.y * first_half_width,
+        first->position.z - side.z * first_half_width, 1.0f
     };
     corner[1] = (point_t){
-        second->position.x - side_x * second_half_width,
-        second->position.y - side_y * second_half_width,
-        second->position.z - side_z * second_half_width, 1.0f
+        second->position.x - side.x * second_half_width,
+        second->position.y - side.y * second_half_width,
+        second->position.z - side.z * second_half_width, 1.0f
     };
     corner[2] = (point_t){
-        second->position.x + side_x * second_half_width,
-        second->position.y + side_y * second_half_width,
-        second->position.z + side_z * second_half_width, 1.0f
+        second->position.x + side.x * second_half_width,
+        second->position.y + side.y * second_half_width,
+        second->position.z + side.z * second_half_width, 1.0f
     };
     corner[3] = (point_t){
-        first->position.x + side_x * first_half_width,
-        first->position.y + side_y * first_half_width,
-        first->position.z + side_z * first_half_width, 1.0f
+        first->position.x + side.x * first_half_width,
+        first->position.y + side.y * first_half_width,
+        first->position.z + side.z * first_half_width, 1.0f
     };
     for(i = 0; i < 4u; ++i) {
         if(!finite3(corner[i].x, corner[i].y, corner[i].z) ||
@@ -678,9 +643,8 @@ int pvr_particle_compile_trail(
         errno = EINVAL;
         return -1;
     }
-    facing_length = description->facing.x * description->facing.x +
-                    description->facing.y * description->facing.y +
-                    description->facing.z * description->facing.z;
+    facing_length = shz_mag_sqr3f(
+        description->facing.x, description->facing.y, description->facing.z);
     if(!isfinite(facing_length) || facing_length <= FLT_MIN) {
         errno = EINVAL;
         return -1;

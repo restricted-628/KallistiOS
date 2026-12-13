@@ -3,6 +3,7 @@
 #include <sh4der_kos_trail.h>
 #include <errno.h>
 #include <math.h>
+#include <sh4zam/shz_scalar.h>
 int sh4der_kos_trail_bind(sh4der_kos_trail_history_t *out,
     const sh4der_kos_image_t *image,unsigned w,unsigned h,uint64_t generation) {
     if(!out || !image || !image->surface || !w || !h || !generation) {errno=EINVAL;return -1;}
@@ -33,7 +34,7 @@ int sh4der_kos_trail_packets(const sh4der_kos_trail_history_t *h,
     if(f->cut || f->weight==0) return 0;
     if(!h || !h->image || !h->id.render || expected.generation!=h->id.generation || expected.render!=h->id.render) {errno=ESTALE;return -1;}
     if(!target || target==h->address || f->copies<1 || f->copies>SH4DER_TRAIL_COPIES) {errno=EINVAL;return -1;}
-    if(fabsf(f->copy_w*f->copies-f->weight)>1e-5f) {errno=EDOM;return -1;}
+    if(shz_fabsf(f->copy_w*f->copies-f->weight)>1e-5f) {errno=EDOM;return -1;}
     for(unsigned k=0;k<4;++k)if(!isfinite(rect[k])) {errno=EDOM;return -1;}
     if(rect[2]!=h->width || rect[3]!=h->height || !isfinite(rect[0]+rect[2]) || !isfinite(rect[1]+rect[3]) ||
        !isfinite(z) || z<=0 || !isfinite(dz) || dz<=0) {errno=EDOM;return -1;}

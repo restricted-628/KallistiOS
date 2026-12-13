@@ -14,6 +14,8 @@ SOURCES = pvr-geometry-test.c \
 
 all: $(TARGET)
 
+$(TARGET): ../../kernel/arch/dreamcast/hardware/pvr/pvr_billboard_internal.h \
+           ../../kernel/arch/dreamcast/hardware/pvr/pvr_2d_rotation.h
 $(TARGET): $(SOURCES) ../../kernel/arch/dreamcast/hardware/pvr/pvr_frustum_internal.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(SOURCES) $(LDLIBS) -o $@
 

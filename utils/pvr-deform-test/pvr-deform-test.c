@@ -8,6 +8,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <float.h>
 #include <math.h>
 #include <stdalign.h>
 #include <stdint.h>
@@ -63,8 +64,16 @@ static void test_bounds(void) {
            bounds.center.z == 1.0f && bounds.center.w == 1.0f);
     assert(close_enough(bounds.radius, sqrtf(41.0f)));
 
-    memset(&bounds, 0x5a, sizeof(bounds));
+    vertices[0].vertex.position.x = -FLT_MAX;
+    vertices[1].vertex.position.x = FLT_MAX;
+    assert(pvr_deform_bounds_calculate(&stream, &bounds) == 0);
+    assert(bounds.radius == FLT_MAX);
     unchanged = bounds;
+    vertices[0].vertex.position.y = -FLT_MAX;
+    vertices[1].vertex.position.y = FLT_MAX;
+    assert(pvr_deform_bounds_calculate(&stream, &bounds) == -1);
+    assert(errno == ERANGE && !memcmp(&bounds, &unchanged, sizeof(bounds)));
+
     vertices[2].vertex.position.x = INFINITY;
     errno = 0;
     assert(pvr_deform_bounds_calculate(&stream, &bounds) == -1);

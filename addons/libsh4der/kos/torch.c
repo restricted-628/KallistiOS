@@ -3,6 +3,7 @@
 #include <sh4der_kos_torch.h>
 #include <errno.h>
 #include <math.h>
+#include <sh4zam/shz_scalar.h>
 #include <string.h>
 static int unit(float x) {return isfinite(x) && x>=0 && x<=1;}
 int sh4der_kos_torch_prepare(sh4der_kos_torch_plan_t *out,
@@ -12,7 +13,8 @@ int sh4der_kos_torch_prepare(sh4der_kos_torch_plan_t *out,
     if(!isfinite(s->cx) || !isfinite(s->cy) || !isfinite(s->rx) || !isfinite(s->ry) ||
        s->rx<=0 || s->ry<=0 || !unit(s->tint_g) || !unit(s->tint_b) || !unit(s->hot_u) ||
        !isfinite(s->umax) || s->umax<SH4DER_TORCH_EDGE_OUT) {errno=EDOM;return -1;}
-    if(!isfinite(fabsf(s->cx)+s->rx*s->umax) || !isfinite(fabsf(s->cy)+s->ry*s->umax)) {errno=ERANGE;return -1;}
+    if(!isfinite(shz_fabsf(s->cx)+s->rx*s->umax) ||
+       !isfinite(shz_fabsf(s->cy)+s->ry*s->umax)) {errno=ERANGE;return -1;}
     sh4der_torch_carve_mesh_to(scratch,s->cx,s->cy,s->rx,s->ry,0,s->umax);
     memcpy(out->geometry,scratch,SH4DER_KOS_TORCH_CARVE_VERTS*sizeof(*scratch));
     sh4der_torch_boost_mesh_core(scratch,s->cx,s->cy,s->rx,s->ry,0,s->tint_g,s->tint_b,s->hot_u);

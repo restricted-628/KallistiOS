@@ -567,7 +567,12 @@ int anim_track_sample_vector(const anim_track_view_t *view, float time,
 }
 
 static float shortest_angle_delta(float from, float to) {
-    float delta = fmodf(to - from, ANIM_TAU);
+    float delta = to - from;
+
+    /* Adjacent keys usually need no range reduction. For multiple turns
+       keep the exact remainder: rounding near pi can reverse the arc. */
+    if(shz_fabsf(delta) >= ANIM_TAU)
+        delta = fmodf(delta, ANIM_TAU);
 
     if(delta > ANIM_PI)
         delta -= ANIM_TAU;
@@ -1966,11 +1971,8 @@ static int camera_pose_valid(const anim_camera_pose_t *camera) {
     forward_x = camera->target.x - camera->eye.x;
     forward_y = camera->target.y - camera->eye.y;
     forward_z = camera->target.z - camera->eye.z;
-    forward_length = forward_x * forward_x + forward_y * forward_y +
-                     forward_z * forward_z;
-    up_length = camera->up.x * camera->up.x +
-                camera->up.y * camera->up.y +
-                camera->up.z * camera->up.z;
+    forward_length = shz_mag_sqr3f(forward_x, forward_y, forward_z);
+    up_length = shz_mag_sqr3f(camera->up.x, camera->up.y, camera->up.z);
     return isfinite(forward_length) && forward_length > FLT_MIN &&
            isfinite(up_length) && up_length > FLT_MIN;
 }
@@ -2138,9 +2140,8 @@ static int light_pose_valid(const pvr_light_t *light) {
     if(!finite4(light->source.direction.x, light->source.direction.y,
                 light->source.direction.z, 0.0f))
         return 0;
-    length_squared = light->source.direction.x * light->source.direction.x +
-                     light->source.direction.y * light->source.direction.y +
-                     light->source.direction.z * light->source.direction.z;
+    length_squared = shz_mag_sqr3f(
+        light->source.direction.x, light->source.direction.y, light->source.direction.z);
     return isfinite(length_squared) && length_squared > FLT_MIN;
 }
 

@@ -406,9 +406,8 @@ static int vertex_interpolate(pvr_toon_vertex_t *output,
     result.argb = color_lerp(low->argb, high->argb, amount);
     result.oargb = color_lerp(low->oargb, high->oargb, amount);
     result.source_index = PVR_TOON_GENERATED_INDEX;
-    normal_length_squared = result.normal.x * result.normal.x +
-                            result.normal.y * result.normal.y +
-                            result.normal.z * result.normal.z;
+    normal_length_squared = shz_mag_sqr3f(
+        result.normal.x, result.normal.y, result.normal.z);
     if(!isfinite(normal_length_squared)) {
         errno = ERANGE;
         return -1;
@@ -578,7 +577,7 @@ int pvr_toon_split_triangle(
                          &snapped[vertex].normal) < 0)
             return -1;
         for(threshold = 0; threshold < threshold_count; ++threshold) {
-            if(fabsf(snapped[vertex].shade - thresholds[threshold]) <=
+            if(shz_fabsf(snapped[vertex].shade - thresholds[threshold]) <=
                epsilon) {
                 snapped[vertex].shade = thresholds[threshold];
                 break;

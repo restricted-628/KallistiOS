@@ -265,6 +265,25 @@ static void test_billboards(void) {
         assert(errno == ERANGE && !memcmp(output, unchanged, sizeof(output)));
     }
 
+    {
+        pvr_particle_billboard_desc_t skew = description;
+
+        skew.basis.x_axis.x = 2.0f;
+        skew.basis.y_axis.x = 1.0f;
+        assert(pvr_particle_compile_billboards(output, 12, &stream,
+                                                &skew, &result) == 0);
+        assert(output[0].x == 7.0f && output[0].y == 21.0f);
+        memcpy(unchanged, output, sizeof(output));
+        skew.basis.y_axis.y = 0.0f;
+        assert(pvr_particle_compile_billboards(output, 12, &stream,
+                                                &skew, &result) == -1);
+        assert(errno == EINVAL && !memcmp(output, unchanged, sizeof(output)));
+        skew.basis.y_axis.y = NAN;
+        assert(pvr_particle_compile_billboards(output, 12, &stream,
+                                                &skew, &result) == -1);
+        assert(errno == EINVAL && !memcmp(output, unchanged, sizeof(output)));
+    }
+
     /* Exercise a real accumulated rotation instead of seeding a huge angle
        directly. A unit interval at +60000 rad/update reaches 240000. */
     stream.particle_count = 1;

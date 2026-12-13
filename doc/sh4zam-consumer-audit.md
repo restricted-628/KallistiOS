@@ -1,5 +1,34 @@
 # SH4ZAM consumer audit: checked animation matrices and skinning
 
+## Graphics archive check (2026-12-12)
+
+After building the kernel and SH4DER with the Dreamcast environment active,
+run `python3 utils/check-pvr-math.py`. It compares undefined references in
+the shipped PVR (including Compact Chunk), supporting graphics math and
+fork-owned SH4DER objects against the toolchain's libm exports. It checks
+direct dependencies, not transitive calls, inlined code or execution time.
+
+At [SH4ZAM 0.11.0](https://sh4zam.com/) the [scalar API](https://sh4zam.com/api/scalar/)
+does not promise libm special-value handling. Keep `<math.h>` for `isfinite`
+and perform validation before finite-only extrema. The [vector API](https://sh4zam.com/api/vector/)
+now supplies the shared sprite/cell/particle basis check and the three
+particle projection rows. Compact point transforms use the same matrix API
+on host and SH-4. The pin uses FMAC for ordinary squared magnitudes and
+FIPR for the batched projection; no global arithmetic switch is required.
+
+Intentional direct libm calls:
+
+- Cell, sprite, particle and tilemap: large-angle sine/cosine as below.
+- Cell and animation: double-precision cycle and event arithmetic. Euler
+  deltas below one turn skip reduction; larger deltas retain `fmodf` so
+  rounding near a half turn does not reverse interpolation.
+- Tilemap: double floor/ceil for conservative candidate bounds at large scroll.
+- Deformation: one double square root for the bounds radius. Squaring a
+  representable float radius can exceed the float range.
+
+Legacy KOS math entry points, offline builders, example oracles and
+third-party sources are not production graphics consumers in this check.
+
 ## Checked projection, rotation and incremental builds (2026-11-27)
 
 The checked frustum path divides directly for perspective projection and clip

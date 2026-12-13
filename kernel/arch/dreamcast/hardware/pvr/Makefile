@@ -57,3 +57,5 @@ include $(KOS_BASE)/Makefile.prefab
 
 pvr_frustum.o pvr_chunk_wire.o: pvr_frustum_internal.h
 pvr_deform.o pvr_chunk_skeleton_affine.o: pvr_skin_internal.h
+pvr_sprite_geometry.o pvr_cell.o pvr_particle.o: pvr_billboard_internal.h
+pvr_sprite_geometry.o pvr_cell.o pvr_particle.o pvr_tilemap.o: pvr_2d_rotation.h
