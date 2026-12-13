@@ -34,6 +34,31 @@ allocate VRAM, sample the scanout buffer, change fog or manage render targets.
 Applications explicitly link `-lsh4der`; KOS already supplies SH4ZAM.
 There is no new global fast-math policy.
 
+### Compact cache and textures
+
+Include `<sh4der_kos_chunk.h>`. After `pvr_chunk_model_cache_draw_prepare`,
+pass view positions indexed by source vertex to `sh4der_kos_chunk_capture`.
+Reuse one scratch area across strips. For a positive count, bind the
+strip's cached material and pass the vertices to `pvr_geometry_sink_emit`
+on the same sink. Skip zero; handle errors before submitting a header.
+This path handles positive view Z, near-plane clipping, up to 32 corners
+and constant offset color. Keep the existing draw path for other cases.
+
+Use `sh4der_kos_chunk_pal4` only for newly generated linear indices.
+Keep the palette separate. Upload the returned image with
+`pvr_chunk_texture_image_upload` or use a matching KOS asynchronous
+surface request. Keep RAM until transfer retirement and the surface
+through the last render ticket. Do not twiddle cooked PTX1 data again.
+The [test](../../utils/sh4der-compact-test/chunk-test.c) shows both
+adapters and a Dreamcast-only DMA upload and readback.
+
+The standalone SH4DER queue uses Holly PVR-DMA, not KOS's channel-2
+upload path. It depends on its own scene hooks. A failed queue job can
+still have an active transfer; do not treat its callback as permission
+to reuse either buffer. The adapter does not install those hooks.
+
+### Material lighting and effects
+
 For independently lit Compact material volumes, include
 `<sh4der_kos_routed_lighting.h>` and link `-lsh4der`. Prepare a caller-owned
 plan when the light set or material routing changes. Each mask bit selects

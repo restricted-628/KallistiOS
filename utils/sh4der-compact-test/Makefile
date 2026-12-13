@@ -20,7 +20,15 @@ $(TARGET): ../../addons/include/sh4der_kos_uvwarp.h ../../addons/include/sh4der/
 $(TARGET): ../../addons/include/sh4der/sh4der_guard.h
 $(TARGET): $(SOURCES) ../../addons/include/sh4der_kos.h ../../addons/include/sh4der_kos_geometry.h ../../examples/dreamcast/pvr/sh4der_compact/effects.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(SOURCES) $(LDLIBS) -o $@
-test: $(TARGET) routed-test spotlight-test
+CHUNK_SOURCES = chunk-test.c ../../addons/libsh4der/kos/chunk.c \
+    $(addprefix ../../kernel/arch/dreamcast/hardware/pvr/,pvr_chunk_model.c pvr_chunk_render.c pvr_chunk_cache.c pvr_geometry.c pvr_frustum.c)
+chunk-test: $(CHUNK_SOURCES) ../../addons/include/sh4der_kos_chunk.h \
+            ../../addons/include/ksma_strips.h ../../addons/include/ksma_twiddle.h \
+            sh4zam-state.o sh4zam-matrix.o
+	$(CC) $(CFLAGS) -I../pvr-chunk-render-test/include -I../pvr-chunk-texture-asset-test/include \
+	    $(CPPFLAGS) $(CHUNK_SOURCES) $(LDLIBS) -o $@
+test: $(TARGET) routed-test spotlight-test chunk-test
+	./chunk-test
 	./$(TARGET)
 	./$(TARGET) --cook-foot > cooked-foot.actual.h
 	cmp cooked-foot.h cooked-foot.actual.h
@@ -41,11 +49,13 @@ spotlight-oracle: $(SPOT_SOURCES) ../../addons/include/sh4der_kos_spotlight.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(SPOT_SOURCES) -lm -o $@
 
 dreamcast:
+	kos-cc chunk-test.c -lsh4der -lm -o sh4der-chunk-test.elf
 	kos-cc spotlight-test.c -lsh4der -lm -o spotlight-oracle.elf
 	kos-cc routed-lighting-test.c -lsh4der -lm -o routed-lighting-test.elf
 	kos-cc native.c -lsh4der -o sh4der-compact-test.elf
 	kos-cc foot-native.c -lsh4der -o sh4der-foot-test.elf
 clean:
+	$(RM) chunk-test sh4der-chunk-test.elf
 	$(RM) $(TARGET) spotlight-oracle spotlight-oracle.elf routed-lighting-test routed-lighting-test.elf cooked-foot.actual.h sh4der-compact-test.elf sh4der-foot-test.elf
 include ../Makefile.sh4zam-state
 

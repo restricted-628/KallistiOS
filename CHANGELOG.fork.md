@@ -14,6 +14,9 @@ it is a historical index, not evidence that those changes passed tests.
   short-strip and clipped-fan helpers, vertex math and 4-bit texture
   twiddling through the flat and `kosmaths/` include paths. KOS retains
   PVR DMA ownership. The SH4ZAM pin and build flags are unchanged.
+- Add optional Compact cache capture for short strips with near clipping
+  and a runtime PAL4 texture adapter for the existing KOS upload path.
+  Existing cache draws and cooked textures are unchanged.
 
 ## 2026-12-10 — KOSdec movie sizes and playback copies
 

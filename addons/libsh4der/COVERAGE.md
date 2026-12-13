@@ -1,11 +1,13 @@
 # SH4DER and SH4DOW integration coverage
 
-Pinned source: SH4DER `95a3624`, including SH4DOW in the main source tree.
+Pinned source: SH4DER `2e128b0a`, including SH4DOW and KOSMOS Maths `3e2b2d96`.
 The rows below cover the fork adapters, not every upstream demo or header.
 Availability of a math header alone does not establish renderer integration.
 
 | Capability | Native integration | Remaining work |
 | --- | --- | --- |
+| Short strips | Ordinary Compact cache to RAM with per-corner UV/color and near clipping | Compare with standard draw on hardware |
+| Runtime PAL4 | Linear indices to a twiddled Compact image, KOS surface upload | Run the native DMA/readback test |
 | Core, blade, holo | CPU archive; reusable `sh4der_kos_vertex`; native sparse Compact/posed consumer | Hardware visibility/performance |
 | Bloom | Caller geometry builder, projection/sink and native additive consumer | Hardware visibility/performance |
 | Static AO | Reproducible host crease bake and indexed retained-light sidecar in native Compact consumer | Hardware visibility/performance |
