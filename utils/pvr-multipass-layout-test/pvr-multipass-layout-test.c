@@ -330,7 +330,59 @@ static void test_rejections(void) {
     assert(errno == EOVERFLOW);
 }
 
+static void test_window_and_routes(void) {
+    pvr_ta_pass_layout_t pass = {
+        .opb_size = {32, 0, 64, 32, 0},
+        .reverse_modifier = true, .punch_from_translucent = true
+    };
+    pvr_ta_layout_t layout;
+    pvr_region_window_t window = {1, 0, 2, 1, false};
+    uint32_t words[42] = {0};
+
+    assert(!pvr_ta_layout_calculate(&layout, 3, 2, &pass, 1));
+    assert(!pvr_ta_layout_build_window(words, 42, 0x2000, &layout, &pass, &window));
+    assert(words[6] == 4 && words[12] == 0x104 && words[18] == 8);
+    assert(words[24] == (EMPTY | 0x108) && !words[30]);
+    assert(words[13] == 0x2080 && words[14] == 0x22c0 && words[16] == words[14]);
+    assert(words[15] == 0x21c0 && words[17] == words[15]);
+    window.horizontal = true;
+    assert(!pvr_ta_layout_build_window(words, 42, 0x2000, &layout, &pass, &window));
+    assert(words[12] == 8 && words[18] == 0x104 && words[19] == 0x2080);
+    window.right = 3;
+    assert(pvr_ta_layout_build_window(words, 42, 0x2000, &layout, &pass, &window) < 0);
+    pass.presort = true;
+    assert(pvr_ta_layout_calculate(&layout, 3, 2, &pass, 1) < 0);
+    pass.presort = false;
+    pass.opb_size[1] = 32;
+    assert(pvr_ta_layout_calculate(&layout, 3, 2, &pass, 1) < 0);
+    pass.opb_size[1] = 0;
+    pass.opb_size[4] = 32;
+    assert(pvr_ta_layout_calculate(&layout, 3, 2, &pass, 1) < 0);
+}
+
+static void test_scanout(void) {
+    uint32_t lines;
+    uint16_t step;
+
+    assert(!pvr_scanout_plan(480, 0, 0, &lines, &step) && !lines && step == 1024);
+    assert(!pvr_scanout_plan(384, 64, 0, &lines, &step) && lines == 64);
+    assert(pvr_scanout_plan(480, 32, 0, &lines, &step) < 0);
+    assert(pvr_scanout_plan(384, 16, 0, &lines, &step) < 0);
+    assert(pvr_scanout_plan(480, 0, 561, &lines, &step) < 0);
+    assert(pvr_scanout_plan(240, 0, 252, &lines, &step) < 0);
+    for(unsigned h = 240; h <= 480; h *= 2) {
+        for(unsigned i = 1; i <= 5; ++i) {
+            unsigned pal = h + i * (h / 30);
+            assert(!pvr_scanout_plan(h, 0, pal, &lines, &step));
+            assert(lines == pal && step * lines >= 1024 * h);
+            assert((step - 1u) * lines < 1024 * h);
+        }
+    }
+}
+
 int main(void) {
+    test_window_and_routes();
+    test_scanout();
     test_one_pass_compatibility();
     test_two_pass_controls_and_offsets();
     test_three_pass_tile_order();

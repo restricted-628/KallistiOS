@@ -177,13 +177,12 @@ void pvr_txr_request_shutdown(void) {
     finish_request(request, PVR_TXR_REQUEST_CANCELLED, ECANCELED, 0);
 }
 
-static int start_request(const pvr_txr_surface_t *surface, size_t offset,
-                         const void *src, size_t byte_size, bool yuv,
-                         pvr_txr_yuv_format_t yuv_format,
+static int start_request(pvr_ptr_t destination, const void *src,
+                         size_t byte_size, unsigned blocks, uint32_t control,
                          pvr_txr_request_t **output) {
     pvr_txr_request_t *request;
     irq_mask_t irq_state;
-    uint8_t *destination;
+    bool yuv = blocks != 0;
     int result;
 
     if(output)
@@ -204,9 +203,8 @@ static int start_request(const pvr_txr_surface_t *surface, size_t offset,
         return -1;
     }
 
-    destination = (uint8_t *)surface->vram + offset;
     if(((uintptr_t)src & 31u) || (byte_size & 31u)
-       || (!yuv && (((uintptr_t)destination & 31u) || (offset & 31u)))) {
+       || (!yuv && ((uintptr_t)destination & 31u))) {
         errno = EINVAL;
         return -1;
     }
@@ -222,10 +220,7 @@ static int start_request(const pvr_txr_surface_t *surface, size_t offset,
     request->status.state = PVR_TXR_REQUEST_DMA;
     request->status.requested_bytes = byte_size;
 
-    if(yuv) {
-        request->status.requested_macroblocks
-            = (surface->width / 16u) * (surface->height / 16u);
-    }
+    request->status.requested_macroblocks = blocks;
 
     if(sem_trywait((semaphore_t *)&pvr_state.dma_lock) < 0) {
         request->magic = 0;
@@ -253,13 +248,9 @@ static int start_request(const pvr_txr_surface_t *surface, size_t offset,
     active_request = request;
 
     if(yuv) {
-        uint32_t control = ((uint32_t)yuv_format << 24)
-                         | ((surface->height / 16u - 1u) << 8)
-                         | (surface->width / 16u - 1u);
-
         /* Writing the base reinitializes the converter. The required control
            read drains the TA register write buffer before channel-2 starts. */
-        PVR_SET(PVR_YUV_ADDR, (uintptr_t)surface->vram & 0x00ffffffu);
+        PVR_SET(PVR_YUV_ADDR, (uintptr_t)destination & 0x00ffffffu);
         PVR_SET(PVR_YUV_CFG, control);
         (void)PVR_GET(PVR_YUV_CFG);
         result = pvr_dma_yuv_conv(src, byte_size, false,
@@ -308,8 +299,12 @@ int pvr_txr_surface_upload_part_async(const pvr_txr_surface_t *surface,
         return -1;
     }
 
-    return start_request(surface, offset, src, byte_size, false,
-                         PVR_TXR_YUV420, request);
+    if(offset & 31u) {
+        errno = EINVAL;
+        return -1;
+    }
+    return start_request((uint8_t *)surface->vram + offset, src,
+                         byte_size, 0, 0, request);
 }
 
 int pvr_txr_surface_upload_async(const pvr_txr_surface_t *surface,
@@ -393,7 +388,45 @@ int pvr_txr_surface_yuv_upload_async(const pvr_txr_surface_t *surface,
         return -1;
     }
 
-    return start_request(surface, 0, src, byte_size, true, format, request);
+    unsigned cols = surface->width / 16u, rows = surface->height / 16u;
+    return start_request(surface->vram, src, byte_size, cols * rows,
+                         ((uint32_t)format << 24) | ((rows - 1u) << 8) |
+                         (cols - 1u), request);
+}
+
+int pvr_txr_yuv_batch_upload_async(pvr_ptr_t dst, size_t capacity,
+                                   unsigned columns, unsigned rows,
+                                   pvr_txr_yuv_format_t format,
+                                   const void *src, size_t byte_size,
+                                   pvr_txr_request_t **request) {
+    uintptr_t addr = (uintptr_t)dst;
+    if(request)
+        *request = NULL;
+    if(!request || !columns || columns > 64 || !rows || rows > 64 ||
+       (format != PVR_TXR_YUV420 && format != PVR_TXR_YUV422) ||
+       (addr & 31u) || byte_size != columns * rows *
+           (format == PVR_TXR_YUV420 ? 384u : 512u)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(addr < PVR_RAM_INT_BASE || addr >= PVR_RAM_INT_TOP) {
+        errno = EFAULT;
+        return -1;
+    }
+    if(capacity < columns * rows * 512u || capacity > PVR_RAM_INT_TOP - addr) {
+        errno = ENOSPC;
+        return -1;
+    }
+    /* One column produces the same consecutive 512-byte textures, even
+       on converters that only implement the single-image organization.
+       Larger batches need the hardware multi-texture bit. */
+    unsigned blocks = columns * rows;
+    uint32_t control = (uint32_t)format << 24;
+    if(blocks <= 64)
+        control |= (blocks - 1u) << 8;
+    else
+        control |= BIT(16) | ((rows - 1u) << 8) | (columns - 1u);
+    return start_request(dst, src, byte_size, blocks, control, request);
 }
 
 static int copy_status_locked(const pvr_txr_request_t *request,

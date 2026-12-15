@@ -40,6 +40,7 @@ void pvr_set_bg_color(float r, float g, float b) {
     pvr_state.bg_color = (ir << 16) | (ig << 8) | (ib << 0);
 
     if(pvr_state.scene_active && !pvr_state.ta_checked_ready) {
+        pvr_state.next_output.background_skip = 0;
         for(i = 0; i < 3; ++i)
             pvr_state.next_background.vertices[i].color = pvr_state.bg_color;
     }
@@ -505,7 +506,39 @@ void pvr_continue_ta_pass(size_t next_pass) {
 #define FB_PACK_MODE_RGB565 1u
 #define FB_PACK_MODE_RGB888 4u
 
+int pvr_recover_strip(void) {
+    if(irq_inside_int()) {
+        errno = EPERM;
+        return -1;
+    }
+    irq_disable_scoped();
+    if(!pvr_state.valid || !pvr_state.strip_lines) {
+        errno = pvr_state.valid ? ENOTSUP : ENODEV;
+        return -1;
+    }
+    if(!pvr_state.strip_halted || !pvr_state.render_busy || pvr_state.strip_retry) {
+        errno = EALREADY;
+        return -1;
+    }
+    /* Leave TA and any DMA feeding the other bank untouched. */
+    PVR_SET(PVR_RESET, PVR_RESET_ISPTSP);
+    (void)PVR_GET(PVR_RESET);
+    PVR_SET(PVR_RESET, PVR_RESET_NONE);
+    pvr_state.strip_retry = true;
+    return 0;
+}
+
 void pvr_rtt_restore_pack_mode(void) {
+    if(pvr_state.rtt_scaler) {
+        PVR_SET(PVR_SCALER_CFG, pvr_state.rtt_scaler);
+        pvr_state.rtt_scaler = 0;
+    }
+    if(pvr_state.filter_active) {
+        uint32_t cfg = PVR_GET(PVR_FB_CFG_2) & ~PVR_FB_CFG_2_DITHER;
+        PVR_SET(PVR_FB_CFG_2, cfg | (pvr_state.saved_dither ? PVR_FB_CFG_2_DITHER : 0));
+        PVR_SET(PVR_Y_COEFF, pvr_state.saved_taps);
+        pvr_state.filter_active = false;
+    }
     if(pvr_state.rtt_saved_pack_mode) {
         uint32_t cfg = PVR_GET(PVR_FB_CFG_2);
         PVR_SET(PVR_FB_CFG_2, (cfg & ~FB_PACK_MODE_MASK) |
@@ -531,33 +564,45 @@ void pvr_begin_queued_render(void) {
     tbuf = pvr_state.ta_buffers + (pvr_state.ta_target ^ pvr_state.vbuf_doublebuf);
     rbuf = pvr_state.frame_buffers + (bufn ^ 1);
 
-    /* Calculate background value for below */
-    /* Small side note: during setup, the value is originally
-       0x01203000... I'm thinking that the upper word signifies
-       the length of the background plane list in dwords
-       shifted up by 4. */
-    vert_end = 0x01000000 | ((PVR_GET(PVR_TA_VERTBUF_POS) - tbuf->vertex) << 1);
+    /* The TA limit excludes the reserved background record at the bank end.
+       ISP_BACKGND_T encodes the word count after xyz for each vertex. */
+    unsigned skip = pvr_state.curr_output.background_skip;
+    uint32_t pos = PVR_GET(PVR_TA_VERTBUF_POS);
+    vert_end = ((skip ? skip : 1u) << 24) | ((pos - tbuf->vertex) << 1);
+    bkg = (pvr_bkg_poly_t *)(PVR_RAM_BASE | pos);
+    if(skip) {
+        memcpy(bkg, (const void *)pvr_state.curr_output.background,
+               (3u + 3u * (3u + skip)) * sizeof(uint32_t));
+    }
+    else {
+        *bkg = (pvr_bkg_poly_t){
+            .flags1 = 0x90800000,    /* These are from libdream.. ought to figure out */
+            .flags2 = 0x20800440,    /*   what they mean for sure... heh =) */
+            .dummy  = 0,
+            .x1     = pvr_state.curr_background.vertices[0].x,
+            .y1     = pvr_state.curr_background.vertices[0].y,
+            .z1     = pvr_state.curr_background.vertices[0].z,
+            .argb1  = pvr_state.curr_background.vertices[0].color,
+            .x2     = pvr_state.curr_background.vertices[1].x,
+            .y2     = pvr_state.curr_background.vertices[1].y,
+            .z2     = pvr_state.curr_background.vertices[1].z,
+            .argb2  = pvr_state.curr_background.vertices[1].color,
+            .x3     = pvr_state.curr_background.vertices[2].x,
+            .y3     = pvr_state.curr_background.vertices[2].y,
+            .z3     = pvr_state.curr_background.vertices[2].z,
+            .argb3  = pvr_state.curr_background.vertices[2].color,
+        };
+    }
 
-    /* Throw the background data on the end of the TA's list */
-    bkg = (pvr_bkg_poly_t *)(PVR_RAM_BASE | PVR_GET(PVR_TA_VERTBUF_POS));
-
-    *bkg = (pvr_bkg_poly_t){
-        .flags1 = 0x90800000,    /* These are from libdream.. ought to figure out */
-        .flags2 = 0x20800440,    /*   what they mean for sure... heh =) */
-        .dummy  = 0,
-        .x1     = pvr_state.curr_background.vertices[0].x,
-        .y1     = pvr_state.curr_background.vertices[0].y,
-        .z1     = pvr_state.curr_background.vertices[0].z,
-        .argb1  = pvr_state.curr_background.vertices[0].color,
-        .x2     = pvr_state.curr_background.vertices[1].x,
-        .y2     = pvr_state.curr_background.vertices[1].y,
-        .z2     = pvr_state.curr_background.vertices[1].z,
-        .argb2  = pvr_state.curr_background.vertices[1].color,
-        .x3     = pvr_state.curr_background.vertices[2].x,
-        .y3     = pvr_state.curr_background.vertices[2].y,
-        .z3     = pvr_state.curr_background.vertices[2].z,
-        .argb3  = pvr_state.curr_background.vertices[2].color,
-    };
+    if(pvr_state.curr_output.filter) {
+        uint32_t cfg = PVR_GET(PVR_FB_CFG_2);
+        pvr_state.saved_taps = PVR_GET(PVR_Y_COEFF);
+        pvr_state.saved_dither = (cfg & PVR_FB_CFG_2_DITHER) != 0;
+        pvr_state.filter_active = true;
+        PVR_SET(PVR_FB_CFG_2, (cfg & ~PVR_FB_CFG_2_DITHER) |
+                (pvr_state.curr_output.dither ? PVR_FB_CFG_2_DITHER : 0));
+        PVR_SET(PVR_Y_COEFF, pvr_state.curr_output.taps);
+    }
 
     /* Reset the ISP/TSP, just in case */
     //PVR_SET(PVR_RESET, PVR_RESET_ISPTSP);
@@ -567,9 +612,16 @@ void pvr_begin_queued_render(void) {
     PVR_SET(PVR_ISP_TILEMAT_ADDR, tbuf->tile_matrix);
     PVR_SET(PVR_ISP_VERTBUF_ADDR, tbuf->vertex);
 
-    if(!pvr_state.curr_to_texture)
-        PVR_SET(PVR_RENDER_ADDR, rbuf->frame);
+    if(!pvr_state.curr_to_texture) {
+        if(!pvr_state.strip_lines)
+            PVR_SET(PVR_RENDER_ADDR, rbuf->frame);
+    }
     else {
+        if(pvr_state.pal_expanded) {
+            pvr_state.rtt_scaler = PVR_GET(PVR_SCALER_CFG);
+            PVR_SET(PVR_SCALER_CFG, (pvr_state.rtt_scaler &
+                    ~PVR_SCALER_CFG_VSCALE_FACTOR) | 1024u);
+        }
         PVR_SET(PVR_RENDER_ADDR, pvr_state.to_txr_addr | BIT(24));
         PVR_SET(PVR_RENDER_ADDR_2, pvr_state.to_txr_addr | BIT(24));
     }
@@ -622,10 +674,17 @@ static pvr_ptr_t pvr_get_frame_buffer(bool back) {
 
     irq_disable_scoped();
 
+    if(pvr_state.strip_lines) {
+        errno = ENOTSUP;
+        return NULL;
+    }
+
     /* The front buffer may not have been fully rendered or submitted to the
        video hardware yet. In case this has yet to happen, we want the second
        view target, aka. the one not currently being displayed. */
-    idx = pvr_state.view_target ^ (pvr_state.render_busy | pvr_state.render_completed) ^ back;
+    bool presenting = pvr_state.render_completed ||
+        (pvr_state.render_busy && !pvr_state.was_to_texture && !pvr_state.defer_flip);
+    idx = pvr_state.view_target ^ presenting ^ back;
 
     addr = pvr_state.frame_buffers[idx].frame & (PVR_RAM_SIZE - 1);
 
@@ -655,6 +714,11 @@ int pvr_set_vertical_scale(float factor) {
         return -1;
 
     irq_disable_scoped();
+
+    if(pvr_state.valid && (pvr_state.strip_lines || pvr_state.pal_expanded)) {
+        errno = ENOTSUP;
+        return -1;
+    }
 
     cfg = PVR_GET(PVR_SCALER_CFG);
 

@@ -159,13 +159,66 @@ static void *set_vertbuf_unchecked(size_t pass, pvr_list_t list, void *buffer,
     frame0->size[list] = len / 2;
     frame0->flushed &= ~BIT(list);
     frame0->ready = 0;
-    frame1->base[list] = ((uint8_t *)buffer) + len / 2;
+    frame1->base[list] = buffer ? (uint8_t *)buffer + len / 2 : NULL;
     frame1->ptr[list] = 0;
     frame1->size[list] = len / 2;
     frame1->flushed &= ~BIT(list);
     frame1->ready = 0;
 
     return oldbuf;
+}
+
+int pvr_set_vertex_pipeline(size_t pass, pvr_list_t direct,
+                            const pvr_vertex_buffer_t buffers[5]) {
+    if(!buffers || (direct != PVR_LIST_NONE && (unsigned)direct >= PVR_OPB_COUNT)) {
+        errno = EINVAL;
+        return -1;
+    }
+    irq_disable_scoped();
+    pvr_multipass_state_t *mp = pvr_state.multipass;
+    if(!pvr_state.valid || !pvr_state.dma_mode) {
+        errno = pvr_state.valid ? EPERM : ENODEV;
+        return -1;
+    }
+    if(pass >= (mp ? mp->pass_count : 1u)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(pvr_state.scene_active || pvr_state.ta_busy || flush_slot.borrowed ||
+       hybrid_error || pvr_pass_dma_buffer(0, pass)->ready ||
+       pvr_pass_dma_buffer(1, pass)->ready || (mp && mp->dma_chain_active)) {
+        errno = EBUSY;
+        return -1;
+    }
+    uint32_t enabled = mp ? mp->lists_enabled[pass] : pvr_state.lists_enabled;
+    if(direct != PVR_LIST_NONE && !(enabled & BIT(direct))) {
+        errno = EINVAL;
+        return -1;
+    }
+    for(unsigned i = 0; i < PVR_OPB_COUNT; i++) {
+        uintptr_t start = (uintptr_t)buffers[i].base;
+        size_t bytes = buffers[i].bytes;
+        if(!(enabled & BIT(i)) || i == (unsigned)direct) {
+            if(!start && !bytes)
+                continue;
+        }
+        else if(start && !(start & 31u) && bytes >= 128 && !(bytes & 63u) &&
+                bytes <= UINTPTR_MAX - start) {
+            for(unsigned j = 0; j < i; ++j) {
+                uintptr_t other = (uintptr_t)buffers[j].base;
+                if(start < other + buffers[j].bytes && other < start + bytes) {
+                    errno = EINVAL;
+                    return -1;
+                }
+            }
+            continue;
+        }
+        errno = EINVAL;
+        return -1;
+    }
+    for(unsigned i = 0; i < PVR_OPB_COUNT; ++i)
+        set_vertbuf_unchecked(pass, i, buffers[i].base, buffers[i].bytes);
+    return 0;
 }
 
 void *pvr_set_vertbuf(pvr_list_t list, void *buffer, size_t len) {
@@ -322,6 +375,30 @@ void pvr_vertbuf_written(pvr_list_t list, size_t amt) {
     buffer->ptr[list] = val;
 }
 
+/* Keep the output scissor and the sparse region array in agreement.
+   The TA uses twice as many horizontal tiles with FSAA enabled. */
+static bool intersect_window(const volatile pvr_region_window_t *window,
+                             unsigned left, unsigned top,
+                             unsigned right, unsigned bottom, bool apply) {
+    unsigned width = pvr_state.fsaa ? 16u : 32u;
+    unsigned x0 = window->left * width;
+    unsigned y0 = window->top * 32u;
+    unsigned x1 = (window->right + 1u) * width - 1u;
+    unsigned y1 = (window->bottom + 1u) * 32u - 1u;
+
+    if(x0 > right || y0 > bottom || x1 < left || y1 < top)
+        return false;
+    /* Packed 24-bit output imposes extra pixel alignment restrictions.
+       Preserve its explicit clip and let the region matrix bound writeout. */
+    if(apply && (pvr_state.next_to_texture || vid_mode->pm != PM_RGB888P)) {
+        pvr_state.curr_pclip_x = ((right < x1 ? right : x1) << 16) |
+                                 (left > x0 ? left : x0);
+        pvr_state.curr_pclip_y = ((bottom < y1 ? bottom : y1) << 16) |
+                                 (top > y0 ? top : y0);
+    }
+    return true;
+}
+
 static int pvr_start_ta_rendering(void) {
     // Make sure to wait until the TA is ready to start rendering a new scene
     if(!pvr_state.ta_checked_ready) {
@@ -341,6 +418,19 @@ static int pvr_start_ta_rendering(void) {
             return -1;
         }
 
+        pvr_prepare_window();
+        if(pvr_state.next_output.background_skip)
+            pvr_state.curr_output = pvr_state.next_output;
+        else {
+            pvr_state.curr_output.background_skip = 0;
+            pvr_state.curr_output.defer_flip = pvr_state.next_output.defer_flip;
+            pvr_state.curr_output.filter = pvr_state.next_output.filter;
+            if(pvr_state.next_output.filter) {
+                pvr_state.curr_output.dither = pvr_state.next_output.dither;
+                pvr_state.curr_output.taps = pvr_state.next_output.taps;
+            }
+        }
+        pvr_state.curr_interval = pvr_state.next_interval;
         pvr_state.ta_checked_ready = 1;
         pvr_state.curr_to_texture = pvr_state.next_to_texture;
         pvr_state.to_txr_rp = pvr_state.next_to_txr_rp;
@@ -350,6 +440,12 @@ static int pvr_start_ta_rendering(void) {
         pvr_state.to_txr_addr = pvr_state.next_to_txr_addr;
         pvr_state.curr_pclip_x = pvr_state.next_pclip_x;
         pvr_state.curr_pclip_y = pvr_state.next_pclip_y;
+        if(pvr_state.window.left || pvr_state.window.top ||
+           pvr_state.window.right + 1u != (unsigned)pvr_state.tw ||
+           pvr_state.window.bottom + 1u != (unsigned)pvr_state.th)
+            intersect_window(&pvr_state.window, pvr_state.next_pclip_left,
+                             pvr_state.next_pclip_top, pvr_state.next_pclip_right,
+                             pvr_state.next_pclip_bottom, true);
         pvr_state.curr_background = pvr_state.next_background;
 
         pvr_state.queued_render_id = pvr_state.scene_render_id;
@@ -412,6 +508,13 @@ static int begin_scene(void) {
     }
 
     pvr_state.next_to_texture = 0;
+    pvr_state.next_output.defer_flip = false;
+    pvr_state.next_output.filter = false;
+    pvr_state.next_output.background_skip = 0;
+    pvr_state.next_interval = pvr_state.interval;
+    pvr_state.window = (pvr_region_window_t) {
+        0, 0, pvr_state.tw - 1u, pvr_state.th - 1u, pvr_state.strip_lines != 0
+    };
     set_next_full_pixel_clip((uint32_t)vid_mode->width,
                              (uint32_t)vid_mode->height);
     set_next_default_background((uint32_t)vid_mode->width,
@@ -617,6 +720,11 @@ int pvr_scene_begin_rtt(pvr_ptr_t txr, uint32_t render_w,
         return -1;
     }
 
+    if(pvr_state.strip_lines) {
+        errno = ENOTSUP;
+        return -1;
+    }
+
     /* The tile matrix is sized once during initialization. A smaller render
        target can clip that matrix, but a larger one has no backing tiles. */
     if(render_w > (uint32_t)pvr_state.w ||
@@ -702,7 +810,9 @@ int pvr_scene_set_pixel_clip(const pvr_pixel_clip_t *clip) {
         pvr_state.next_to_txr_h : (uint32_t)vid_mode->height;
 
     if(clip->left > clip->right || clip->top > clip->bottom ||
-            clip->right >= target_width || clip->bottom >= target_height) {
+            clip->right >= target_width || clip->bottom >= target_height ||
+            !intersect_window(&pvr_state.window, clip->left, clip->top,
+                              clip->right, clip->bottom, false)) {
         errno = EINVAL;
         return -1;
     }
@@ -710,6 +820,12 @@ int pvr_scene_set_pixel_clip(const pvr_pixel_clip_t *clip) {
     if(!pvr_state.next_to_texture && vid_mode->pm == PM_RGB888P &&
             ((clip->left | clip->top | clip->right | clip->bottom) & 1u)) {
         errno = EINVAL;
+        return -1;
+    }
+
+    if(pvr_state.strip_lines && (clip->left || clip->top ||
+       clip->right + 1u != target_width || clip->bottom + 1u != target_height)) {
+        errno = ENOTSUP;
         return -1;
     }
 
@@ -745,6 +861,135 @@ int pvr_scene_get_pixel_clip(pvr_pixel_clip_t *clip) {
     clip->right = pvr_state.next_pclip_right;
     clip->bottom = pvr_state.next_pclip_bottom;
 
+    return 0;
+}
+
+int pvr_set_present_interval(unsigned interval) {
+    irq_disable_scoped();
+    if(!pvr_state.valid || pvr_state.strip_lines) {
+        errno = pvr_state.valid ? ENOTSUP : ENODEV;
+        return -1;
+    }
+    pvr_state.interval = interval;
+    return 0;
+}
+
+int pvr_wait_vblanks(unsigned count, unsigned timeout_ms,
+                     void (*service)(void *), void *data) {
+    if(!flush_thread_context()) {
+        errno = EPERM;
+        return -1;
+    }
+    if(!pvr_state.valid) {
+        errno = ENODEV;
+        return -1;
+    }
+    const unsigned start = pvr_state.vbl_count;
+    uint64_t deadline = timer_ms_gettime64() + timeout_ms;
+    while(pvr_state.vbl_count - start < count) {
+        if(!pvr_state.valid) {
+            errno = ENODEV;
+            return -1;
+        }
+        if(timeout_ms && timer_ms_gettime64() >= deadline) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        if(service)
+            service(data);
+        thd_pass();
+    }
+    return 0;
+}
+
+static int output_editable(void) {
+    if(!pvr_state.valid || !pvr_state.scene_active || pvr_state.ta_checked_ready) {
+        errno = !pvr_state.valid ? ENODEV : !pvr_state.scene_active ? EPERM : EBUSY;
+        return -1;
+    }
+    return 0;
+}
+
+int pvr_scene_set_region(const pvr_user_clip_t *tiles, bool defer_flip) {
+    if(output_editable() < 0)
+        return -1;
+    if(pvr_state.strip_lines || (defer_flip && pvr_state.next_to_texture)) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    unsigned cols = pvr_state.tw, rows = pvr_state.th;
+    if(pvr_state.next_to_texture) {
+        unsigned width = pvr_state.fsaa ? 16u : 32u;
+        cols = (pvr_state.next_to_txr_w + width - 1u) / width;
+        rows = (pvr_state.next_to_txr_h + 31u) / 32u;
+    }
+    pvr_region_window_t window = {0, 0, cols - 1u, rows - 1u, false};
+    if(tiles) {
+        if(tiles->left > tiles->right || tiles->right >= cols ||
+           tiles->top > tiles->bottom || tiles->bottom >= rows) {
+            errno = EINVAL;
+            return -1;
+        }
+        window = (pvr_region_window_t){
+            tiles->left, tiles->top, tiles->right, tiles->bottom, false
+        };
+    }
+    if(!intersect_window(&window, pvr_state.next_pclip_left, pvr_state.next_pclip_top,
+                         pvr_state.next_pclip_right, pvr_state.next_pclip_bottom, false)) {
+        errno = EINVAL;
+        return -1;
+    }
+    pvr_state.window = window;
+    pvr_state.next_output.defer_flip = defer_flip;
+    return 0;
+}
+
+int pvr_scene_set_filter(bool dither, uint8_t outer, uint8_t center) {
+    if(output_editable() < 0)
+        return -1;
+    pvr_state.next_output.filter = true;
+    pvr_state.next_output.dither = dither;
+    pvr_state.next_output.taps = outer | ((uint16_t)center << 8);
+    return 0;
+}
+
+int pvr_scene_set_background_texture(const pvr_poly_cxt_t *ctx,
+                                     const pvr_vertex_t vertices[3], float depth) {
+    pvr_poly_hdr_t header __attribute__((aligned(32)));
+    if(output_editable() < 0)
+        return -1;
+    if(!ctx || !vertices || !isfinite(depth) || depth <= 0 ||
+       ctx->list_type != PVR_LIST_OP_POLY || !ctx->txr.enable ||
+       ctx->fmt.modifier || ctx->fmt.uv || ctx->fmt.color != PVR_CLRFMT_ARGBPACKED ||
+       ctx->txr.width < 8 || ctx->txr.width > 1024 ||
+       ctx->txr.height < 8 || ctx->txr.height > 1024 ||
+       (ctx->txr.width & (ctx->txr.width - 1)) ||
+       (ctx->txr.height & (ctx->txr.height - 1)) ||
+       (uintptr_t)ctx->txr.base < PVR_RAM_INT_BASE ||
+       (uintptr_t)ctx->txr.base >= PVR_RAM_INT_TOP ||
+       ((uintptr_t)ctx->txr.base & 7u)) {
+        errno = EINVAL;
+        return -1;
+    }
+    for(unsigned i = 0; i < 3; ++i) {
+        const pvr_vertex_t *v = vertices + i;
+        if(!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->z) ||
+           v->z <= 0 || !isfinite(v->u) || !isfinite(v->v)) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+
+    pvr_poly_compile(&header, ctx);
+    uint32_t *words = (uint32_t *)pvr_state.next_output.background;
+    words[0] = (header.mode1 & 0xfc300000u) | ((header.cmd & 15u) << 22);
+    words[1] = header.mode2;
+    words[2] = header.mode3;
+    unsigned stride = ctx->gen.specular ? 7 : 6;
+    for(unsigned i = 0; i < 3; ++i)
+        memcpy(words + 3 + i * stride, &vertices[i].x, stride * sizeof(*words));
+    pvr_state.next_output.background_skip = stride - 3;
+    pvr_state.next_background.depth = depth;
     return 0;
 }
 
@@ -787,6 +1032,7 @@ int pvr_scene_set_background_plane(const pvr_background_plane_t *plane) {
         }
     }
 
+    pvr_state.next_output.background_skip = 0;
     memcpy((void *)&pvr_state.next_background, plane, sizeof(*plane));
     pvr_status_advance();
     return 0;
@@ -808,6 +1054,10 @@ int pvr_scene_get_background_plane(pvr_background_plane_t *plane) {
         return -1;
     }
 
+    if(pvr_state.next_output.background_skip) {
+        errno = ENOTSUP;
+        return -1;
+    }
     memcpy(plane, (const void *)&pvr_state.next_background, sizeof(*plane));
     return 0;
 }
@@ -1555,8 +1805,16 @@ int pvr_wait_ready(void) {
 
     flags = irq_disable();
 
-    if(pvr_state.ta_busy)
-        t = genwait_wait((void *)&pvr_state.ta_busy, "PVR wait ready", 100);
+    if(pvr_state.ta_busy) {
+        /* A queued display render can be waiting on a deliberate flip delay. */
+        unsigned interval = pvr_state.render_completed ? pvr_state.pending_interval :
+                            pvr_state.active_interval;
+        unsigned timeout = 100;
+        if(interval > 1 && !pvr_state.curr_to_texture)
+            timeout = interval > (UINT32_MAX - 100u) / 20u ?
+                      UINT32_MAX : 100u + interval * 20u;
+        t = genwait_wait((void *)&pvr_state.ta_busy, "PVR wait ready", timeout);
+    }
 
     irq_restore(flags);
 

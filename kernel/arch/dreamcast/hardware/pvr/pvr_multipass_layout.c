@@ -51,6 +51,23 @@ static bool align_u32(uint32_t value, uint32_t alignment, uint32_t *result) {
     return true;
 }
 
+int pvr_scanout_plan(unsigned height, unsigned strip, unsigned pal,
+                     uint32_t *storage_lines, uint16_t *scale) {
+    if(!height || !storage_lines || !scale ||
+       (strip && ((strip & 31u) || strip > 31u * 32u ||
+                  height % (2u * strip) || pal)) ||
+       (pal && ((height != 240 && height != 480) ||
+                pal <= height || pal > height + height / 6 ||
+                (pal - height) % (height / 30)))) {
+        errno = EINVAL;
+        return -1;
+    }
+    *storage_lines = strip ? strip : pal;
+    /* Round up the source step so the scaler cannot produce an extra row. */
+    *scale = pal ? (uint16_t)((1024u * height + pal - 1u) / pal) : 1024u;
+    return 0;
+}
+
 int pvr_ta_layout_calculate(pvr_ta_layout_t *layout, uint32_t tile_width,
                             uint32_t tile_height,
                             const pvr_ta_pass_layout_t *passes,
@@ -90,6 +107,15 @@ int pvr_ta_layout_calculate(pvr_ta_layout_t *layout, uint32_t tile_width,
         if(passes[pass].share_modifier && (passes[pass].presort ||
                 !passes[pass].opb_size[1] || !passes[pass].opb_size[2] ||
                 passes[pass].opb_size[3])) {
+            errno = EINVAL;
+            return -1;
+        }
+
+        if((passes[pass].reverse_modifier &&
+            (passes[pass].presort || !passes[pass].opb_size[0] ||
+             !passes[pass].opb_size[3] || passes[pass].opb_size[1])) ||
+           (passes[pass].punch_from_translucent &&
+            (!passes[pass].opb_size[2] || passes[pass].opb_size[4]))) {
             errno = EINVAL;
             return -1;
         }
@@ -148,8 +174,15 @@ int pvr_ta_layout_build_regions(uint32_t *regions, size_t capacity_words,
                                 uint32_t opb_base,
                                 const pvr_ta_layout_t *layout,
                                 const pvr_ta_pass_layout_t *passes) {
+    return pvr_ta_layout_build_window(regions, capacity_words, opb_base,
+                                      layout, passes, NULL);
+}
+
+int pvr_ta_layout_build_window(uint32_t *regions, size_t capacity_words,
+                               uint32_t opb_base, const pvr_ta_layout_t *layout,
+                               const pvr_ta_pass_layout_t *passes,
+                               const pvr_region_window_t *window) {
     uint32_t *cursor = regions;
-    uint32_t x;
 
     if(!regions || !layout || !passes ||
             !layout->pass_count ||
@@ -157,6 +190,17 @@ int pvr_ta_layout_build_regions(uint32_t *regions, size_t capacity_words,
             capacity_words < layout->region_words || (opb_base & 3u) ||
             opb_base >= PVR_REGION_VRAM_LIMIT ||
             layout->total_opb_size > PVR_REGION_VRAM_LIMIT - opb_base) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    const pvr_region_window_t full = {
+        0, 0, layout->tile_width - 1, layout->tile_height - 1, false
+    };
+    if(!window)
+        window = &full;
+    if(window->left > window->right || window->top > window->bottom ||
+       window->right >= layout->tile_width || window->bottom >= layout->tile_height) {
         errno = EINVAL;
         return -1;
     }
@@ -173,10 +217,12 @@ int pvr_ta_layout_build_regions(uint32_t *regions, size_t capacity_words,
 
     /* KOS has historically stored columns first. Region order is independent
        of the OPB tile number, which remains row-major in each list pointer. */
-    for(x = 0; x < layout->tile_width; ++x) {
-        uint32_t y;
-
-        for(y = 0; y < layout->tile_height; ++y) {
+    const bool horizontal = window->horizontal;
+    uint32_t last = horizontal ? window->bottom : window->right;
+    uint32_t end = horizontal ? window->right : window->bottom;
+    for(uint32_t a = horizontal ? window->top : window->left; a <= last; ++a) {
+        for(uint32_t b = horizontal ? window->left : window->top; b <= end; ++b) {
+            const uint32_t x = horizontal ? b : a, y = horizontal ? a : b;
             const uint32_t tile = layout->tile_width * y + x;
             size_t pass;
 
@@ -196,8 +242,7 @@ int pvr_ta_layout_build_regions(uint32_t *regions, size_t capacity_words,
                 if(pass + 1 < layout->pass_count)
                     control |= PVR_REGION_KEEP_TILE;
 
-                if(x + 1 == layout->tile_width &&
-                        y + 1 == layout->tile_height &&
+                if(x == window->right && y == window->bottom &&
                         pass + 1 == layout->pass_count)
                     control |= PVR_REGION_LAST;
 
@@ -217,6 +262,11 @@ int pvr_ta_layout_build_regions(uint32_t *regions, size_t capacity_words,
 
                 if(passes[pass].share_modifier)
                     cursor[4] = cursor[2]; /* TR modifier -> same tile's OP modifier */
+
+                if(passes[pass].reverse_modifier)
+                    cursor[2] = cursor[4];
+                if(passes[pass].punch_from_translucent)
+                    cursor[5] = cursor[3];
 
                 cursor += PVR_REGION_WORDS_PER_ENTRY;
             }

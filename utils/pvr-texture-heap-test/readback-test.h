@@ -18,6 +18,7 @@ static uint32_t regs[2048];
 static struct pipeline { bool dma_chain_active; } multi;
 static struct {
     bool valid, readback_busy, scene_active, ta_busy, render_busy;
+    unsigned strip_lines;
     semaphore_t dma_lock;
     struct pipeline *multipass;
 } pvr_state = { .valid = true, .dma_lock = 1 };
@@ -95,6 +96,10 @@ static void check_readback(void) {
     assert(pvr_readback_begin(&s->surface, NULL, (void *)0xac100000, n, &id) < 0);
     assert(pvr_readback_begin(&s->surface, NULL, dst, n - 32, &id) < 0);
 
+    pvr_state.strip_lines = 64;
+    assert(pvr_texture_heap_readback_begin(&heap, h, dst, n, &id) < 0 && errno == ENOTSUP);
+    assert(!held && !s->pinned && !pvr_state.readback_busy);
+    pvr_state.strip_lines = 0;
     pvr_state.multipass = &multi;
     bool *gates[] = { &in_irq, &ch2, &borrowed, &multi.dma_chain_active,
                       &pvr_state.scene_active, &pvr_state.ta_busy, &pvr_state.render_busy };

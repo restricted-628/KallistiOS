@@ -24,6 +24,8 @@ typedef struct pvr_ta_pass_layout {
     /* False preserves legacy clear-first/preserve-later behavior. */
     bool clear_depth;
     bool share_modifier;
+    bool reverse_modifier;
+    bool punch_from_translucent;
 } pvr_ta_pass_layout_t;
 
 typedef struct pvr_ta_layout {
@@ -52,10 +54,23 @@ typedef struct pvr_ta_frame_layout {
     uint32_t bank_end;
 } pvr_ta_frame_layout_t;
 
+int pvr_scanout_plan(unsigned height, unsigned strip, unsigned pal,
+                     uint32_t *storage_lines, uint16_t *scale);
+
 int pvr_ta_layout_calculate(pvr_ta_layout_t *layout, uint32_t tile_width,
                             uint32_t tile_height,
                             const pvr_ta_pass_layout_t *passes,
                             size_t pass_count);
+
+typedef struct pvr_region_window {
+    uint32_t left, top, right, bottom;
+    bool horizontal;
+} pvr_region_window_t;
+
+int pvr_ta_layout_build_window(uint32_t *regions, size_t capacity_words,
+                               uint32_t opb_base, const pvr_ta_layout_t *layout,
+                               const pvr_ta_pass_layout_t *passes,
+                               const pvr_region_window_t *window);
 
 int pvr_ta_layout_build_regions(uint32_t *regions, size_t capacity_words,
                                 uint32_t opb_base,

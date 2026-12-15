@@ -36,15 +36,27 @@ int pvr_init_defaults(void) {
 }
 
 static int pvr_init_common(const pvr_init_params_t *params,
-                           pvr_multipass_state_t *multipass);
+                           pvr_multipass_state_t *multipass,
+                           const pvr_scanout_t *scanout);
 
 int pvr_init(const pvr_init_params_t *params) {
-    return pvr_init_common(params, NULL);
+    return pvr_init_common(params, NULL, NULL);
+}
+
+int pvr_init_scanout(const pvr_init_params_t *params, const pvr_scanout_t *scanout) {
+    return pvr_init_common(params, NULL, scanout);
 }
 
 int pvr_init_multipass_ex(const pvr_init_params_t *params,
                           const pvr_pass_config_t *passes, size_t pass_count,
                           const pvr_multipass_options_t *options) {
+    return pvr_init_multipass_routed(params, passes, pass_count, options, NULL);
+}
+
+int pvr_init_multipass_routed(const pvr_init_params_t *params,
+                              const pvr_pass_config_t *passes, size_t pass_count,
+                              const pvr_multipass_options_t *options,
+                              const pvr_pass_routes_t *routes) {
     pvr_multipass_state_t *multipass;
     const pvr_pass_depth_t *depth = options ? options->depth : NULL;
     uint32_t share = options ? options->shared_modifier_passes : 0;
@@ -63,7 +75,9 @@ int pvr_init_multipass_ex(const pvr_init_params_t *params,
 
     if((options && options->overflow != PVR_PASS_OVERFLOW_SUM &&
             options->overflow != PVR_PASS_OVERFLOW_LARGEST) ||
-            (share >> pass_count)) {
+            (share >> pass_count) || (routes &&
+            ((routes->translucent_modifier_as_opaque |
+              routes->translucent_as_punch) >> pass_count))) {
         errno = EINVAL;
         return -1;
     }
@@ -126,11 +140,15 @@ int pvr_init_multipass_ex(const pvr_init_params_t *params,
         multipass->passes[pass].presort =
             !!passes[pass].autosort_disabled;
         multipass->passes[pass].share_modifier = (share & (1u << pass)) != 0;
+        multipass->passes[pass].reverse_modifier = routes &&
+            (routes->translucent_modifier_as_opaque & (1u << pass));
+        multipass->passes[pass].punch_from_translucent = routes &&
+            (routes->translucent_as_punch & (1u << pass));
         multipass->passes[pass].clear_depth =
             depth && depth[pass] == PVR_PASS_DEPTH_CLEAR;
     }
 
-    if(pvr_init_common(params, multipass) < 0) {
+    if(pvr_init_common(params, multipass, NULL) < 0) {
         if(pvr_state.multipass == multipass)
             pvr_state.multipass = NULL;
 
@@ -164,7 +182,8 @@ int pvr_init_multipass_depth(const pvr_init_params_t *params,
    come from the texture memory pool! Expects that a 2D mode was
    initialized already using the vid_* API. */
 static int pvr_init_common(const pvr_init_params_t *params,
-                           pvr_multipass_state_t *multipass) {
+                           pvr_multipass_state_t *multipass,
+                           const pvr_scanout_t *scanout) {
     int saved_errno;
     uint16_t vscale = 1024;
 
@@ -194,9 +213,34 @@ static int pvr_init_common(const pvr_init_params_t *params,
         return -1;
     }
 
+    unsigned strip = scanout ? scanout->strip_lines : 0;
+    unsigned pal = 0;
+    uint32_t lines;
+    if(strip && ((vid_mode->flags & (VID_INTERLACE | VID_LINEDOUBLE)) ||
+                 params->fsaa_enabled || scanout->pal_height)) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    if(scanout && scanout->pal_height) {
+        if(!(vid_mode->flags & VID_PAL) || vid_mode->cable_type == CT_VGA ||
+           (vid_mode->height != 240 && vid_mode->height != 480)) {
+            errno = ENOTSUP;
+            return -1;
+        }
+        pal = scanout->pal_height(vid_mode->height, scanout->data);
+        if(pal <= vid_mode->height || pal > 560 ||
+           vid_mode->bitmapy < (pal - vid_mode->height) /
+                               ((vid_mode->flags & VID_INTERLACE) ? 4u : 2u)) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+    if(pvr_scanout_plan(vid_mode->height, strip, pal, &lines, &vscale) < 0)
+        return -1;
+
     /* Reject an invalid or oversized memory plan before vid_empty() destroys
        the current VRAM contents or any PVR register is changed. */
-    if(pvr_buffers_validate(params, multipass) < 0)
+    if(pvr_buffers_validate(params, multipass, lines) < 0)
         return -1;
 
     /* Clear out video memory */
@@ -209,6 +253,14 @@ static int pvr_init_common(const pvr_init_params_t *params,
     /* Start off with a nice empty structure */
     memset((void *)&pvr_state, 0, sizeof(pvr_state));
     pvr_state.multipass = multipass;
+    pvr_state.interval = 1;
+    pvr_state.strip_lines = strip;
+    pvr_state.scanout_lines = lines;
+    pvr_state.pal_expanded = pal != 0;
+    pvr_state.saved_fb_ctrl = PVR_GET(PVR_FB_CFG_1);
+    pvr_state.saved_fb_size = PVR_GET(PVR_FB_SIZE);
+    pvr_state.saved_bitmap_y = PVR_GET(PVR_BITMAP_Y);
+    pvr_state.saved_scaler = PVR_GET(PVR_SCALER_CFG);
 
     /* Enable DMA if the user wants that. */
     pvr_state.dma_mode = params->dma_enabled;
@@ -229,7 +281,8 @@ static int pvr_init_common(const pvr_init_params_t *params,
     pvr_event_init();
 
     /* Sync all the hardware registers with our pipeline state. */
-    pvr_sync_view();
+    if(!strip)
+        pvr_sync_view();
     pvr_sync_reg_buffer();
 
     /* Clear out our stats */
@@ -248,7 +301,10 @@ static int pvr_init_common(const pvr_init_params_t *params,
     pvr_state.opb_ovf_used_max = 0;
 
     /* If we're on a VGA box, disable vertical smoothing */
-    if(vid_mode->cable_type == CT_VGA) {
+    if(pal) {
+        dbglog(DBG_KDEBUG, "pvr: expanding PAL output to %u lines\n", pal);
+    }
+    else if(vid_mode->cable_type == CT_VGA) {
         dbglog(DBG_KDEBUG, "pvr: disabling vertical scaling for VGA\n");
     } else {
         /* If using an interlaced video mode, enable vertical smoothing ("flicker filter"),
@@ -275,6 +331,7 @@ static int pvr_init_common(const pvr_init_params_t *params,
         saved_errno = errno;
         PVR_SET(PVR_RESET, PVR_RESET_ALL);
         PVR_SET(PVR_RESET, PVR_RESET_NONE);
+        PVR_SET(PVR_SCALER_CFG, pvr_state.saved_scaler);
         pvr_event_shutdown();
         memset((void *)&pvr_state, 0, sizeof(pvr_state));
         errno = saved_errno;
@@ -335,6 +392,25 @@ static int pvr_init_common(const pvr_init_params_t *params,
     sem_init((semaphore_t *)&pvr_state.dma_lock, 1);
     pvr_dma_init();
 
+    if(strip) {
+        /* CLX CR-6. Set up both surfaces before enabling strip scanout. */
+        irq_disable_scoped();
+        pvr_state.strip_ignore_first = true;
+        PVR_SET(PVR_FB_ADDR, pvr_state.frame_buffers[0].frame);
+        PVR_SET(PVR_FB_IL_ADDR, pvr_state.frame_buffers[1].frame);
+        PVR_SET(PVR_RENDER_ADDR, pvr_state.frame_buffers[0].frame);
+        PVR_SET(PVR_RENDER_ADDR_2, pvr_state.frame_buffers[1].frame);
+        PVR_SET(PVR_FB_CFG_1, (pvr_state.saved_fb_ctrl & ~GENMASK(20, 16)) |
+                BIT(22) | ((strip / 32u) << 16));
+    }
+    if(pal) {
+        unsigned fields = (vid_mode->flags & VID_INTERLACE) ? 2 : 1;
+        unsigned top = vid_mode->bitmapy - (pal - vid_mode->height) / (2 * fields);
+        PVR_SET(PVR_BITMAP_Y, ((top + 1) << 16) | top);
+        PVR_SET(PVR_FB_SIZE, (pvr_state.saved_fb_size & ~GENMASK(19, 10)) |
+                ((pal / fields - 1u) << 10));
+    }
+
     /* Set us as valid and return success */
     pvr_state.valid = 1;
     pvr_status_advance();
@@ -385,6 +461,13 @@ int pvr_shutdown(void) {
         PVR_SET(PVR_RESET, PVR_RESET_ALL);
         PVR_SET(PVR_RESET, PVR_RESET_NONE);
         pvr_rtt_restore_pack_mode();
+        if(pvr_state.strip_lines)
+            PVR_SET(PVR_FB_CFG_1, pvr_state.saved_fb_ctrl);
+        if(pvr_state.pal_expanded) {
+            PVR_SET(PVR_FB_SIZE, pvr_state.saved_fb_size);
+            PVR_SET(PVR_BITMAP_Y, pvr_state.saved_bitmap_y);
+            PVR_SET(PVR_SCALER_CFG, pvr_state.saved_scaler);
+        }
     }
 
     /* Unhook any int handlers */

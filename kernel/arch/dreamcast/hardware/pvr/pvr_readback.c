@@ -80,6 +80,8 @@ static int reserve(void) {
     irq_disable_scoped();
     if(!pvr_state.valid || closing)
         return refuse(ENODEV);
+    if(pvr_state.strip_lines)
+        return refuse(ENOTSUP);
     if(serial == UINT64_MAX)
         return refuse(EOVERFLOW);
     if(pvr_state.readback_busy || claimed || pvr_state.scene_active ||

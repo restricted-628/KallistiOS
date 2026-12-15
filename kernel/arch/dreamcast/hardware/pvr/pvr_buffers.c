@@ -87,15 +87,31 @@ static void pvr_init_tile_matrix(int which, bool presort) {
     assert(active_layout->total_opb_size == buf->opb_size);
     assert(active_layout->region_words * sizeof(uint32_t) ==
            buf->tile_matrix_size);
-    result = pvr_ta_layout_build_regions(vr, active_layout->region_words,
-                                         buf->opb, active_layout, passes);
+    pvr_region_window_t window = pvr_state.window;
+    result = pvr_ta_layout_build_window(vr, active_layout->region_words,
+                                        buf->opb, active_layout, passes, &window);
+    pvr_state.bank_window[which] = window;
+    pvr_state.bank_presort[which] = presort;
     assert(result == 0);
+}
+
+/* Called after the previous user of this TA bank has retired. */
+void pvr_prepare_window(void) {
+    int bank = pvr_state.ta_target;
+    const volatile pvr_region_window_t *prev = &pvr_state.bank_window[bank];
+    const volatile pvr_region_window_t *next = &pvr_state.window;
+    if(prev->left != next->left || prev->right != next->right ||
+       prev->top != next->top || prev->bottom != next->bottom)
+        pvr_init_tile_matrix(bank, pvr_state.bank_presort[bank]);
 }
 
 /* Fill all tile matrices */
 void pvr_init_tile_matrices(bool presort) {
     int i;
 
+    pvr_state.window = (pvr_region_window_t) {
+        0, 0, pvr_state.tw - 1u, pvr_state.th - 1u, pvr_state.strip_lines != 0
+    };
     for(i = 0; i < 2; i++)
         pvr_init_tile_matrix(i, presort);
 }
@@ -109,7 +125,8 @@ void pvr_set_presort_mode(bool presort) {
 
     if(presort && pvr_state.multipass) {
         for(size_t p = 0; p < pass_count; ++p) {
-            if(pvr_state.multipass->passes[p].share_modifier) {
+            if(pvr_state.multipass->passes[p].share_modifier ||
+               pvr_state.multipass->passes[p].reverse_modifier) {
                 errno = ENOTSUP;
                 return;
             }
@@ -119,6 +136,7 @@ void pvr_set_presort_mode(bool presort) {
     if(__predict_false(!pvr_state.vbuf_doublebuf))
 	    pvr_wait_render_done();
 
+    pvr_state.bank_presort[pvr_state.ta_target] = presort;
     tile_matrix = pvr_state.ta_buffers[pvr_state.ta_target].tile_matrix;
     vr = (uint32_t *)PVR_RAM_BASE + BYTES_TO_WORDS(tile_matrix) + 6;
 
@@ -210,11 +228,13 @@ available texture RAM, the PVR structures for the two frames are broken
 up and placed at 0x000000 and 0x400000.
 
 */
+#define PVR_BACKGROUND_BYTES 96u
+
 static int calculate_buffer_plan(const pvr_init_params_t *params,
                                  pvr_multipass_state_t *multipass,
                                  pvr_ta_pass_layout_t *pass,
                                  pvr_ta_layout_t *layout,
-                                 pvr_ta_frame_layout_t *frame_layout) {
+                                 pvr_ta_frame_layout_t *frame_layout, uint32_t lines) {
     const pvr_ta_pass_layout_t *passes;
     size_t pass_count;
     uint32_t width;
@@ -282,6 +302,8 @@ static int calculate_buffer_plan(const pvr_init_params_t *params,
         pass->presort = !!params->autosort_disabled;
         pass->clear_depth = false;
         pass->share_modifier = false;
+        pass->reverse_modifier = false;
+        pass->punch_from_translucent = false;
         passes = pass;
         pass_count = 1;
     }
@@ -293,6 +315,8 @@ static int calculate_buffer_plan(const pvr_init_params_t *params,
     if(multipass)
         multipass->layout = *layout;
 
+    if(lines)
+        height = lines;
     bytes_per_pixel = (uint32_t)vid_pmode_bpp[vid_mode->pm];
 
     if(!bytes_per_pixel || width > UINT32_MAX / height ||
@@ -305,7 +329,7 @@ static int calculate_buffer_plan(const pvr_init_params_t *params,
 
     return pvr_ta_frame_layout_calculate(
         frame_layout, 0, PVR_FRAME_BANK_SIZE,
-        (uint32_t)params->vertex_buf_size, layout->total_opb_size,
+        (uint32_t)params->vertex_buf_size + PVR_BACKGROUND_BYTES, layout->total_opb_size,
         multipass && multipass->largest_overflow ?
             layout->largest_pass_opb_size : layout->total_opb_size,
         (uint32_t)params->opb_overflow_count, layout->region_words,
@@ -313,13 +337,13 @@ static int calculate_buffer_plan(const pvr_init_params_t *params,
 }
 
 int pvr_buffers_validate(const pvr_init_params_t *params,
-                         pvr_multipass_state_t *multipass) {
+                         pvr_multipass_state_t *multipass, uint32_t lines) {
     pvr_ta_pass_layout_t pass;
     pvr_ta_layout_t layout;
     pvr_ta_frame_layout_t frame_layout;
 
     return calculate_buffer_plan(params, multipass, &pass, &layout,
-                                 &frame_layout);
+                                 &frame_layout, lines);
 }
 
 int pvr_allocate_buffers(const pvr_init_params_t *params,
@@ -333,7 +357,7 @@ int pvr_allocate_buffers(const pvr_init_params_t *params,
     int i, j;
 
     if(calculate_buffer_plan(params, multipass, &pass, &layout,
-                             &frame_layout) < 0)
+                             &frame_layout, pvr_state.scanout_lines) < 0)
         return -1;
 
     /* Set screen sizes; pvr_init has ensured that we have a valid mode
@@ -395,7 +419,7 @@ int pvr_allocate_buffers(const pvr_init_params_t *params,
 
         if(pvr_ta_frame_layout_calculate(
                 &frame_layout, bank_base, PVR_FRAME_BANK_SIZE,
-                (uint32_t)params->vertex_buf_size, layout.total_opb_size,
+                (uint32_t)params->vertex_buf_size + PVR_BACKGROUND_BYTES, layout.total_opb_size,
                 multipass && multipass->largest_overflow ?
                     layout.largest_pass_opb_size : layout.total_opb_size,
                 (uint32_t)params->opb_overflow_count, layout.region_words,
@@ -410,7 +434,7 @@ int pvr_allocate_buffers(const pvr_init_params_t *params,
 
         /* Vertex buffer */
         buf->vertex = frame_layout.vertex;
-        buf->vertex_size = frame_layout.vertex_size;
+        buf->vertex_size = frame_layout.vertex_size - PVR_BACKGROUND_BYTES;
 
         /* Object Pointer Blocks */
         buf->opb = frame_layout.opb;

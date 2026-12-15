@@ -164,6 +164,16 @@ typedef struct {
     uint32_t fault_sequence;
 } pvr_multipass_state_t;
 
+/* A registration may overlap the preceding render. Only register values
+   that need restoration survive after the renderer starts. */
+typedef struct pvr_scene_output {
+    bool defer_flip, filter;
+    uint8_t background_skip;
+    bool dither;
+    uint16_t taps;
+    uint32_t background[24];
+} pvr_scene_output_t;
+
 /* PVR status structure; not only will this hold status information,
    but it will also server as the wait object for the frame-complete
    genwaits. */
@@ -294,6 +304,19 @@ typedef struct {
 
     // Output address for to-texture mode for the next frame
     uint32_t  next_to_txr_addr;
+
+    pvr_scene_output_t next_output, curr_output;
+    pvr_region_window_t window, bank_window[2];
+    bool bank_presort[2];
+    bool filter_active, saved_dither, defer_flip;
+    uint32_t saved_taps;
+    unsigned interval, next_interval, curr_interval, active_interval;
+    unsigned pending_interval, last_flip;
+    unsigned strip_lines;
+    uint32_t scanout_lines, saved_fb_size, saved_bitmap_y, saved_fb_ctrl;
+    uint32_t saved_scaler, rtt_scaler;
+    bool pal_expanded;
+    bool strip_ignore_first, strip_halted, strip_retry;
 } pvr_state_t;
 
 /* There will be exactly one of these in KOS (in pvr_globals.c) */
@@ -316,7 +339,7 @@ typedef struct pvr_bkg_poly {
 /* Initialize buffers for TA/ISP/TSP usage */
 /* Validate the complete one-pass VRAM layout without changing driver state. */
 int pvr_buffers_validate(const pvr_init_params_t *params,
-                         pvr_multipass_state_t *multipass);
+                         pvr_multipass_state_t *multipass, uint32_t lines);
 
 /* Allocate the prevalidated one-pass TA/ISP/TSP buffers. */
 int pvr_allocate_buffers(const pvr_init_params_t *params,
@@ -324,6 +347,7 @@ int pvr_allocate_buffers(const pvr_init_params_t *params,
 
 /* Fill the tile matrices (after it's initialized) */
 void pvr_init_tile_matrices(bool presort);
+void pvr_prepare_window(void);
 
 /* Select one pass's enabled lists and OPB allocation register value. */
 void pvr_activate_pass(size_t pass);

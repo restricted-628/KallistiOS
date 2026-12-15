@@ -760,6 +760,21 @@ int pvr_txr_surface_yuv_upload_async(const pvr_txr_surface_t *surface,
                                      const void *src, size_t byte_size,
                                      pvr_txr_request_t **request);
 
+/** \brief Convert a grid of independent 16x16 macroblocks in one request.
+    Each grid dimension is 1..64. Destination is a 32-byte aligned allocation
+    in 64-bit VRAM, with 512 bytes per consecutive linear YUV422 texture.
+    Source order is row-major by block (384 bytes for 420 or 512 for 422).
+    Up to 64 blocks use a single 16-pixel-wide image with identical layout.
+    Larger batches require multi-texture converter support. Some emulators
+    lack this mode or YUV422 input. Both buffers remain live through terminal
+    completion, including after a wait timeout.
+*/
+int pvr_txr_yuv_batch_upload_async(pvr_ptr_t dst, size_t capacity,
+                                   unsigned columns, unsigned rows,
+                                   pvr_txr_yuv_format_t format,
+                                   const void *src, size_t byte_size,
+                                   pvr_txr_request_t **request);
+
 /** \brief Copy a coherent asynchronous request status snapshot.
 
     Byte progress is sampled from channel 2 while DMA is active. YUV macroblock

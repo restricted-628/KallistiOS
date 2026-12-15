@@ -134,6 +134,8 @@ static void pvr_render_lists(void) {
         pvr_state.render_started_id = pvr_state.active_render_id;
         pvr_state.registration_render_id = PVR_RENDER_ID_INVALID;
         pvr_state.was_to_texture = pvr_state.curr_to_texture;
+        pvr_state.defer_flip = pvr_state.curr_output.defer_flip;
+        pvr_state.active_interval = pvr_state.curr_interval;
         pvr_state.render_busy = 1;
         pvr_begin_queued_render();
         pvr_sync_stats(PVR_SYNC_RNDSTART);
@@ -209,39 +211,45 @@ static void registration_complete(void) {
     pvr_sync_stats(PVR_SYNC_REGDONE);
     pvr_event_dispatch(PVR_EVENT_REGISTRATION_COMPLETE,
                        pvr_state.lists_transferred);
-    pvr_render_lists();
+    /* Strip surfaces are consumed during scanout. Only the VBlank
+       handler may start a new strip render or retry a halted one. */
+    if(!pvr_state.strip_lines)
+        pvr_render_lists();
+}
+
+/* Called with interrupts masked. A composed back buffer has just one
+   presentation fence, even when several region renders contributed. */
+static void present_frame(void) {
+    pvr_sync_stats(PVR_SYNC_PAGEFLIP);
+    if(!pvr_state.strip_lines) {
+        pvr_state.view_target ^= 1;
+        pvr_sync_view();
+    }
+    pvr_state.last_flip = pvr_state.vbl_count;
+    pvr_state.displayed_render_id = pvr_state.pending_display_render_id;
+    pvr_state.pending_display_render_id = PVR_RENDER_ID_INVALID;
+    pvr_state.render_completed = 0;
+    genwait_wake_all((void *)&pvr_state.displayed_render_id);
+    pvr_status_advance();
+    pvr_event_dispatch(PVR_EVENT_DISPLAY, pvr_state.view_target);
 }
 
 void pvr_vblank_handler(uint32_t code, void *data) {
     (void)code;
     (void)data;
-
+    if(!pvr_state.valid)
+        return;
     pvr_sync_stats(PVR_SYNC_VBLANK);
-
-    // If the render-done interrupt has fired then we are ready to flip to the
-    // new frame buffer.
-    if(pvr_state.render_completed) {
-        // Handle PVR stats
-        pvr_sync_stats(PVR_SYNC_PAGEFLIP);
-
-        // Switch view address to the "good" buffer
-        pvr_state.view_target ^= 1;
-
-        pvr_sync_view();
-
-        if(pvr_state.pending_display_render_id != PVR_RENDER_ID_INVALID) {
-            pvr_state.displayed_render_id =
-                pvr_state.pending_display_render_id;
-        }
-
-        pvr_state.pending_display_render_id = PVR_RENDER_ID_INVALID;
-        genwait_wake_all((void *)&pvr_state.displayed_render_id);
-
-        // Clear the render completed flag.
-        pvr_state.render_completed = 0;
-        pvr_status_advance();
-        pvr_event_dispatch(PVR_EVENT_DISPLAY, pvr_state.view_target);
+    if(pvr_state.strip_retry) {
+        /* Resume the same pinned TA bank. No registration has replaced
+           its ISP registers and no completion was posted on the halt. */
+        pvr_state.strip_retry = false;
+        pvr_state.strip_halted = false;
+        PVR_SET(PVR_ISP_START, PVR_ISP_START_GO);
     }
+    if(pvr_state.render_completed &&
+       pvr_state.vbl_count - pvr_state.last_flip >= pvr_state.pending_interval)
+        present_frame();
 
     // We may have a pending render, that couldn't be done as the previous
     // render wasn't flipped yet; do it now.
@@ -277,20 +285,18 @@ void pvr_int_handler(uint32_t code, void *data) {
             status_changed = true;
             break;
         case ASIC_EVT_PVR_RENDERDONE_TSP:
+            if(!pvr_state.render_busy || pvr_state.strip_halted)
+                return;
             pvr_rtt_restore_pack_mode();
-            if(pvr_state.active_render_id != PVR_RENDER_ID_INVALID) {
-                pvr_state.completed_render_id = pvr_state.active_render_id;
-
-                if(!pvr_state.was_to_texture) {
-                    pvr_state.pending_display_render_id =
-                        pvr_state.active_render_id;
-                }
+            pvr_state.completed_render_id = pvr_state.active_render_id;
+            if(!pvr_state.was_to_texture && !pvr_state.defer_flip) {
+                pvr_state.pending_display_render_id = pvr_state.active_render_id;
+                pvr_state.pending_interval = pvr_state.active_interval;
+                pvr_state.render_completed = 1;
             }
 
             pvr_state.active_render_id = PVR_RENDER_ID_INVALID;
             pvr_state.render_busy = 0;
-            if(!pvr_state.was_to_texture)
-                pvr_state.render_completed = 1;
             pvr_sync_stats(PVR_SYNC_RNDDONE);
             status_changed = true;
 
@@ -308,9 +314,11 @@ void pvr_int_handler(uint32_t code, void *data) {
     if(status_changed)
         pvr_status_advance();
 
-    if(code == ASIC_EVT_PVR_RENDERDONE_TSP)
-        pvr_event_dispatch(PVR_EVENT_RENDER_COMPLETE,
-                           pvr_state.was_to_texture);
+    if(code == ASIC_EVT_PVR_RENDERDONE_TSP) {
+        pvr_event_dispatch(PVR_EVENT_RENDER_COMPLETE, pvr_state.was_to_texture);
+        if(pvr_state.render_completed && !pvr_state.pending_interval)
+            present_frame();
+    }
 
     /* Faults are always latched. Logging remains controlled by the existing
        debug source so release builds get diagnostics without log traffic. */
@@ -321,6 +329,15 @@ void pvr_int_handler(uint32_t code, void *data) {
             break;
 
         case ASIC_EVT_PVR_STRIP_HALT:
+            if(pvr_state.strip_lines) {
+                if(pvr_state.strip_ignore_first && !pvr_state.render_busy) {
+                    pvr_state.strip_ignore_first = false;
+                    return;
+                }
+                pvr_state.strip_ignore_first = false;
+                if(pvr_state.render_busy)
+                    pvr_state.strip_halted = true;
+            }
             fault = PVR_FAULT_STRIP_HALT;
             dbglog(DBG_SOURCE(PVR_RENDER_DBG), "pvr_irq: ASIC_EVT_PVR_STRIP_HALT\n");
             break;
@@ -365,7 +382,6 @@ void pvr_int_handler(uint32_t code, void *data) {
             return;
     }
 
-    // If all lists are fully transferred and a render is not in progress,
-    // we are ready to start rendering.
-    pvr_render_lists();
+    if(!pvr_state.strip_lines)
+        pvr_render_lists();
 }

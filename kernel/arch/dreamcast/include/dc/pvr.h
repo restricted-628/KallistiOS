@@ -995,6 +995,20 @@ int pvr_vertex_dma_enabled(void);
 */
 void *pvr_set_vertbuf(pvr_list_t list, void *buffer, size_t len);
 
+typedef struct pvr_vertex_buffer {
+    void *base;
+    size_t bytes;
+} pvr_vertex_buffer_t;
+
+/** \brief Select a complete per-pass vertex pipeline in DMA mode.
+    Use PVR_LIST_NONE for fully buffered registration (3V), or name the
+    direct list for mixed registration (2V). Disabled and direct lists
+    must have null, zero-length entries. All other entries use the same
+    double-buffered storage and lifetime as pvr_set_vertbuf_checked().
+    Use disjoint allocations across passes. Actual latency depends on load. */
+int pvr_set_vertex_pipeline(size_t pass, pvr_list_t direct,
+                            const pvr_vertex_buffer_t buffers[5]);
+
 /** \brief   Assign a vertex buffer with checked failure reporting.
     \ingroup pvr_list_mgmt
 
@@ -1807,6 +1821,47 @@ pvr_ptr_t pvr_get_front_buffer(void);
 pvr_ptr_t pvr_get_back_buffer(void);
 
 /*********************************************************************/
+
+/** \brief Optional scanout policies, selected before VRAM allocation.
+    strip_lines enables experimental hardware strip buffering on progressive,
+    unscaled displays. Use multiples of 32 dividing the screen into an even
+    number of strips. The driver reserves two strips instead of two frames.
+    Registration can proceed ahead of VBlank. Strip rendering starts at
+    VBlank. DISPLAYED reports the following VBlank after render completion.
+    Do not use raw framebuffer access, change video modes or use RTT while
+    active. PVR_EVENT_FAULT reports PVR_FAULT_STRIP_HALT on overrun.
+
+    For PAL expansion supply a callback returning the desired output height
+    (248..280 in steps of 8 for 240 lines, 496..560 in steps of 16 for 480).
+    It runs once during init and must not reenter the driver. Use a standard
+    PAL display mode. Logical render dimensions stay unchanged.
+    Keep the display filter and mode fixed until shutdown in either mode. */
+typedef struct pvr_scanout {
+    unsigned strip_lines;
+    unsigned (*pal_height)(unsigned height, void *data);
+    void *data;
+} pvr_scanout_t;
+
+int pvr_init_scanout(const pvr_init_params_t *params,
+                     const pvr_scanout_t *scanout);
+
+/** \brief Reset a halted strip renderer and retry its active render at VBlank.
+    Call from a thread. Keep all resources pinned until COMPLETE or shutdown.
+    Clearing fault diagnostics alone cannot restart a halted render. */
+int pvr_recover_strip(void);
+
+/** \brief Additional per-pass region pointer routing. Bit p affects pass p.
+    The destination bin must be disabled. Modifier reuse needs autosort.
+    The original source list is still rendered. */
+typedef struct pvr_pass_routes {
+    uint32_t translucent_modifier_as_opaque;
+    uint32_t translucent_as_punch;
+} pvr_pass_routes_t;
+
+int pvr_init_multipass_routed(const pvr_init_params_t *params,
+                              const pvr_pass_config_t *passes, size_t pass_count,
+                              const pvr_multipass_options_t *options,
+                              const pvr_pass_routes_t *routes);
 
 #include "pvr/pvr_regs.h"
 #include "pvr/pvr2.h"

@@ -215,6 +215,37 @@ typedef struct pvr_background_plane {
     pvr_background_vertex_t vertices[3]; /**< \brief Background triangle. */
 } pvr_background_plane_t;
 
+/** \brief Install a textured hardware background before TA registration.
+    The opaque context uses packed ARGB, 32-bit UV and optional offset color.
+    For a full-screen mapping specify top left, top right, then bottom left.
+    Keep texture storage and palette bindings valid through COMPLETE. Setting
+    an ordinary plane or background color returns to solid rendering. */
+int pvr_scene_set_background_texture(const pvr_poly_cxt_t *context,
+                                     const pvr_vertex_t vertices[3], float depth);
+
+/** \brief Render only the inclusive tile rectangle, or NULL for all tiles.
+    Set before TA registration. The region and pixel clip must intersect.
+    With FSAA each tile spans 16 output pixels horizontally.
+    Deferred scenes compose into the same back buffer until a subsequent
+    normal scene presents it. Their DISPLAYED fence follows that composite
+    flip. RTT cannot request a deferred flip. */
+int pvr_scene_set_region(const pvr_user_clip_t *tiles, bool defer_flip);
+
+/** \brief Override dithering and vertical filter taps for this render only.
+    The outer tap controls lines 0 and 2. The center tap controls line 1.
+    The hardware default pair is 64 and 128. Avoid changing the video
+    filter until the render has completed. */
+int pvr_scene_set_filter(bool dither, uint8_t outer, uint8_t center);
+
+/** \brief Set the minimum VBlank interval between flips for upcoming scenes.
+    One is the default. Zero presents at render completion and can tear. */
+int pvr_set_present_interval(unsigned interval);
+
+/** \brief Wait for VBlanks in thread context. The optional service function
+    runs between polls with interrupts enabled. A zero timeout waits forever. */
+int pvr_wait_vblanks(unsigned count, unsigned timeout_ms,
+                     void (*service)(void *), void *data);
+
 /** \brief Set a checked background plane for the active scene.
     \ingroup pvr_scene_mgmt
 
