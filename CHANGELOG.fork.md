@@ -8,6 +8,16 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-15 — Dreamcast scenes and render targets
+
+- Add textured backgrounds, scene regions, deferred presentation, per-pass
+  vertex routing, batched YUV conversion and scene filtering. PAL expansion
+  and experimental strip buffering are opt-in. The background reservation
+  adds 96 bytes per TA bank before alignment.
+- Select RGB565, ARGB1555 or ARGB4444 render targets independently of scanout.
+  The techniques gallery and four-pass example exercise these scene controls.
+  Flycast used the gallery's vertex mask fallback for accumulation blending.
+
 ## 2026-12-15 — Dreamcast VQ texture encoding
 
 - Use libVQ in pvrtex and migrate the three vqenc example recipes to raw
