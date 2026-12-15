@@ -13,6 +13,10 @@ _pvrtex_completions()
 		-!(-*)[hvCSMHdsbn])
 			return
 			;;
+		--pvm-list|--pvm-extract)
+			_filedir pvm
+			return
+			;;
 		-i|--in)
 			_filedir "@(png|jpg|bmp|tga|gif|psd|hdr|pic|pmn|pvr|dt)"
 			return
@@ -64,7 +68,7 @@ _pvrtex_completions()
 		*)
 			
 			#This is the suggestion if not suggesting for one of the above. It suggests supported options.
-			COMPREPLY=($(compgen -W "--in --out --preview --format --compress --mipmap --perfect-mip --max-color --no-mip-shift --high-weight --dither --stride --resize --mip-resize --edge --bilinear --nearest --normal-style --flip-v --vq-metric --vq-locality --vq-rms --vq-vector-rounding --vq-legacy-train" -- "$cur"))
+			COMPREPLY=($(compgen -W "--pvm-list --pvm-extract --in --out --preview --format --compress --mipmap --perfect-mip --max-color --no-mip-shift --high-weight --dither --stride --resize --mip-resize --edge --bilinear --nearest --normal-style --flip-v --vq-metric --vq-locality --vq-rms --vq-vector-rounding --vq-legacy-train" -- "$cur"))
 			return
 			;;
 		

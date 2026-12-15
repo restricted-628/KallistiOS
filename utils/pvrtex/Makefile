@@ -5,7 +5,7 @@ TARGET = pvrtex
 VQ_DIR = ../../addons/libvq
 VQ_LIB = $(VQ_DIR)/libvq.a
 OBJS = stb_image_impl.o stb_image_write_impl.o optparse_impl.o dither.o palette.o \
-	file_common.o file_pvr.o file_tex.o file_dctex.o pvr_texture_cli.o pvr_texture_decoder.o
+	file_common.o file_pvr.o file_pvm.o file_tex.o file_dctex.o pvr_texture_cli.o pvr_texture_decoder.o
 
 
 CPPFLAGS = -Ilibavutil -I. -I$(VQ_DIR) -DCONFIG_MEMORY_POISONING=0 -DHAVE_FAST_UNALIGNED=0
@@ -26,9 +26,12 @@ define textSegment2Header
 	rm $2/$3.txt
 endef
 
-.PHONY: all clean FORCE_VQ
+.PHONY: all clean FORCE_VQ test-pvm
 
 all: $(TARGET) README
+
+test-pvm: $(TARGET) pvrtex-libvq
+	python3 approvaltest/pvm.py ./$(TARGET) ./pvrtex-libvq
 
 $(TARGET): main.o $(OBJS) $(VQ_LIB)
 	$(CXX) $(CXXFLAGS) -o $@ $^
@@ -44,6 +47,7 @@ main_alt.o: main.c info/options.h info/examples.h $(VQ_DIR)/pvr_texture_encoder.
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DPVRTEX_LIBVQ -c $< -o $@
 
 main.o main_alt.o: ../kmgenc/kmg.h file_common.h
+main.o main_alt.o file_pvm.o: file_pvm.h
 main.o: main.c info/options.h info/examples.h $(VQ_DIR)/pvr_texture_encoder.h
 $(OBJS): $(VQ_DIR)/pvr_texture_encoder.h
 

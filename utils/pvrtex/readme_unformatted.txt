@@ -20,6 +20,11 @@ Compared to texconv, pvrtex has the following enhancements:
 
 Usage Examples:
 
+pvrtex --pvm-list models.pvm
+
+pvrtex --pvm-extract models.pvm textures
+	List the texture and palette mapping as JSON or extract the archive into a new directory named textures.
+
 pvrtex -i source.png -o texture.dt
 	Converts a PNG file to a DT file that is twiddled, uncompressed texture, without mipmaps. The format is automatically chosen depending on alpha content of source.png (See description for AUTO texture format in command option listing).
 
@@ -53,6 +58,13 @@ Building:
 
 Command Line Options:
 
+--pvm-list archive.pvm
+
+--pvm-extract archive.pvm new-directory
+	Standalone commands. List accepts metadata-only archives. Extract writes manifest.json and numbered .pvr and .pvp files. It preserves the original PVRT and PVPL chunks including padding. It checks archive framing without decoding pixels or re-encoding VQ data.
+
+	Use the manifest slot for the model texture list and id for the stored texture. Global indices and palette banks are separate fields when present. Names retain source bytes as JSON characters U+0000 through U+00FF up to the first NUL. Authoring chunks are skipped.
+
 --help, -h
 	Displays command line options
 
@@ -63,7 +75,7 @@ Command Line Options:
 	Displays version
 
 --in [filename], -i [filename]
-	Input image file. This option is required.
+	Input image file. Required for image conversion.
 	
 	If multiple input images are specified, they are currently assumed to be different mipmap levels for a single texture. Resize options can not be used for custom mipmaps, so all images must be a square power-of-two.
 

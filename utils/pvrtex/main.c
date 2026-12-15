@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <assert.h>
 #include <errno.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #include "optparse.h"
 #include "mycommon.h"
 #include "file_pvr.h"
+#include "file_pvm.h"
 #include "file_tex.h"
 #include "file_common.h"
 #define NEED_KOS_TYPES
@@ -244,6 +246,14 @@ done:
 
 int main(int argc, char **argv) {
 	program_name = (char*)basename(argv[0]);
+
+	if (argc > 1 && (!strcmp(argv[1], "--pvm-list") || !strcmp(argv[1], "--pvm-extract"))) {
+		bool list = !strcmp(argv[1], "--pvm-list");
+		if (argc != (list ? 3 : 4))
+			ErrorExit("Usage: %s %s archive.pvm%s", program_name, argv[1],
+			          list ? "" : " new-directory");
+		return pvm_import(argv[2], list ? NULL : argv[3]);
+	}
 
 	PvrTexEncoder pte;
 	pteInit(&pte);
