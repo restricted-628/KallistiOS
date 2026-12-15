@@ -20,12 +20,12 @@ its RX ring, wrap guard and TX buffers; applications must not borrow those
 addresses for independent staging. Allowing owner-authorized G1 does not add
 a disc-to-network packet API or make concurrent buffer reuse safe.
 
-## Lifecycle and migration
+## Lifecycle
 
-Replace `gaps_init()` with `gaps_acquire(role, &owner)` and `gaps_shutdown()`
-with `gaps_release(owner)`. Pass that owner as the new first argument to
-`gaps_sram_alloc()` and `gaps_sram_reserve()`. Repeated acquisition is rejected even for the same role; this
-is not a reference count. Tokens are capabilities, not thread identifiers.
+Acquire the bridge with `gaps_acquire(role, &owner)`. Pass the owner to
+`gaps_sram_alloc()` or `gaps_sram_reserve()`. Free the leases before
+`gaps_release(owner)`. A second acquisition fails even for the same role.
+Tokens identify ownership independently of the calling thread.
 
 Acquisition clears SRAM. STAGING disables NIC interrupts, RX/TX and PCI bus
 mastering. NETWORK is the deliberate KOS driver takeover path. Allocation,

@@ -37,8 +37,7 @@ __BEGIN_DECLS
     without submitting a command to the Dreamcast BIOS. Direct access is also
     the default for `/cd`, sector ranges, staged-session constructors, async
     seek, drive status, TOC, typed CDDA status, generic sector reads and runtime
-    reinitialization in this fork. BIOS access
-    remains available through explicit selection.
+    reinitialization. Applications can select BIOS access explicitly.
 
     Direct commands share KOS's G1 controller ownership with the BIOS-backed
     GD-ROM and ATA drivers. PIO and DMA have emulator controls, but these APIs

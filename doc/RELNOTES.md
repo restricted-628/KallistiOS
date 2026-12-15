@@ -4,6 +4,16 @@ Copyright (C) 2012-2019 Lawrence Sebald
 Copyright (C) 2024-2026 Donald Haase  
 Copyright (C) 2025 Eric Fradella  
 
+Unreleased changes
+------------------
+
+Dreamcast disc APIs and `/cd` now default to direct access for CD and CD-R
+media. Applications that need firmware calls can select the BIOS backend.
+The five singleton stream calls and callback type moved to
+`cdrom_bios_stream_*`. See the [migration guide](disc-backend-defaults.md)
+for replacements, timeout rules and sector formats. The direct backend is
+experimental and requires validation on physical drives.
+
 RELEASE NOTES for 2.2.2
 -----------------------
 

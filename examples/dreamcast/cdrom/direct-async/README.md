@@ -12,11 +12,6 @@ and verifies that it behaves as an ordinary KOS `cdrom_request_t`:
 - both destination guards remain intact; and
 - callback completion permits normal request destruction.
 
-The example validates the raw direct-sector API independently of the optional
+The example validates the raw direct-sector API independently of the default
 direct `/cd` backend. Run it from a bootable data image with Flycast's serial
 console enabled or on hardware with a debug transport.
-
-The 2026-08-16 Flycast interpreter run completed all 32,768 bytes, observed
-both direct completion events, published coherent terminal callback state,
-matched the following BIOS read byte-for-byte, preserved both guards, and
-raised no SH-4 exception.
