@@ -423,6 +423,8 @@ static int pvr_start_ta_rendering(void) {
             pvr_state.curr_output = pvr_state.next_output;
         else {
             pvr_state.curr_output.background_skip = 0;
+            pvr_state.curr_output.pack = pvr_state.next_output.pack;
+            pvr_state.curr_output.alpha_threshold = pvr_state.next_output.alpha_threshold;
             pvr_state.curr_output.defer_flip = pvr_state.next_output.defer_flip;
             pvr_state.curr_output.filter = pvr_state.next_output.filter;
             if(pvr_state.next_output.filter) {
@@ -509,6 +511,7 @@ static int begin_scene(void) {
 
     pvr_state.next_to_texture = 0;
     pvr_state.next_output.defer_flip = false;
+    pvr_state.next_output.pack = 0;
     pvr_state.next_output.filter = false;
     pvr_state.next_output.background_skip = 0;
     pvr_state.next_interval = pvr_state.interval;

@@ -564,6 +564,18 @@ int pvr_txr_surface_begin_render(const pvr_txr_surface_t *surface,
                                  uint32_t render_width,
                                  uint32_t render_height);
 
+/** \brief Render using the surface's 16-bit format independently of scanout.
+
+    Accepts linear or stride RGB565, ARGB4444 and ARGB1555 targets. For
+    ARGB1555, alpha_threshold selects the first alpha value producing a set
+    alpha bit. Other formats ignore it. The render queue restores the packing
+    fields at completion. Do not change video mode during a render. Observe
+    the same lifetime and synchronization rules as pvr_txr_surface_begin_render().
+*/
+int pvr_txr_surface_begin_render_format(const pvr_txr_surface_t *surface,
+                                        uint32_t render_width, uint32_t render_height,
+                                        uint8_t alpha_threshold);
+
 /** \brief Query the byte range occupied by one logical mip level.
 
     Level zero is the largest level even though mipmapped texture storage places

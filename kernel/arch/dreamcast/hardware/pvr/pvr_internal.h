@@ -171,6 +171,7 @@ typedef struct pvr_scene_output {
     uint8_t background_skip;
     bool dither;
     uint16_t taps;
+    uint8_t pack, alpha_threshold;
     uint32_t background[24];
 } pvr_scene_output_t;
 
@@ -315,6 +316,7 @@ typedef struct {
     unsigned strip_lines;
     uint32_t scanout_lines, saved_fb_size, saved_bitmap_y, saved_fb_ctrl;
     uint32_t saved_scaler, rtt_scaler;
+    uint32_t rtt_pack_mask;
     bool pal_expanded;
     bool strip_ignore_first, strip_halted, strip_retry;
 } pvr_state_t;

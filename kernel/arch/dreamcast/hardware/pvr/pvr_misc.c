@@ -539,11 +539,11 @@ void pvr_rtt_restore_pack_mode(void) {
         PVR_SET(PVR_Y_COEFF, pvr_state.saved_taps);
         pvr_state.filter_active = false;
     }
-    if(pvr_state.rtt_saved_pack_mode) {
+    if(pvr_state.rtt_pack_mask) {
         uint32_t cfg = PVR_GET(PVR_FB_CFG_2);
-        PVR_SET(PVR_FB_CFG_2, (cfg & ~FB_PACK_MODE_MASK) |
+        PVR_SET(PVR_FB_CFG_2, (cfg & ~pvr_state.rtt_pack_mask) |
                 pvr_state.rtt_saved_pack_mode);
-        pvr_state.rtt_saved_pack_mode = 0;
+        pvr_state.rtt_pack_mask = 0;
     }
 }
 
@@ -641,9 +641,20 @@ void pvr_begin_queued_render(void) {
            pack mode and use RGB565 when the display uses RGB888 or wider. */
         const uint32_t cfg = PVR_GET(PVR_FB_CFG_2);
         const uint32_t pack_mode = cfg & FB_PACK_MODE_MASK;
-        if(pack_mode >= FB_PACK_MODE_RGB888) {
-            pvr_state.rtt_saved_pack_mode = pack_mode;
-            PVR_SET(PVR_FB_CFG_2, (cfg & ~FB_PACK_MODE_MASK) | FB_PACK_MODE_RGB565);
+        uint32_t desired = pvr_state.curr_output.pack;
+        if(desired || pack_mode >= FB_PACK_MODE_RGB888) {
+            uint32_t mask = FB_PACK_MODE_MASK;
+            if(desired == 3u) {
+                mask |= GENMASK(23, 16);
+                desired |= (uint32_t)pvr_state.curr_output.alpha_threshold << 16;
+            }
+            else if(!desired)
+                desired = FB_PACK_MODE_RGB565;
+
+            /* XRGB1555 has a zero code, so use the mask as the active flag. */
+            pvr_state.rtt_pack_mask = mask;
+            pvr_state.rtt_saved_pack_mode = cfg & mask;
+            PVR_SET(PVR_FB_CFG_2, (cfg & ~mask) | desired);
         }
     }
 

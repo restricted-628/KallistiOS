@@ -199,10 +199,10 @@ void pvr_txr_surface_release(pvr_txr_surface_t *surface) {
     memset(surface, 0, sizeof(*surface));
 }
 
-int pvr_txr_surface_begin_render(const pvr_txr_surface_t *surface,
-                                 uint32_t render_width,
-                                 uint32_t render_height) {
-    pvr_txr_surface_format_t expected_format;
+static int begin_surface(const pvr_txr_surface_t *surface, uint32_t render_width,
+                         uint32_t render_height, bool explicit_format,
+                         uint8_t alpha_threshold) {
+    unsigned pack = 0;
 
     if(!pvr_state.valid) {
         errno = ENODEV;
@@ -230,22 +230,39 @@ int pvr_txr_surface_begin_render(const pvr_txr_surface_t *surface,
         return -1;
     }
 
-    if(vid_mode->pm == PM_RGB555)
-        expected_format = PVR_TXR_SURFACE_ARGB1555;
-    else if(vid_mode->pm == PM_RGB565)
-        expected_format = PVR_TXR_SURFACE_RGB565;
-    else {
+    if(explicit_format) {
+        switch(surface->format) {
+            case PVR_TXR_SURFACE_RGB565:   pack = 1; break;
+            case PVR_TXR_SURFACE_ARGB4444: pack = 2; break;
+            case PVR_TXR_SURFACE_ARGB1555: pack = 3; break;
+            default:
+                errno = ENOTSUP;
+                return -1;
+        }
+    }
+    else if(!((vid_mode->pm == PM_RGB555 && surface->format == PVR_TXR_SURFACE_ARGB1555) ||
+              (vid_mode->pm == PM_RGB565 && surface->format == PVR_TXR_SURFACE_RGB565))) {
         errno = ENOTSUP;
         return -1;
     }
 
-    if(surface->format != expected_format) {
-        errno = ENOTSUP;
+    if(pvr_scene_begin_rtt(surface->vram, render_width, render_height,
+                           surface->width) < 0)
         return -1;
-    }
+    pvr_state.next_output.pack = pack;
+    pvr_state.next_output.alpha_threshold = alpha_threshold;
+    return 0;
+}
 
-    return pvr_scene_begin_rtt(surface->vram, render_width, render_height,
-                               surface->width);
+int pvr_txr_surface_begin_render(const pvr_txr_surface_t *surface,
+                                 uint32_t render_width, uint32_t render_height) {
+    return begin_surface(surface, render_width, render_height, false, 0);
+}
+
+int pvr_txr_surface_begin_render_format(const pvr_txr_surface_t *surface,
+                                        uint32_t render_width, uint32_t render_height,
+                                        uint8_t alpha_threshold) {
+    return begin_surface(surface, render_width, render_height, true, alpha_threshold);
 }
 
 uint32_t pvr_txr_surface_pvr_format(const pvr_txr_surface_t *surface) {
