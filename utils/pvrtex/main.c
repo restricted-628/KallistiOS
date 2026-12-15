@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stddef.h>
 #include <assert.h>
+#include <errno.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdarg.h>
@@ -14,6 +15,10 @@
 #include "mycommon.h"
 #include "file_pvr.h"
 #include "file_tex.h"
+#include "file_common.h"
+#define NEED_KOS_TYPES
+#include "../kmgenc/kmg.h"
+#undef NEED_KOS_TYPES
 
 extern int LoadPalette(const char *fname, PvrTexEncoder *pte);
 
@@ -88,6 +93,9 @@ typedef enum {
 	EXT_PVR,
 	EXT_DT,
 	EXT_TEX,
+	EXT_RAWVQ,
+	EXT_KMG,
+	EXT_VQF,
 	EXT_PAL,
 } FileExtension;
 
@@ -107,6 +115,9 @@ static const OptionMap file_extension[] = {
 	{".dt", EXT_DT},
 	{".tex", EXT_TEX},
 	{".vq", EXT_TEX},
+	{".rawvq", EXT_RAWVQ},
+	{".kmg", EXT_KMG},
+	{".vqf", EXT_VQF},
 	{".pal", EXT_PAL},
 };
 static const OptionMap supported_pixel_formats[] = {
@@ -169,11 +180,77 @@ int GetOptMap(const OptionMap *map, size_t mapsize, const char *name, int defaul
 	return default_value;
 }
 
+/* vqenc -t stores a full book followed by unpadded, twiddled indices.
+   The existing .vq alias writes a DTEX header and must stay distinct. */
+static void write_kos_vq(const PvrTexEncoder *pte, const char *name, bool kmg) {
+	FILE *out = fopen(name, "wb");
+	ErrorExitOn(!out, "Cannot open %s: %s\n", name, strerror(errno));
+	if (kmg) {
+		unsigned fmt = pte->pixel_format == PT_RGB565 ? KMG_DCFMT_RGB565 :
+		               pte->pixel_format == PT_ARGB1555 ? KMG_DCFMT_ARGB1555 :
+		               KMG_DCFMT_ARGB4444;
+		fmt |= KMG_DCFMT_TWIDDLED | KMG_DCFMT_VQ;
+		if (pteHasMips(pte))
+			fmt |= KMG_DCFMT_MIPMAP;
+		Write32LE(KMG_MAGIC, out);
+		Write32LE(KMG_VERSION, out);
+		Write32LE(KMG_PLAT_DC, out);
+		Write32LE(fmt, out);
+		Write32LE(pte->w, out);
+		Write32LE(pte->h, out);
+		Write32LE(CalcTextureSize(pte->w, pte->h, pte->pixel_format,
+		                          pteHasMips(pte), 1, PVR_CODEBOOK_SIZE_BYTES), out);
+		WritePadZero(sizeof(kmg_header_t) - 7 * sizeof(uint32_t), out);
+	}
+	WritePvrTexEncoder(pte, out, PTEW_NO_SMALL_VQ, 0);
+	ErrorExitOn(fclose(out) != 0, "Cannot finish %s: %s\n", name, strerror(errno));
+}
+
+static int write_vqf(const PvrTexEncoder *pte, size_t file_size, const char *path) {
+	size_t book = pte->codebook_size * 8;
+	size_t indices = CalcTextureSize(pte->w, pte->h, pte->hw_pixel_format,
+		pteHasMips(pte), 1, 0);
+	uint8_t *payload = malloc(book + indices);
+	uint8_t *file = malloc(file_size);
+	int rc = -ENOMEM;
+	if (!payload || !file)
+		goto done;
+	memcpy(payload, (const uint8_t *)pte->pvr_codebook + pte->pvr_idx_offset * 8, book);
+	memcpy(payload + book, pte->pvr_tex, indices);
+	vq_texture_t t = {.data=payload, .bytes=book+indices, .codebook_bytes=book,
+		.width=pte->w, .height=pte->h, .levels=pte->mip_cnt,
+		.entries=pte->codebook_size, .index_base=pte->pvr_idx_offset,
+		.format=(vq_format_t)pte->hw_pixel_format};
+	bool alpha = false;
+	for (unsigned i = 0; i < pte->src_img_cnt; ++i)
+		alpha |= pte->src_imgs[i].channels == 2 || pte->src_imgs[i].channels == 4;
+	rc = vq_vqf_write(&t, alpha, file, file_size);
+	if (!rc) {
+		FILE *f = fopen(path, "wb");
+		if (!f) {
+			rc = -errno;
+		} else {
+			if (fwrite(file, 1, file_size, f) != file_size)
+				rc = -EIO;
+			if (fclose(f) && !rc)
+				rc = -errno;
+		}
+	}
+done:
+	free(payload);
+	free(file);
+	return rc;
+}
+
 int main(int argc, char **argv) {
 	program_name = (char*)basename(argv[0]);
 
 	PvrTexEncoder pte;
 	pteInit(&pte);
+	pte.logger = pteLogLocV;
+#ifdef PVRTEX_LIBVQ
+	pte.alternate_trainer = true;
+#endif
 
 	struct optparse_long longopts[] = {
 		{"help", 'h', OPTPARSE_NONE},
@@ -203,6 +280,11 @@ int main(int argc, char **argv) {
 		{"normal-style", 1, OPTPARSE_REQUIRED},
 		{"flip-v", 2, OPTPARSE_NONE},
 		{"flip-y", 2, OPTPARSE_NONE},
+		{"vq-metric", 3, OPTPARSE_REQUIRED},
+		{"vq-locality", 4, OPTPARSE_NONE},
+		{"vq-rms", 5, OPTPARSE_NONE},
+		{"vq-vector-rounding", 6, OPTPARSE_NONE},
+		{"vq-legacy-train", 7, OPTPARSE_NONE},
 		{0}
 	};
 
@@ -212,6 +294,7 @@ int main(int argc, char **argv) {
 	const char *outname = "";
 	const char *prevname = "";
 	const char *palfile = NULL;
+	bool show_vq_rms = false;
 
 	//Parse command line parameters
 	struct optparse options;
@@ -219,6 +302,31 @@ int main(int argc, char **argv) {
 	optparse_init(&options, argv);
 	while ((option = optparse_long(&options, longopts, NULL)) != -1) {
 		switch(option) {
+		case 7:
+			pte.legacy_training = true;
+			pte.alternate_trainer = false;
+			break;
+		case 6:
+			pte.legacy_vector_quantization = true;
+			break;
+		case 5:
+			show_vq_rms = true;
+			break;
+		case 4:
+			pte.locality_order = true;
+			break;
+		case 3:
+			if (!strcmp(options.optarg, "default"))
+				pte.metric = VQ_METRIC_DEFAULT;
+			else if (!strcmp(options.optarg, "weighted"))
+				pte.metric = VQ_METRIC_WEIGHTED;
+			else if (!strcmp(options.optarg, "frequency"))
+				pte.metric = VQ_METRIC_FREQUENCY;
+			else if (!strcmp(options.optarg, "weighted-frequency"))
+				pte.metric = VQ_METRIC_WEIGHTED_FREQUENCY;
+			else
+				ErrorExit("Unknown VQ metric '%s'\n", options.optarg);
+			break;
 		case 'h':
 			printf("%.*s", options_txt_size, options_txt_data);
 			return 0;
@@ -320,6 +428,14 @@ int main(int argc, char **argv) {
 			if (options.optarg) {
 				if (!strcasecmp(options.optarg, "fast"))
 					pte.want_mips = PTE_MIP_FAST;
+				else if (!strcasecmp(options.optarg, "box2"))
+					pte.want_mips = PTE_MIP_BOX2;
+				else if (!strcasecmp(options.optarg, "filter4"))
+					pte.want_mips = PTE_MIP_FILTER4;
+				else if (!strcasecmp(options.optarg, "fourier"))
+					pte.want_mips = PTE_MIP_FOURIER;
+				else if (!strcasecmp(options.optarg, "legacy"))
+					pte.want_mips = PTE_MIP_LEGACY;
 				else if (!strcasecmp(options.optarg, "quality"))
 					;	//default
 				else
@@ -381,10 +497,33 @@ int main(int argc, char **argv) {
 	pteLoadFromFiles(&pte, fnames, fname_cnt);
 
 	//Check and fix up image size
-	pteSetSize(&pte);
+	ErrorExitOn(pteSetSize(&pte), "Invalid texture dimensions: %ux%u\n", pte.w, pte.h);
 
 	if (pte.pixel_format == PTE_AUTO || pte.pixel_format == PTE_AUTO_YUV)
 		pteAutoSelectPixelFormat(&pte);
+
+	if (output_file_type == EXT_RAWVQ || output_file_type == EXT_KMG) {
+		ErrorExitOn(pte.stride || pte.auto_small_vq ||
+		            (pte.pixel_format != PT_RGB565 && pte.pixel_format != PT_ARGB1555 &&
+		             pte.pixel_format != PT_ARGB4444),
+		            "KOS VQ output requires twiddled RGB565, ARGB1555 or ARGB4444 and a full book\n");
+		if (!pteIsCompressed(&pte))
+			pteSetCompressed(&pte, PVR_FULL_CODEBOOK);
+	}
+
+	size_t vqf_size = 0;
+	if (output_file_type == EXT_VQF) {
+		unsigned entries;
+		ErrorExitOn(pte.w != pte.h || pte.stride || pte.auto_small_vq,
+			".VQF requires square twiddled input and an explicit or default codebook size\n");
+		int rc = vq_vqf_size(pte.w, (vq_format_t)pte.pixel_format, pte.want_mips,
+			pte.codebook_size ? pte.codebook_size : 256, &vqf_size, &entries);
+		ErrorExitOn(rc, ".VQF requires RGB565, ARGB1555, ARGB4444 or YUV422\n");
+		pteSetCompressed(&pte, entries);
+		pte.pvr_idx_offset = 256 - entries;
+	}
+	ErrorExitOn(show_vq_rms && (!pteIsCompressed(&pte) || (unsigned)pte.pixel_format > PT_YUV),
+		"--vq-rms requires compressed direct color\n");
 
 	//Fix some stuff up for .PVR files
 	if (output_file_type == EXT_PVR) {
@@ -454,7 +593,17 @@ int main(int argc, char **argv) {
 		LoadPalette(palfile, &pte);
 	}
 
-	pteEncodeTexture(&pte);
+	int encode_result = pteEncodeTexture(&pte);
+	ErrorExitOn(encode_result, "Texture encoding failed: %s\n", strerror(-encode_result));
+	if (show_vq_rms) {
+		double rms;
+		int rc = pteMeasureVqRms(&pte, &rms);
+		ErrorExitOn(rc, "Could not measure VQ RMS: %s\n", strerror(-rc));
+		pteLog(LOG_COMPLETION, "VQ RMS: %.6f\n", rms);
+		if (pte.legacy_training)
+			pteLog(LOG_COMPLETION, "Legacy fit RMS: %.6f\n",
+				pte.legacy_stats.fit_rms);
+	}
 
 	//Make preview
 	if (have_preview) {
@@ -486,6 +635,12 @@ int main(int argc, char **argv) {
 		} else if (output_file_type == EXT_PVR) {
 			pteLog(LOG_COMPLETION, "Writing .PVR to \"%s\"...\n", outname);
 			fPvrWrite(&pte, outname);
+		} else if (output_file_type == EXT_RAWVQ || output_file_type == EXT_KMG) {
+			write_kos_vq(&pte, outname, output_file_type == EXT_KMG);
+		} else if (output_file_type == EXT_VQF) {
+			pteLog(LOG_COMPLETION, "Writing .VQF to \"%s\"...\n", outname);
+			int rc = write_vqf(&pte, vqf_size, outname);
+			ErrorExitOn(rc, "Could not write .VQF: %s\n", strerror(-rc));
 		} else if (output_file_type == EXT_TEX) {
 			pteLog(LOG_COMPLETION, "Writing texconv .TEX to \"%s\"...\n", outname);
 			fTexWrite(&pte, outname);

@@ -23,6 +23,24 @@ static void expect_level(const pvr_txr_surface_t *surface, uint32_t level,
     assert(info.byte_size == byte_size);
 }
 
+static void test_indexed_vq(void) {
+    pvr_txr_surface_t s;
+
+    assert(pvr_txr_surface_init_vq(&s, 16, 16, PVR_TXR_SURFACE_PAL4BPP,
+                                   16, true) == -1);
+    assert(errno == ENOTSUP);
+    assert(pvr_txr_surface_init(&s, 16, 16, PVR_TXR_SURFACE_PAL8BPP,
+                                PVR_TXR_SURFACE_VQ, true) == -1);
+    assert(errno == ENOTSUP);
+
+    assert(pvr_txr_surface_init_vq(&s, 32, 16, PVR_TXR_SURFACE_PAL4BPP,
+                                   1, false) == 0);
+    expect_level(&s, 0, 32, 16, 8, 32);
+    assert(pvr_txr_surface_init(&s, 256, 256, PVR_TXR_SURFACE_PAL8BPP,
+                                PVR_TXR_SURFACE_VQ, false) == 0);
+    expect_level(&s, 0, 256, 256, 2048, 8192);
+}
+
 static void test_plain_layouts(void) {
     pvr_txr_surface_t surface;
 
@@ -253,7 +271,7 @@ static void test_rejections(void) {
     errno = 0;
     assert(pvr_txr_surface_init(&surface, 64, 64,
                                 PVR_TXR_SURFACE_PAL4BPP,
-                                PVR_TXR_SURFACE_VQ, false) == -1);
+                                PVR_TXR_SURFACE_LINEAR, false) == -1);
     assert(errno == ENOTSUP);
 
     errno = 0;
@@ -286,6 +304,7 @@ int main(void) {
     test_plain_layouts();
     test_mipmap_layouts();
     test_vq_layouts();
+    test_indexed_vq();
     test_yuv_input_layouts();
     test_rejections();
     puts("pvr texture layout tests passed");

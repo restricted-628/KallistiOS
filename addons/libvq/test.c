@@ -14,6 +14,20 @@ int main(void) {
     assert(!vq_train_u8(p,128,64,4,book,idx));
     for(unsigned i=0;i<128;++i)
         assert(!memcmp(book+idx[i]*64,p+i*64,64));
+    /* Three close vectors and an outlier used to consume only three
+       slots. Exercise both paletted VQ vector widths and repeated input. */
+    for(unsigned d=32; d<=64; d*=2) {
+        memset(p,0,sizeof p);
+        for(unsigned i=0;i<128;++i)
+            p[i*d+d-1]=(uint8_t[]){0,1,2,255}[i%4];
+        assert(!vq_train_u8(p,128,d,4,book,idx));
+        for(unsigned i=0;i<128;++i)
+            assert(idx[i]<4 && !memcmp(p+i*d,book+idx[i]*d,d));
+    }
+    for(unsigned i=0;i<256;++i) p[i]=(uint8_t)i;
+    uint8_t labels[256];
+    assert(!vq_train_u8(p,256,1,256,book,labels));
+    for(unsigned i=0;i<256;++i) assert(book[labels[i]]==i);
     memset(p,255,sizeof p);
     assert(!vq_train_u8(p,1,64,256,book,idx));
     for(unsigned j=0;j<sizeof book;++j) assert(book[j]==255);

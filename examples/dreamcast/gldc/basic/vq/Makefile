@@ -20,7 +20,8 @@ fruit.o: fruit.vq
 	$(KOS_BASE)/utils/bin2o/bin2o fruit.vq fruit fruit.o
 
 fruit.vq: fruit.jpg
-	$(KOS_BASE)/utils/vqenc/vqenc -t -v fruit.jpg
+	$(KOS_BASE)/utils/pvrtex/pvrtex -i $< -f rgb565 -o fruit.rawvq
+	mv fruit.rawvq $@
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)

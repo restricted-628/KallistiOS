@@ -204,6 +204,7 @@ render which can sample those materials is complete,
 
 All slots in one residency cache have the same surface layout. An optional
 preparation-time callback supplies the global palette-bank selector for each
-identifier when that layout is 4-bit or 8-bit paletted. Embedded VQ codebooks
-do not consume the global selector. The bridge allocates no memory and creates
-no thread, transfer request, model copy, or scene owner.
+identifier when that layout is 4-bit or 8-bit paletted, including PAL4 and
+PAL8 VQ. VQ codebooks holding 16-bit texels need no global palette. The bridge
+allocates no memory and creates no thread, transfer request, model copy, or
+scene owner.

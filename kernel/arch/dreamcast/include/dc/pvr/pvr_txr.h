@@ -351,8 +351,10 @@ typedef struct pvr_txr_residency {
     X32-stride surface accepts widths from 32 through 992 in multiples of 32.
     Mipmapped surfaces must be square. Palette formats are twiddled and cannot
     be combined with linear or X32-stride storage. This generic constructor
-    uses the hardware's full 2048-byte VQ codebook and 16-bit texel formats;
-    use pvr_txr_surface_init_vq() for compact VQ storage.
+    uses the full 2048-byte VQ codebook. Use pvr_txr_surface_init_vq() for
+    compact storage. Non-mipmapped PAL4 and PAL8 VQ entries contain 16 and
+    8 global palette indices respectively. Set the palette bank when binding.
+    Indexed VQ mip chains are currently unsupported.
 
     \return 0 on success, or -1 with errno set.
 */

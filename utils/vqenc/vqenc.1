@@ -12,6 +12,11 @@ At a small loss of quality this allows for textures of up to an
 eighth of the original size, resulting in more and higher
 resolution textures.
 
+This utility is deprecated. For new Dreamcast assets use the libVQ encoder
+through pvrtex. For example, use
+.B pvrtex -i image.png -f rgb565 -o image.rawvq
+for twiddled VQ, or choose a .kmg output for a KMG header.
+The .vq extension in pvrtex selects a different container.
 .SH OPTIONS
 .TP
 .BR \-t ", " \-\-twiddle\fR

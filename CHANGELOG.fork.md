@@ -8,6 +8,14 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-15 — Dreamcast VQ texture encoding
+
+- Use libVQ in pvrtex and migrate the three vqenc example recipes to raw
+  VQ and KMG output. Keep vqenc available for existing builds.
+- Add grouped and shared codebooks, supplied mip chains, legacy VQF export
+  and an exact-fit path for the alternate trainer. Checked texture surfaces
+  accept full and compact PAL4/PAL8 VQ without mipmaps.
+
 ## 2026-12-13 — Offline movie authoring
 
 - Add optional host TM2X video and stereo DK4 audio encoders for 30 fps AVI.

@@ -122,13 +122,15 @@ void pteConvertFPtoABGR8888(const float *img, unsigned w, unsigned h, unsigned c
 #define MAX_CHANNELS	(4*4*4)
 #define VGAMMA	((float)(1))
 #define RVGAMMA	(1.0f/VGAMMA)
-void pteDither(const unsigned char *src, unsigned w, unsigned h, unsigned channels, float dither_amt, dithFindNearest nearest, const pxlABGR8888 *palette, size_t palette_size, void *dst, int dst_pixel_format) {
+int pteDither(const unsigned char *src, unsigned w, unsigned h, unsigned channels, float dither_amt, dithFindNearest nearest, const pxlABGR8888 *palette, size_t palette_size, void *dst, int dst_pixel_format) {
 	assert(src);
 	assert(dst);
 	assert(channels < MAX_CHANNELS);
 
 	//Convert image to floats
 	float *imgf = malloc(sizeof(float) * w * h * channels);
+	if (!imgf)
+		return -1;
 	//printf("Dither %ux%ux%u\n",w,h,channels);
 	//printf("%zu -> %p\n",sizeof(float) * w * h * channels, imgf);
 	for(unsigned y = 0; y < h; y++) {
@@ -212,6 +214,7 @@ void pteDither(const unsigned char *src, unsigned w, unsigned h, unsigned channe
 	}
 
 	free(imgf);
+	return 0;
 }
 
 dithFindNearest pteGetFindNearest(ptPixelFormat format) {

@@ -108,13 +108,8 @@ static int surface_init(pvr_txr_surface_t *surface, uint32_t width,
 
     if((format == PVR_TXR_SURFACE_PAL4BPP
         || format == PVR_TXR_SURFACE_PAL8BPP)
-       && layout != PVR_TXR_SURFACE_TWIDDLED) {
-        errno = ENOTSUP;
-        return -1;
-    }
-
-    if(layout == PVR_TXR_SURFACE_VQ
-       && format > PVR_TXR_SURFACE_BUMP) {
+       && layout != PVR_TXR_SURFACE_TWIDDLED
+       && (layout != PVR_TXR_SURFACE_VQ || mipmapped)) {
         errno = ENOTSUP;
         return -1;
     }

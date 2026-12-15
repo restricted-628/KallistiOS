@@ -1,5 +1,6 @@
 /* KallistiOS: optional asset encoder. Copyright (C) 2026 Joseph Black */
 #include "vq.h"
+#include "vq_metric.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -60,10 +61,41 @@ static size_t split(const uint8_t *p, unsigned d, uint32_t *order, region r,
     return (mid==r.lo || mid==r.hi) ? r.lo+n/2 : mid;
 }
 
+/* A balanced split can strand unused slots on one side of a cluster.
+   Preserve every vector when the complete dictionary fits. Stop as soon
+   as a (k + 1)th distinct vector requires lossy training. */
+static int exact_book(const uint8_t *p, size_t n, unsigned d, unsigned k,
+                      uint8_t *book, uint8_t *indices) {
+    uint16_t slots[512] = {0};
+    unsigned used = 0;
+
+    for(size_t i = 0; i < n; ++i) {
+        const uint8_t *v = p + i*d;
+        uint32_t hash = 2166136261u;
+        for(unsigned j = 0; j < d; ++j)
+            hash = (hash ^ v[j]) * 16777619u;
+
+        unsigned slot = hash & 511u;
+        while(slots[slot] && memcmp(book + (slots[slot]-1)*d, v, d))
+            slot = (slot + 1) & 511u;
+        if(!slots[slot]) {
+            if(used == k)
+                return 0;
+            memcpy(book + used*d, v, d);
+            slots[slot] = ++used;
+        }
+        indices[i] = (uint8_t)(slots[slot]-1);
+    }
+    for(unsigned c = used; c < k; ++c)
+        memcpy(book + c*d, book, d);
+    return 1;
+}
+
 int vq_train_u8(const uint8_t *p, size_t n, unsigned d, unsigned k,
                 uint8_t *book, uint8_t *indices) {
     if(!p || !book || !indices || !n || n>MAX_POINTS ||
        !d || d>MAX_DIM || !k || k>256) return -1;
+    if(exact_book(p,n,d,k,book,indices)) return 0;
     uint32_t *order=malloc(n*sizeof(*order));
     uint32_t *sums=calloc((size_t)k*d,sizeof(*sums));
     if(!order || !sums) { free(order); free(sums); return -1; }
@@ -180,21 +212,19 @@ static uint8_t block_group(const uint8_t g[4], int mixed) {
 }
 
 static unsigned grouped_error(const uint8_t *v, unsigned g,
-                              const uint8_t *center, unsigned mode) {
-    unsigned error=0;
-    for(unsigned i=0;i<12;++i) {
-        int d=(int)v[i]-center[i];
-        error+=(unsigned)(d*d);
-    }
-    if(g!=mode) error+=12u*255u*255u+1;
-    return error;
+                              const uint8_t *center, unsigned mode,
+                              vq_metric_t metric) {
+    unsigned bound = metric & VQ_METRIC_WEIGHTED ? 44u : 12u;
+    return vq_metric_error(v,center,3,3,metric) +
+        (g!=mode ? bound*255u*255u+1 : 0);
 }
 
-int vq_train_grouped_rgb(const uint8_t *rgb,const uint8_t *groups,size_t n,
-                         unsigned k,unsigned base,int mixed,
+int vq_train_grouped_metric(const uint8_t *rgb,const uint8_t *groups,size_t n,
+                         unsigned k,unsigned base,int mixed,vq_metric_t metric,
                          uint8_t *book,uint8_t *indices,uint16_t counts[256]) {
     if(!rgb || !groups || !book || !indices || !counts || !n || n>MAX_POINTS ||
-       !k || k>256 || base>256-k || (mixed!=0 && mixed!=1)) return -1;
+       !k || k>256 || base>256-k || (mixed!=0 && mixed!=1) ||
+       (unsigned)metric>VQ_METRIC_WEIGHTED_FREQUENCY) return -1;
     uint32_t *best=malloc(n*sizeof(*best));
     uint8_t *label=malloc(n), *center=malloc(k*12), *mode=malloc(k), *tag=malloc(n);
     uint32_t (*votes)[256]=calloc(k,sizeof(*votes));
@@ -209,7 +239,7 @@ int vq_train_grouped_rgb(const uint8_t *rgb,const uint8_t *groups,size_t n,
         mode[c]=tag[seed];
         unsigned largest=0;
         for(size_t i=0;i<n;++i) {
-            unsigned e=grouped_error(rgb+i*12,tag[i],center+c*12,mode[c]);
+            unsigned e=grouped_error(rgb+i*12,tag[i],center+c*12,mode[c],metric);
             if(e<best[i]) best[i]=e;
             if(best[i]>largest) { largest=best[i]; seed=i; }
         }
@@ -220,7 +250,7 @@ int vq_train_grouped_rgb(const uint8_t *rgb,const uint8_t *groups,size_t n,
         for(size_t i=0;i<n;++i) {
             unsigned win=0, dist=~0u;
             for(unsigned c=0;c<k;++c) {
-                unsigned e=grouped_error(rgb+i*12,tag[i],center+c*12,mode[c]);
+                unsigned e=grouped_error(rgb+i*12,tag[i],center+c*12,mode[c],metric);
                 if(e<dist) { dist=e; win=c; }
                 if(!e) break;
             }
@@ -248,4 +278,11 @@ int vq_train_grouped_rgb(const uint8_t *rgb,const uint8_t *groups,size_t n,
 done:
     free(best); free(label); free(center); free(mode); free(votes); free(sum); free(tag);
     return result;
+}
+
+int vq_train_grouped_rgb(const uint8_t *rgb,const uint8_t *groups,size_t n,
+                         unsigned k,unsigned base,int mixed,
+                         uint8_t *book,uint8_t *indices,uint16_t counts[256]) {
+    return vq_train_grouped_metric(rgb,groups,n,k,base,mixed,VQ_METRIC_DEFAULT,
+                                   book,indices,counts);
 }

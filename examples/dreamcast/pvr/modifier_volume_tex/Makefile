@@ -27,8 +27,7 @@ $(TARGET): $(OBJS)
 romdisk.img: romdisk/fruit.kmg romdisk/crate.pcx
 
 romdisk/fruit.kmg: fruit.jpg
-	$(KOS_BASE)/utils/vqenc/vqenc -t -v -q -k fruit.jpg
-	mv fruit.kmg romdisk/
+	$(KOS_BASE)/utils/pvrtex/pvrtex -i $< -f rgb565 -o $@
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)

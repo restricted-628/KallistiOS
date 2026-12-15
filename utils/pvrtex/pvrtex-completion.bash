@@ -9,7 +9,7 @@ _pvrtex_completions()
 	_init_completion || return
 	
 	case $prev in
-		--help|--version|--no-mip-shift|--max-color|--perfect-mip|--high-weight|--dither|--stride|--bilinear|--nearest|\
+		--help|--version|--no-mip-shift|--max-color|--perfect-mip|--high-weight|--dither|--stride|--bilinear|--nearest|--vq-locality|--vq-rms|--vq-vector-rounding|--vq-legacy-train|\
 		-!(-*)[hvCSMHdsbn])
 			return
 			;;
@@ -22,7 +22,7 @@ _pvrtex_completions()
 			return
 			;;
 		-o|--out)
-			_filedir "@(dt|tex|pvr)"
+			_filedir "@(dt|tex|pvr|vqf|rawvq|kmg)"
 			return
 			;;
 		-p|--preview)
@@ -45,6 +45,14 @@ _pvrtex_completions()
 			COMPREPLY=($(compgen -W "clamp wrap reflect zero" "$cur"))
 			return
 			;;
+		-m|--mipmap)
+			COMPREPLY=($(compgen -W "fast quality box2 filter4 fourier legacy" "$cur"))
+			return
+			;;
+		--vq-metric)
+			COMPREPLY=($(compgen -W "default weighted frequency weighted-frequency" "$cur"))
+			return
+			;;
 		-c|--compress)
 			COMPREPLY=($(compgen -W "small" "$cur"))
 			return
@@ -56,7 +64,7 @@ _pvrtex_completions()
 		*)
 			
 			#This is the suggestion if not suggesting for one of the above. It suggests supported options.
-			COMPREPLY=($(compgen -W "--in --out --preview --format --compress --mipmap --perfect-mip --max-color --no-mip-shift --high-weight --high-weight --dither --stride --resize --mip-resize --edge --bilinear --nearest --normal-style --flip-v" -- "$cur"))
+			COMPREPLY=($(compgen -W "--in --out --preview --format --compress --mipmap --perfect-mip --max-color --no-mip-shift --high-weight --dither --stride --resize --mip-resize --edge --bilinear --nearest --normal-style --flip-v --vq-metric --vq-locality --vq-rms --vq-vector-rounding --vq-legacy-train" -- "$cur"))
 			return
 			;;
 		

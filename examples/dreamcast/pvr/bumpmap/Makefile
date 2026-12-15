@@ -18,8 +18,7 @@ $(TARGET): $(OBJS)
 romdisk.img: romdisk/bricks.kmg romdisk/bumpmap.raw
 
 romdisk/bricks.kmg: bricks.png
-	$(KOS_BASE)/utils/vqenc/vqenc -t -v -q -k bricks.png
-	mv bricks.kmg romdisk/
+	$(KOS_BASE)/utils/pvrtex/pvrtex -i $< -f rgb565 -o $@
 
 romdisk/bumpmap.raw: bumpmap.png
 	$(KOS_BASE)/utils/dcbumpgen/dcbumpgen $+ $@

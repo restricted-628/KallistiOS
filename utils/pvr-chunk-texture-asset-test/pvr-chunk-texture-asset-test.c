@@ -69,6 +69,39 @@ static void build_section(uint8_t bytes[224]) {
     store_le32(bytes + 60, crc32_bytes(bytes, 60));
 }
 
+static void test_indexed_vq(uint8_t format, uint32_t indices) {
+    uint8_t bytes[224];
+    pvr_chunk_texture_section_view_t view;
+    pvr_chunk_texture_image_t image;
+    const uint32_t size = 8 * 8 + indices;
+
+    build_section(bytes);
+    bytes[66] = format;
+    bytes[67] = PVR_TXR_SURFACE_VQ;
+    store_le16(bytes + 72, 0);
+    store_le16(bytes + 74, 8);
+    memset(bytes + 96, 0, 128);
+    memset(bytes + 96 + 64, 248, indices);
+    store_le32(bytes + 28, crc32_bytes(bytes + 96, 128));
+
+    /* A valid CRC must not hide a missing final index byte. */
+    for(uint32_t n = size; n >= size - 1; --n) {
+        store_le32(bytes + 80, n);
+        store_le32(bytes + 84, crc32_bytes(bytes + 96, n));
+        store_le32(bytes + 24, crc32_bytes(bytes + 64, 32));
+        store_le32(bytes + 60, crc32_bytes(bytes, 60));
+        if(n == size) {
+            assert(pvr_chunk_texture_section_open(bytes, sizeof(bytes), &view) == 0);
+            assert(pvr_chunk_texture_section_entry_get(&view, 0, &image) == 0);
+            assert(image.codebook_entries == 8 && image.data_size == size);
+        }
+        else {
+            assert(pvr_chunk_texture_section_open(bytes, sizeof(bytes), &view) == -1);
+            assert(errno == EILSEQ);
+        }
+    }
+}
+
 int main(void) {
     uint8_t bytes[224];
     uint8_t malformed[224];
@@ -110,6 +143,8 @@ int main(void) {
     assert(errno == EILSEQ);
     assert(!memcmp(&view, &unchanged, sizeof(view)));
 
+    test_indexed_vq(PVR_TXR_SURFACE_PAL4BPP, 4);
+    test_indexed_vq(PVR_TXR_SURFACE_PAL8BPP, 8);
     puts("PVR compact texture-section tests passed");
     return 0;
 }
