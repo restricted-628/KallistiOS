@@ -20,7 +20,7 @@ static shz_quat_t release_quat_oracle(unsigned order, float x, float y, float z)
         shz_quat_init(cosf(y/2), 0, sinf(y/2), 0),
         shz_quat_init(cosf(z/2), 0, 0, sinf(z/2))
     };
-    static const unsigned axes[][3] = {{0,1,2}, {2,1,0}, {2,0,1}, {1,0,2}};
+    static const unsigned axes[][3] = {{0,1,2}, {2,1,0}, {2,0,1}, {1,0,2}, {1,2,0}};
     return release_quat_product(release_quat_product(q[axes[order][0]],
                                                     q[axes[order][1]]),
                                 q[axes[order][2]]);

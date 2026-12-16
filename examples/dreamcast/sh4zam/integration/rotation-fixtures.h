@@ -55,21 +55,47 @@ rotation_euler_call(unsigned order, unsigned mode, float x, float y, float z,
             case 0: shz_xmtrx_init_rotation_xyz(x,y,z); break;
             case 1: shz_xmtrx_init_rotation_zyx(z,y,x); break;
             case 2: shz_xmtrx_init_rotation_zxy(z,x,y); break;
-            default: shz_xmtrx_init_rotation_yxz(y,x,z); break;
+            case 3: shz_xmtrx_init_rotation_yxz(y,x,z); break;
+            default: shz_xmtrx_init_rotation_yzx(y,z,x); break;
         }
     } else if(mode == 1) {
         switch(order) {
             case 0: shz_xmtrx_rotate_xyz(x,y,z); break;
             case 1: shz_xmtrx_rotate_zyx(z,y,x); break;
             case 2: shz_xmtrx_rotate_zxy(z,x,y); break;
-            default: shz_xmtrx_rotate_yxz(y,x,z); break;
+            case 3: shz_xmtrx_rotate_yxz(y,x,z); break;
+            default: shz_xmtrx_rotate_yzx(y,z,x); break;
         }
     } else {
         switch(order) {
             case 0: shz_xmtrx_rotate_xyz_u16(ux,uy,uz); break;
             case 1: shz_xmtrx_rotate_zyx_u16(uz,uy,ux); break;
             case 2: shz_xmtrx_rotate_zxy_u16(uz,ux,uy); break;
-            default: shz_xmtrx_rotate_yxz_u16(uy,ux,uz); break;
+            case 3: shz_xmtrx_rotate_yxz_u16(uy,ux,uz); break;
+            default: shz_xmtrx_rotate_yzx_u16(uy,uz,ux); break;
+        }
+    }
+}
+
+__attribute__((noinline)) static void
+rotation_trs_call(unsigned order, const shz_vec3_t *pos, const shz_vec3_t *scale,
+                  float x, float y, float z, const uint16_t *ticks) {
+    if(ticks) {
+        uint16_t a = ticks[0], b = ticks[1], c = ticks[2];
+        switch(order) {
+            case 0: shz_xmtrx_trs_xyz_u16(pos,a,b,c,scale); break;
+            case 1: shz_xmtrx_trs_zyx_u16(pos,c,b,a,scale); break;
+            case 2: shz_xmtrx_trs_zxy_u16(pos,c,a,b,scale); break;
+            case 3: shz_xmtrx_trs_yxz_u16(pos,b,a,c,scale); break;
+            default: shz_xmtrx_trs_yzx_u16(pos,b,c,a,scale); break;
+        }
+    } else {
+        switch(order) {
+            case 0: shz_xmtrx_trs_xyz(pos,x,y,z,scale); break;
+            case 1: shz_xmtrx_trs_zyx(pos,z,y,x,scale); break;
+            case 2: shz_xmtrx_trs_zxy(pos,z,x,y,scale); break;
+            case 3: shz_xmtrx_trs_yxz(pos,y,x,z,scale); break;
+            default: shz_xmtrx_trs_yzx(pos,y,z,x,scale); break;
         }
     }
 }
@@ -88,7 +114,7 @@ static bool verify_release_rotations(void) {
         float x = angles[n][0]*(SHZ_F_PI/32768.0f);
         float y = angles[n][1]*(SHZ_F_PI/32768.0f);
         float z = angles[n][2]*(SHZ_F_PI/32768.0f);
-        for(unsigned order = 0; order < 4; ++order) {
+        for(unsigned order = 0; order < 5; ++order) {
             shz_mat4x4_t expected, product, actual;
             shz_quat_t q = release_quat_oracle(order, x, y, z);
             rotation_matrix_oracle(&expected, q);
@@ -112,6 +138,28 @@ static bool verify_release_rotations(void) {
             shz_xmtrx_store_4x4(&actual);
             if(rotation_control() != control) return false;
             if(!rotation_matches(&actual, &product)) return false;
+
+            /* Form T * R * S independently, then multiply by the projected
+               parent so the translated column must also update w. */
+            const shz_vec3_t pos = shz_vec3_init(.5f, -2, 3);
+            const shz_vec3_t scale = shz_vec3_init(-1.5f, .75f, 2);
+            for(unsigned c = 0; c < 3; ++c) {
+                for(unsigned r = 0; r < 3; ++r)
+                    expected.elem[c*4+r] *= scale.e[c];
+                expected.elem[12+c] = pos.e[c];
+            }
+            rotation_product_oracle(&product, &base, &expected);
+            for(unsigned ticks = 0; ticks < 2; ++ticks) {
+                shz_xmtrx_load_4x4(&base);
+                rotation_trs_call(order, &pos, &scale, x, y, z,
+                                  ticks ? angles[n] : NULL);
+                shz_xmtrx_store_4x4(&actual);
+                if(rotation_control() != control || !rotation_matches(&actual, &product)) {
+                    printf("SH4ZAM TRS mismatch input=%u order=%u ticks=%u\n",
+                           n, order, ticks);
+                    return false;
+                }
+            }
         }
         for(unsigned axis = 0; axis < 3; ++axis) {
             shz_mat4x4_t expected, product, actual;

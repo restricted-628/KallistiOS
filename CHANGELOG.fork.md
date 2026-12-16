@@ -8,6 +8,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-16 — SH4ZAM fused transforms
+
+- Advance [SH4ZAM](addons/libsh4zam/README.md) from `865d9dd4` to `f3c3c017`.
+  Rebuild inline consumers to use the fused translation, Euler rotation and
+  scale helpers. The shared host and Dreamcast fixtures check all five orders
+  with a projected parent, nonuniform scale and both angle formats.
+
 ## 2026-12-16 — Reusable LZ4 Block services
 
 - [Encode and decode independent blocks](addons/liblz4/README.md#persistent-block-workers)

@@ -9,13 +9,18 @@ adapter and integration documentation; separate KOS helpers live under
 ## Source ownership and initialization
 
 `upstream/` is a Git submodule pinned to
-`865d9dd481b819c7fe471fc3e995d57f4ccff2c0`, from
+`f3c3c017b064bd8dcde0395cb38655d33ca300dd`, from
 `https://github.com/gyrovorbis/sh4zam.git`. Upstream history, author notices,
 and license are retained; no local source patches are applied. Updating
 the dependency remains a separate reviewed change, not an automatic checkout
 of a moving branch.
 
-This advances `a17a33e8` with revised scalar math and Euler extraction,
+This advances `865d9dd4` with fused XMTRX translation, Euler rotation and
+scale for XYZ, ZYX, ZXY, YXZ and YZX in radians or 16-bit angles. Rebuild
+inline consumers. The combined transform post-multiplies the parent and
+computes all four components of the translated column for projected parents.
+
+The previous pin advanced `a17a33e8` with revised scalar math and Euler extraction,
 XMTRX preservation in `shz_mat4x4_mult`, and C++23 fixes. Rebuild inline
 consumers. In particular, `shz_powf(1.0f, p)` now gives exactly one, which
 changes high-exponent specular highlights. `shz_remquof` now takes an
