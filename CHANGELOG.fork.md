@@ -8,6 +8,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-15 — SH4ZAM math refresh
+
+- Update SH4ZAM from `a17a33e8` to `865d9dd4`. Rebuild inline consumers.
+  Check the exact unit-base specular response and specular saturation
+  independently. The quotient argument of `shz_remquof` is now `int *`.
+
 ## 2026-12-15 — SH4DER and Compact rendering
 
 - Update SH4DER-PVR from `2e128b0a` to `7ec21f87`, bringing KOSMOS Maths

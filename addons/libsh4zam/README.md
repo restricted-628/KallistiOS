@@ -9,13 +9,19 @@ adapter and integration documentation; separate KOS helpers live under
 ## Source ownership and initialization
 
 `upstream/` is a Git submodule pinned to
-`a17a33e8c823e76c2dd0b485cafeb45a7d0d2902`, from
+`865d9dd481b819c7fe471fc3e995d57f4ccff2c0`, from
 `https://github.com/gyrovorbis/sh4zam.git`. Upstream history, author notices,
 and license are retained; no local source patches are applied. Updating
 the dependency remains a separate reviewed change, not an automatic checkout
 of a moving branch.
 
-This advances `f82f2d5b` with YZX Euler helpers, scalar FIPR, vector
+This advances `a17a33e8` with revised scalar math and Euler extraction,
+XMTRX preservation in `shz_mat4x4_mult`, and C++23 fixes. Rebuild inline
+consumers. In particular, `shz_powf(1.0f, p)` now gives exactly one, which
+changes high-exponent specular highlights. `shz_remquof` now takes an
+`int *` quotient. Use `shz_fremquof` for a floating-point quotient.
+
+The previous pin advanced `f82f2d5b` with YZX Euler helpers, scalar FIPR, vector
 perpendiculars and SH-4 debug checks. Upstream fix `075a3dd` tests FPSCR
 bit 20 for transfer size. Rebuild inline consumers as well as the archive;
 the fork does not change its assertion defaults.

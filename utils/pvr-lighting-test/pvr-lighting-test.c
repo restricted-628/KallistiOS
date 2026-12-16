@@ -328,7 +328,14 @@ static void test_extended_lighting(void) {
                 assert(output[0].oargb == expected_specular(cosines[j], exponents[i]));
             }
         }
+        /* At unit cosine the new power kernel gives exactly 1 even at
+           exponent 128. Exercise packing saturation with a bright light. */
+        assert(output[0].oargb == UINT32_C(0x00804020));
+        lights[0].intensity = 8.0f;
+        assert(pvr_lighting_apply_extended(output, 2, &stream, &context,
+                                           NULL) == 0);
         assert(output[0].oargb == UINT32_C(0x00ffffff));
+        lights[0].intensity = 0.5f;
         samples[0].normal.x = 0.0f;
         samples[0].normal.z = 1.0f;
         context.specular_exponent = 17.0f;
