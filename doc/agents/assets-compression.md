@@ -15,6 +15,8 @@ and rendering integration contracts.
 - `kernel/arch/dreamcast/hardware/pvr/pvr_chunk_cache_asset.c`
 - `kernel/arch/dreamcast/hardware/pvr/pvr_chunk_resource_asset.c`
 - `kernel/arch/dreamcast/hardware/pvr/pvr_chunk_texture_asset.c`
+- Standalone PTX1 archives and AFS integration in `utils/pvrtex/ptx.py`,
+  `dc/pvr_texture_archive.h` and [the archive guide](../pvr-texture-archives.md)
 - `kernel/arch/dreamcast/hardware/pvr/pvr_texture_residency.c`
 - `addons/liblz4`
 - `addons/libvq` host texture encoder and the `utils/pvrtex` frontends

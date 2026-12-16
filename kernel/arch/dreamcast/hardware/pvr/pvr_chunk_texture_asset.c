@@ -5,7 +5,7 @@
 */
 
 #include <dc/pvr_chunk_model.h>
-#include <dc/pvr_chunk_texture_asset.h>
+#include <dc/pvr_texture_archive.h>
 
 #include <errno.h>
 #include <stdint.h>
@@ -148,43 +148,30 @@ static int expected_image_size(uint32_t width, uint32_t height,
     return 0;
 }
 
-static int decode_entry(const uint8_t *base, const uint8_t *encoded,
-                        pvr_chunk_texture_image_t *image) {
+static bool valid_layout(const uint8_t *encoded) {
     uint16_t flags = read_le16(encoded + 8);
-    uint32_t offset = read_le32(encoded + 12);
-    uint32_t bytes = read_le32(encoded + 16);
-    uint16_t codebook_entries = read_le16(encoded + 10);
-    pvr_txr_surface_format_t format =
-        (pvr_txr_surface_format_t)encoded[2];
-    pvr_txr_surface_layout_t layout =
-        (pvr_txr_surface_layout_t)encoded[3];
-    size_t expected_size;
+    size_t size;
 
-    if(flags & ~PVR_CHUNK_TEXTURE_IMAGE_MIPMAPPED) {
-        errno = EILSEQ;
-        return -1;
-    }
-    if(expected_image_size(
-           read_le16(encoded + 4), read_le16(encoded + 6), format,
-           layout, (flags & PVR_CHUNK_TEXTURE_IMAGE_MIPMAPPED) != 0,
-           codebook_entries, &expected_size) < 0 ||
-       expected_size != bytes) {
-        errno = EILSEQ;
-        return -1;
-    }
+    return !(flags & ~PVR_CHUNK_TEXTURE_IMAGE_MIPMAPPED) &&
+           expected_image_size(read_le16(encoded + 4), read_le16(encoded + 6),
+                               encoded[2], encoded[3],
+                               flags & PVR_CHUNK_TEXTURE_IMAGE_MIPMAPPED,
+                               read_le16(encoded + 10), &size) == 0 &&
+           size == read_le32(encoded + 16);
+}
 
-    memset(image, 0, sizeof(*image));
-    image->identifier = read_le16(encoded);
-    image->codebook_entries = codebook_entries;
-    image->width = read_le16(encoded + 4);
-    image->height = read_le16(encoded + 6);
-    image->format = format;
-    image->layout = layout;
-    image->mipmapped =
-        (flags & PVR_CHUNK_TEXTURE_IMAGE_MIPMAPPED) != 0;
-    image->data = base + offset;
-    image->data_size = bytes;
-    return 0;
+/* Both views admit the immutable table before any lookups. */
+static void decode_entry(const uint8_t *encoded, pvr_chunk_texture_image_t *image) {
+    *image = (pvr_chunk_texture_image_t){
+        .identifier = read_le16(encoded),
+        .format = (pvr_txr_surface_format_t)encoded[2],
+        .layout = (pvr_txr_surface_layout_t)encoded[3],
+        .width = read_le16(encoded + 4),
+        .height = read_le16(encoded + 6),
+        .mipmapped = (read_le16(encoded + 8) & PVR_CHUNK_TEXTURE_IMAGE_MIPMAPPED) != 0,
+        .codebook_entries = read_le16(encoded + 10),
+        .data_size = read_le32(encoded + 16)
+    };
 }
 
 static void entry_at(const pvr_chunk_texture_section_view_t *view,
@@ -192,7 +179,8 @@ static void entry_at(const pvr_chunk_texture_section_view_t *view,
     const uint8_t *encoded = (const uint8_t *)view->entries +
         index * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES;
 
-    (void)decode_entry(view->data, encoded, image);
+    decode_entry(encoded, image);
+    image->data = (const uint8_t *)view->data + read_le32(encoded + 12);
 }
 
 static int checked_view(const pvr_chunk_texture_section_view_t *view,
@@ -204,23 +192,11 @@ static int checked_view(const pvr_chunk_texture_section_view_t *view,
     return pvr_chunk_texture_section_open(view->data, view->size, checked);
 }
 
-int pvr_chunk_texture_section_open(
-        const void *data, size_t size,
-        pvr_chunk_texture_section_view_t *view) {
-    const uint8_t *bytes = data;
-    pvr_chunk_texture_section_view_t parsed;
-    uint32_t file_bytes;
-    uint32_t entry_count;
-    uint32_t data_offset;
+static int check_header(const uint8_t *bytes, size_t size,
+                        uint32_t *count, uint32_t *start) {
+    uint32_t file_bytes, entry_count, data_offset;
     size_t entries_bytes;
-    size_t previous_end;
-    uint16_t previous_identifier = 0;
-    size_t index;
 
-    if(!data || !view) {
-        errno = EINVAL;
-        return -1;
-    }
     if(size < PVR_CHUNK_TEXTURE_SECTION_HEADER_BYTES ||
        read_le32(bytes) != PVR_CHUNK_TEXTURE_SECTION_MAGIC ||
        read_le16(bytes + 4) != PVR_CHUNK_TEXTURE_SECTION_VERSION ||
@@ -239,38 +215,37 @@ int pvr_chunk_texture_section_open(
     file_bytes = read_le32(bytes + 8);
     entry_count = read_le32(bytes + 12);
     data_offset = read_le32(bytes + 20);
-    if(file_bytes != size || !entry_count) {
+    if(file_bytes != size || !entry_count ||
+       entry_count > PVR_CHUNK_TEXTURE_IDENTIFIER_MAX + 1u) {
         errno = EILSEQ;
         return -1;
     }
     entries_bytes = (size_t)entry_count *
                     PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES;
-    if(entries_bytes / PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES != entry_count ||
-       data_offset < PVR_CHUNK_TEXTURE_SECTION_HEADER_BYTES ||
+    if(data_offset < PVR_CHUNK_TEXTURE_SECTION_HEADER_BYTES ||
        entries_bytes > data_offset - PVR_CHUNK_TEXTURE_SECTION_HEADER_BYTES ||
-       (data_offset & 31u) || data_offset >= file_bytes ||
-       read_le32(bytes + HEADER_ENTRIES_CRC_OFFSET) != crc32_bytes(
-           bytes + PVR_CHUNK_TEXTURE_SECTION_HEADER_BYTES, entries_bytes) ||
-       read_le32(bytes + HEADER_DATA_CRC_OFFSET) != crc32_bytes(
-           bytes + data_offset, file_bytes - data_offset)) {
+       (data_offset & 31u) || data_offset >= file_bytes) {
         errno = EILSEQ;
         return -1;
     }
+    *count = entry_count;
+    *start = data_offset;
+    return 0;
+}
 
-    memset(&parsed, 0, sizeof(parsed));
-    parsed.data = data;
-    parsed.size = file_bytes;
-    parsed.entries = bytes + PVR_CHUNK_TEXTURE_SECTION_HEADER_BYTES;
-    parsed.entry_count = entry_count;
-    parsed.version = PVR_CHUNK_TEXTURE_SECTION_VERSION;
-    previous_end = data_offset;
-    for(index = 0; index < entry_count; ++index) {
-        const uint8_t *encoded = (const uint8_t *)parsed.entries +
+/* A streamed archive checks the selected image when its bytes arrive. */
+static int check_entries(const uint8_t *entries, uint32_t entry_count,
+                         uint32_t data_offset, uint32_t file_bytes,
+                         const uint8_t *bytes) {
+    size_t previous_end = data_offset;
+    uint16_t previous_identifier = 0;
+
+    for(size_t index = 0; index < entry_count; ++index) {
+        const uint8_t *encoded = entries +
             index * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES;
         uint16_t identifier = read_le16(encoded);
         uint32_t offset = read_le32(encoded + 12);
         uint32_t byte_count = read_le32(encoded + 16);
-        pvr_chunk_texture_image_t image;
 
         if(identifier > PVR_CHUNK_TEXTURE_IDENTIFIER_MAX ||
            (index && identifier <= previous_identifier) ||
@@ -282,16 +257,44 @@ int pvr_chunk_texture_section_open(
            !byte_count || (offset & 31u) || offset < previous_end ||
            offset > file_bytes ||
            byte_count > file_bytes - offset ||
-           read_le32(encoded + 20) != crc32_bytes(bytes + offset,
-                                                  byte_count) ||
-           decode_entry(bytes, encoded, &image) < 0) {
+           (bytes && read_le32(encoded + 20) !=
+                     crc32_bytes(bytes + offset, byte_count)) ||
+           !valid_layout(encoded)) {
             errno = EILSEQ;
             return -1;
         }
         previous_identifier = identifier;
         previous_end = (size_t)offset + byte_count;
     }
-    *view = parsed;
+    return 0;
+}
+
+int pvr_chunk_texture_section_open(
+        const void *data, size_t size,
+        pvr_chunk_texture_section_view_t *view) {
+    const uint8_t *bytes = data;
+    uint32_t count, start;
+
+    if(!data || !view) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(check_header(bytes, size, &count, &start) < 0)
+        return -1;
+    const uint8_t *entries = bytes + PVR_CHUNK_TEXTURE_SECTION_HEADER_BYTES;
+    if(read_le32(bytes + HEADER_ENTRIES_CRC_OFFSET) !=
+           crc32_bytes(entries, count * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES) ||
+       read_le32(bytes + HEADER_DATA_CRC_OFFSET) !=
+           crc32_bytes(bytes + start, size - start)) {
+        errno = EILSEQ;
+        return -1;
+    }
+    if(check_entries(entries, count, start, size, bytes) < 0)
+        return -1;
+    *view = (pvr_chunk_texture_section_view_t){
+        .data = data, .size = size, .entries = entries,
+        .entry_count = count, .version = PVR_CHUNK_TEXTURE_SECTION_VERSION
+    };
     return 0;
 }
 
@@ -316,12 +319,30 @@ int pvr_chunk_texture_section_entry_get(
     return 0;
 }
 
+static size_t find_index(const uint8_t *entries, size_t count, uint16_t identifier) {
+    size_t lower = 0, upper = count;
+
+    while(lower < upper) {
+        size_t middle = lower + (upper - lower) / 2u;
+        const uint8_t *encoded = entries +
+            middle * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES;
+
+        if(read_le16(encoded) < identifier)
+            lower = middle + 1u;
+        else
+            upper = middle;
+    }
+    if(lower < count && read_le16(entries +
+            lower * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES) == identifier)
+        return lower;
+    return count;
+}
+
 int pvr_chunk_texture_section_find(
         const pvr_chunk_texture_section_view_t *view, uint16_t identifier,
         pvr_chunk_texture_image_t *image) {
     pvr_chunk_texture_section_view_t checked;
-    size_t lower = 0;
-    size_t upper;
+    size_t index;
 
     if(image)
         memset(image, 0, sizeof(*image));
@@ -335,26 +356,175 @@ int pvr_chunk_texture_section_find(
     }
     if(checked_view(view, &checked) < 0)
         return -1;
-    upper = checked.entry_count;
-    while(lower < upper) {
-        size_t middle = lower + (upper - lower) / 2u;
-        const uint8_t *encoded = (const uint8_t *)checked.entries +
-            middle * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES;
+    index = find_index(checked.entries, checked.entry_count, identifier);
+    if(index == checked.entry_count) {
+        errno = ENOENT;
+        return -1;
+    }
+    entry_at(&checked, index, image);
+    return 0;
+}
 
-        if(read_le16(encoded) < identifier)
-            lower = middle + 1u;
-        else
-            upper = middle;
-    }
-    if(lower >= checked.entry_count) {
-        errno = ENOENT;
-        return -1;
-    }
-    entry_at(&checked, lower, image);
-    if(image->identifier != identifier) {
-        memset(image, 0, sizeof(*image));
-        errno = ENOENT;
-        return -1;
+static int read_exact(pvr_txr_archive_reader_t reader, void *context,
+                      uint32_t offset, uint8_t *dst, size_t size) {
+    while(size) {
+        ptrdiff_t n = reader(context, offset, dst, size);
+        if(n <= 0 || (size_t)n > size) {
+            errno = EIO;
+            return -1;
+        }
+        dst += n;
+        offset += n;
+        size -= n;
     }
     return 0;
+}
+
+/* Optional PAL1 directory between the PTX1 table and first data byte.
+   One descriptor per texture, followed by tightly packed ARGB8888 colors. */
+static bool valid_palettes(const uint8_t *block, size_t size,
+                           const uint8_t *entries, size_t count) {
+    size_t next = 8 + 8 * count;
+
+    if(size < next || memcmp(block, "PAL1", 4) ||
+       read_le32(block + 4) != crc32_bytes(block + 8, size - 8))
+        return false;
+    for(size_t i = 0; i < count; ++i) {
+        const uint8_t *p = block + 8 + 8 * i;
+        uint8_t format = entries[i * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES + 2];
+        size_t colors = read_le16(p + 4);
+        unsigned limit = format == PVR_TXR_SURFACE_PAL4BPP ? 16 :
+                         format == PVR_TXR_SURFACE_PAL8BPP ? 256 : 0;
+        if(!limit) {
+            if(read_le32(p) || read_le32(p + 4))
+                return false;
+            continue;
+        }
+        if(!colors || colors > limit || p[6] >= 1024 / limit || p[7] ||
+           read_le32(p) != next || colors * 4 > size - next)
+            return false;
+        next += colors * 4;
+    }
+    return size - next < 32 && !memcmp(block + next, (uint8_t[32]){0}, size - next);
+}
+
+int pvr_txr_archive_open(pvr_txr_archive_t *archive,
+                         pvr_txr_archive_reader_t read_at, void *context,
+                         size_t bytes, void *workspace, size_t capacity,
+                         size_t *needed) {
+    uint8_t header[PVR_CHUNK_TEXTURE_SECTION_HEADER_BYTES];
+    uint32_t count, start;
+
+    if(!archive || !read_at) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(bytes < sizeof(header)) {
+        errno = EILSEQ;
+        return -1;
+    }
+    if(read_exact(read_at, context, 0, header, sizeof(header)) < 0 ||
+       check_header(header, bytes, &count, &start) < 0)
+        return -1;
+
+    size_t table = count * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES;
+    size_t size = start - sizeof(header);
+    size_t extra = size - table;
+    if(extra > 8 + count * (8 + 256 * 4) + 31) {
+        errno = EILSEQ;
+        return -1;
+    }
+    if(needed)
+        *needed = size;
+    if(!workspace || size > capacity) {
+        errno = ENOSPC;
+        return -1;
+    }
+    if(read_exact(read_at, context, sizeof(header), workspace, size) < 0)
+        return -1;
+    const uint8_t *palettes = extra ? (uint8_t *)workspace + table : NULL;
+    if(read_le32(header + HEADER_ENTRIES_CRC_OFFSET) !=
+           crc32_bytes(workspace, table) ||
+       check_entries(workspace, count, start, bytes, NULL) < 0 ||
+       (extra && !valid_palettes(palettes, extra, workspace, count))) {
+        errno = EILSEQ;
+        return -1;
+    }
+    *archive = (pvr_txr_archive_t){
+        .read_at = read_at, .context = context, .entries = workspace,
+        .palettes = palettes, .count = count
+    };
+    return 0;
+}
+
+static int archive_entry(const pvr_txr_archive_t *archive, size_t index,
+                         pvr_txr_archive_entry_t *entry, void *staging,
+                         size_t capacity) {
+    pvr_txr_archive_entry_t result = {0};
+    if(index >= archive->count) {
+        errno = ENOENT;
+        return -1;
+    }
+    const uint8_t *row = archive->entries +
+        index * PVR_CHUNK_TEXTURE_SECTION_ENTRY_BYTES;
+    decode_entry(row, &result.image);
+    if(archive->palettes) {
+        const uint8_t *p = archive->palettes + 8 + index * 8;
+        result.color_count = read_le16(p + 4);
+        result.bank = p[6];
+        if(result.color_count)
+            result.colors = archive->palettes + read_le32(p);
+    }
+    if(staging) {
+        size_t bytes = result.image.data_size;
+        if(capacity < bytes) {
+            errno = ENOSPC;
+            return -1;
+        }
+        if(read_exact(archive->read_at, archive->context, read_le32(row + 12),
+                      staging, bytes) < 0)
+            return -1;
+        if(crc32_bytes(staging, bytes) != read_le32(row + 20)) {
+            errno = EILSEQ;
+            return -1;
+        }
+        result.image.data = staging;
+    }
+    *entry = result;
+    return 0;
+}
+
+int pvr_txr_archive_get(const pvr_txr_archive_t *archive, size_t index,
+                        pvr_txr_archive_entry_t *entry) {
+    if(!archive || !archive->entries || !entry) {
+        errno = EINVAL;
+        return -1;
+    }
+    return archive_entry(archive, index, entry, NULL, 0);
+}
+
+static int archive_lookup(const pvr_txr_archive_t *archive, uint16_t id,
+                          pvr_txr_archive_entry_t *entry, void *staging,
+                          size_t capacity) {
+    if(!archive || !archive->entries || !archive->read_at || !entry) {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t i = find_index(archive->entries, archive->count, id);
+    return archive_entry(archive, i, entry, staging, capacity);
+}
+
+int pvr_txr_archive_find(const pvr_txr_archive_t *archive, uint16_t id,
+                         pvr_txr_archive_entry_t *entry) {
+    return archive_lookup(archive, id, entry, NULL, 0);
+}
+
+int pvr_txr_archive_read(const pvr_txr_archive_t *archive, uint16_t id,
+                         void *staging, size_t capacity,
+                         pvr_txr_archive_entry_t *entry) {
+    if(!staging) {
+        errno = EINVAL;
+        return -1;
+    }
+    return archive_lookup(archive, id, entry, staging, capacity);
 }

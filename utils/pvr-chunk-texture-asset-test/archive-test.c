@@ -1,0 +1,142 @@
+/* KallistiOS ##version##
+   Standalone and AFS-backed texture archive round trip.
+   Copyright (C) 2026 Joseph Black
+*/
+#ifdef __sh__
+#include <kos.h>
+#endif
+#include <dc/pvr_texture_archive.h>
+#include <kosdec/afs.h>
+#include <assert.h>
+#include <errno.h>
+#include <stdalign.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "archive-data.h"
+
+static alignas(32) uint8_t staging[4096];
+static uint8_t directory[2049];
+static size_t lower, upper = sizeof(disc), transferred;
+
+static ptrdiff_t read_at(void *ctx, uint64_t pos, void *dst, size_t n) {
+    assert(pos >= lower && pos <= upper && n <= upper - pos);
+    if(n > 37)
+        n = 37;
+    memcpy(dst, (uint8_t *)ctx + pos, n);
+    transferred += n;
+    return n;
+}
+
+static ptrdiff_t read_member(void *ctx, uint64_t pos, void *dst, size_t n) {
+    struct kosdec_afs_member *member = ctx;
+    size_t used;
+    if(pos > member->bytes ||
+       kosdec_afs_read(member, pos, dst, n, &used) != KOSDEC_AFS_OK)
+        return -1;
+    return used;
+}
+
+#ifdef __sh__
+static void upload(const pvr_txr_archive_entry_t *entry) {
+    static alignas(32) uint8_t copy[sizeof(staging)];
+    pvr_txr_surface_t prototype, storage, *surface;
+    pvr_txr_residency_slot_t slot;
+    pvr_txr_residency_handle_t handle;
+    pvr_txr_residency_t cache;
+    uint32_t id = entry->image.identifier;
+    assert(!pvr_chunk_texture_image_surface_init(&entry->image, &prototype));
+    assert(!pvr_txr_residency_init(&cache, &slot, &storage, 1, &prototype));
+    assert(!pvr_txr_residency_reserve(&cache, id, &handle, &surface));
+    if(entry->color_count)
+        assert(!pvr_txr_archive_apply_palette(entry));
+    if(entry->image.data_size & 31u) {
+        assert(!pvr_chunk_texture_image_upload(&entry->image, surface,
+                                               PVR_TXR_TRANSFER_CPU));
+    }
+    else {
+        pvr_txr_request_t *request;
+        pvr_txr_request_status_t status;
+        assert(!pvr_txr_archive_upload_async(entry, surface, &request));
+        assert(!pvr_txr_request_wait(request, 0, &status));
+        assert(status.state == PVR_TXR_REQUEST_COMPLETE);
+        assert(!pvr_txr_request_destroy(request));
+    }
+    assert(!pvr_txr_residency_publish(&cache, handle));
+    assert(!pvr_txr_residency_unpin(&cache, handle));
+    assert(!pvr_txr_residency_acquire(&cache, id, &handle, &surface));
+    assert(!pvr_txr_surface_readback(surface, copy, entry->image.data_size));
+    assert(!memcmp(copy, staging, entry->image.data_size));
+    assert(!pvr_txr_residency_unpin(&cache, handle));
+    assert(!pvr_txr_residency_destroy(&cache));
+}
+#endif
+
+int main(void) {
+    struct kosdec_afs afs;
+    struct kosdec_afs_member member;
+    pvr_txr_archive_t archive;
+    pvr_txr_archive_entry_t entry;
+    pvr_chunk_texture_section_view_t view;
+    size_t needed;
+    const uint16_t ids[] = {2, 7, 19, 45, 72};
+
+    assert(!kosdec_afs_open(&afs, read_at, disc, sizeof(disc)));
+    assert(!kosdec_afs_find(&afs, "all.ptx", &member) && member.id == 1);
+    uint8_t *ptx = disc + member.offset;
+    assert(!pvr_chunk_texture_section_open(ptx, member.bytes, &view));
+    upper = member.bytes;
+    assert(!pvr_txr_archive_open(&archive, read_at, ptx, upper,
+                                 directory + 1, sizeof(directory) - 1, &needed));
+    assert(!pvr_txr_archive_read(&archive, 7, staging, sizeof(staging), &entry));
+    assert(entry.image.codebook_entries == 64);
+
+    lower = member.offset;
+    upper = lower + member.bytes;
+    assert(pvr_txr_archive_open(&archive, read_member, &member, member.bytes,
+                                NULL, 0, &needed) < 0 && errno == ENOSPC);
+    transferred = 0;
+    assert(!pvr_txr_archive_open(&archive, read_member, &member, member.bytes,
+                                 directory + 1, needed, NULL));
+    assert(transferred == 64 + needed && archive.count == 5);
+    assert(pvr_txr_archive_find(&archive, 3, &entry) < 0 && errno == ENOENT);
+    assert(pvr_txr_archive_read(&archive, 2, staging, 1, &entry) < 0 &&
+           errno == ENOSPC);
+    assert(transferred == 64 + needed);
+#ifdef __sh__
+    assert(!pvr_init_defaults());
+    pvr_set_pal_format(PVR_PAL_ARGB8888);
+#endif
+    for(size_t i = 0; i < archive.count; ++i) {
+        pvr_chunk_texture_image_t image;
+        assert(!pvr_chunk_texture_section_entry_get(&view, i, &image));
+        assert(!pvr_txr_archive_get(&archive, i, &entry));
+        assert(entry.image.identifier == ids[i] && !entry.image.data);
+        transferred = 0;
+        assert(!pvr_txr_archive_find(&archive, ids[i], &entry));
+        assert(!pvr_txr_archive_read(&archive, ids[i], staging, sizeof(staging), &entry));
+        assert(transferred == image.data_size && entry.image.data == staging);
+        assert(!memcmp(staging, image.data, image.data_size));
+        if(ids[i] == 19 || ids[i] == 45) {
+            assert(entry.bank == (ids[i] == 19 ? 4 : 3));
+            assert(entry.color_count == (ids[i] == 19 ? 16 : 256));
+        }
+        else
+            assert(!entry.colors);
+#ifdef __sh__
+        upload(&entry);
+#endif
+    }
+
+    ptx[member.bytes - 32] ^= 1;
+    assert(pvr_txr_archive_read(&archive, 72, staging, sizeof(staging), &entry) < 0 &&
+           errno == EILSEQ);
+    assert(!pvr_txr_archive_read(&archive, 7, staging, sizeof(staging), &entry));
+    ptx[member.bytes - 32] ^= 1;
+    ptx[64 + 32 * 5 + 8] ^= 1;
+    assert(pvr_txr_archive_open(&archive, read_member, &member, member.bytes,
+                                directory, sizeof(directory), NULL) < 0 &&
+           errno == EILSEQ);
+    puts("PTX1 standalone and AFS PASS");
+    return 0;
+}

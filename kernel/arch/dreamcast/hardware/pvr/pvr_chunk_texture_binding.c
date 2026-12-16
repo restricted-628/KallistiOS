@@ -4,7 +4,8 @@
    Copyright (C) 2026 Joseph Black
 */
 
-#include <dc/pvr_chunk_texture_asset.h>
+#include <dc/pvr_texture_archive.h>
+#include <dc/pvr.h>
 
 #include <errno.h>
 #include <string.h>
@@ -44,13 +45,15 @@ int pvr_chunk_texture_image_surface_init(
     return 0;
 }
 
-int pvr_chunk_texture_image_upload(
-        const pvr_chunk_texture_image_t *image,
-        const pvr_txr_surface_t *surface, pvr_txr_transfer_t transfer) {
+static int check_destination(const pvr_chunk_texture_image_t *image,
+                             const pvr_txr_surface_t *surface) {
     pvr_txr_surface_t expected;
 
-    if(!surface || pvr_chunk_texture_image_surface_init(
-           image, &expected) < 0)
+    if(!surface) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(pvr_chunk_texture_image_surface_init(image, &expected) < 0)
         return -1;
     if(!surface->vram || surface->capacity < surface->byte_size ||
        surface->byte_size != expected.byte_size ||
@@ -65,6 +68,59 @@ int pvr_chunk_texture_image_upload(
         errno = EINVAL;
         return -1;
     }
+    return 0;
+}
+
+int pvr_chunk_texture_image_upload(
+        const pvr_chunk_texture_image_t *image,
+        const pvr_txr_surface_t *surface, pvr_txr_transfer_t transfer) {
+    if(check_destination(image, surface) < 0)
+        return -1;
     return pvr_txr_surface_upload(surface, image->data,
                                   image->data_size, transfer);
+}
+
+int pvr_txr_archive_upload_async(const pvr_txr_archive_entry_t *entry,
+                                 const pvr_txr_surface_t *surface,
+                                 pvr_txr_request_t **request) {
+    if(request)
+        *request = NULL;
+    if(!entry || !request) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(check_destination(&entry->image, surface) < 0)
+        return -1;
+    return pvr_txr_surface_upload_async(surface, entry->image.data,
+                                        entry->image.data_size, request);
+}
+
+int pvr_txr_archive_apply_palette(const pvr_txr_archive_entry_t *entry) {
+    if(!entry) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(!entry->color_count) {
+        errno = ENOENT;
+        return -1;
+    }
+    unsigned width = entry->image.format == PVR_TXR_SURFACE_PAL4BPP ? 16 :
+                     entry->image.format == PVR_TXR_SURFACE_PAL8BPP ? 256 : 0;
+    if(!entry->colors || !width || entry->color_count > width ||
+       entry->bank >= 1024 / width) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    /* Directory bytes need not be aligned for SH-4 word loads. */
+    for(unsigned i = 0; i < entry->color_count; i += 16) {
+        uint32_t colors[16];
+        size_t n = entry->color_count - i;
+        if(n > 16)
+            n = 16;
+        memcpy(colors, entry->colors + 4 * i, n * sizeof(*colors));
+        if(pvr_set_pal_entries(width * entry->bank + i, colors, n) < 0)
+            return -1;
+    }
+    return 0;
 }

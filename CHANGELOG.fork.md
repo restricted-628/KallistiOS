@@ -8,6 +8,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-16 — Standalone texture archives
+
+- Pack DcTx images and optional palettes into [PTX1 archives](doc/pvr-texture-archives.md).
+  Read individual textures from files or AFS members and submit compatible
+  images through the existing asynchronous PVR upload and residency APIs.
+
 ## 2026-12-16 — Gallery geometry and spline sampling
 
 - Transform and shade each gallery mesh point once per draw. Reuse shared
