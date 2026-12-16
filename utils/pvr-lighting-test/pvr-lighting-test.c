@@ -573,7 +573,41 @@ static void test_prepared_extended_lifetime(void) {
     assert(memcmp(&storage, &saved_storage, sizeof(storage)) == 0);
 }
 
+static void test_intensity(void) {
+    pvr_light_t lights[2] = {
+        { .kind = PVR_LIGHT_DIRECTIONAL, .source.direction.x = 1,
+          .color.x = 1, .intensity = 1 },
+        { .kind = PVR_LIGHT_POINT, .source.position.x = 3,
+          .color.y = 1, .intensity = 1, .attenuation_constant = 1, .range = 4 }
+    };
+    pvr_lighting_extended_context_t ctx = {
+        .flags = PVR_LIGHTING_EXTENDED_SPECULAR, .lights = lights, .light_count = 2,
+        .view_position.x = 1, .specular_exponent = 4
+    };
+    pvr_intensity_light_t gain[2] = {{0,1,32,0},{1,0,8,2}};
+    pvr_lighting_extended_sample_t sample = {
+        .normal.x = 1, .diffuse = {1,1,1,1}, .specular = {1,1,1},
+        .specular_intensity = 1
+    };
+    pvr_intensity_pass_t pass;
+    pvr_lighting_output_t color;
+    float uv[2];
+    assert(pvr_intensity_prepare(&pass,&ctx,gain,1,1) == 0);
+    gain[1].fade_start = 4;
+    assert(pvr_intensity_prepare(&pass,&ctx,gain,1,1) < 0);
+    memset(lights,0,sizeof(lights));
+    assert(pvr_intensity_shade(&pass,&sample,&color,uv) == 0);
+    assert(uv[0] == 1 && uv[1] == 0.5f);
+    assert((color.argb & 0xffff00ff) == 0xff000000);
+    assert(((color.argb >> 8) & 255) >= 127 && ((color.argb >> 8) & 255) <= 128);
+    assert((color.oargb & 0xff0000) && !(color.oargb & 0xffff));
+    assert(((uintptr_t)pvr_intensity_white & 31) == 0);
+    for(int i = 0; i < 64; ++i)
+        assert(pvr_intensity_white[i] == 0xffff);
+}
+
 int main(void) {
+    test_intensity();
     test_normal_matrix();
     test_normal_transform();
     test_environment_map();

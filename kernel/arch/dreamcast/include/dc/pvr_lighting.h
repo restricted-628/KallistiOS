@@ -309,6 +309,43 @@ int pvr_lighting_apply_extended_prepared(
     const pvr_lighting_extended_prepared_t *prepared,
     pvr_lighting_result_t *result);
 
+/** \brief Independent diffuse and highlight weights for one light.
+    Zero both weights to switch it off. An exponent of zero selects the
+    context exponent. When fade_start is positive a point light fades
+    linearly from that distance to its range in addition to attenuation. */
+typedef struct pvr_intensity_light {
+    float diffuse, specular, exponent, fade_start;
+} pvr_intensity_light_t;
+
+/** \brief Bounded snapshot for a textured intensity pass. */
+typedef struct pvr_intensity_pass {
+    pvr_lighting_extended_context_t context;
+    pvr_light_t lights[8];
+    pvr_intensity_light_t controls[8];
+    float environment_u, environment_v;
+} pvr_intensity_pass_t;
+
+/** \brief Prepare one to eight lights in the same coordinate space as
+    the input samples. Supply one control for each light. Zero environment
+    ratios sample the texture center. Unit ratios map view-space normals
+    over the full texture. Input storage can be reused on return. */
+int pvr_intensity_prepare(pvr_intensity_pass_t *pass,
+                          const pvr_lighting_extended_context_t *context,
+                          const pvr_intensity_light_t *controls,
+                          float environment_u, float environment_v);
+
+/** \brief Shade a Compact or deformed vertex for a modulated texture with
+    offset color enabled. Use a white RGB565 texture for specular-only
+    texture assistance, or a caller-supplied environment map. Copy the
+    resulting ARGB, offset ARGB and UV into the vertex before projection.
+    The pass must have been prepared and remain unchanged. */
+int pvr_intensity_shade(const pvr_intensity_pass_t *pass,
+                        const pvr_lighting_extended_sample_t *sample,
+                        pvr_lighting_output_t *colors, float uv[2]);
+
+/** \brief Neutral 8 by 8 RGB565 texels for upload with pvr_txr_load(). */
+extern const uint16_t pvr_intensity_white[64];
+
 /** @} */
 
 __END_DECLS

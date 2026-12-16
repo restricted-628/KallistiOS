@@ -7,6 +7,7 @@ LDLIBS += -lm
 
 TARGET = pvr-particle-test
 SOURCES = pvr-particle-test.c \
+          ../../kernel/arch/dreamcast/hardware/pvr/pvr_chunk_model.c \
           ../../kernel/arch/dreamcast/hardware/pvr/pvr_particle.c \
           ../../kernel/arch/dreamcast/hardware/pvr/pvr_geometry.c
 

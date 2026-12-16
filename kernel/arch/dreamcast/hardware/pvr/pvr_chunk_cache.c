@@ -912,7 +912,7 @@ static int cache_emit_filtered(
                 goto fail;
             }
         }
-        if(pvr_geometry_sink_emit(sink, workspace,
+        if(pvr_chunk_emit_projected(sink, workspace,
                                   strip->vertex_count) < 0)
             goto fail;
 

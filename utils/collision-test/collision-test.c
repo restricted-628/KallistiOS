@@ -443,7 +443,82 @@ static void test_oriented_boxes(void) {
     assert(memcmp(&bounds, &bounds_sentinel, sizeof(bounds)) == 0);
 }
 
+static void test_lines_and_capsules(void) {
+    collision_line_t a = {{2,3,4,1}, {2,0,0,0}}, b = {{1,2,0,1}, {0,1,0,0}};
+    collision_plane_t y = {{0,1,0,0}, -1}, x = {{1,0,0,0}, -2};
+    collision_separation_t r;
+    collision_closest_point_t cp;
+    collision_aabb_t bounds = {{-1,-1,-1,1},{1,1,1,1}};
+    collision_obb_t rotated = rotated_box();
+    collision_hexahedron_t hull;
+    collision_capsule_t c = {{-3,2,0,1},{3,2,0,1},1};
+
+    assert(!collision_point_line_closest(&b.origin, &a, &cp));
+    assert(near(cp.parameter,-1));
+    assert(!collision_line_line(&a,&b,&r) && !r.parallel && near(r.distance,4));
+    check_point(r.first,1,3,4);
+    check_point(r.second,1,3,0);
+    assert(!collision_line_plane(&a,&y,&r) && r.parallel && near(r.distance,2));
+    assert(!collision_line_plane(&b,&y,&r) && !r.parallel);
+    check_point(r.first,1,1,0);
+    assert(!collision_plane_plane(&y,&x,&r) && !r.parallel);
+    check_point(r.intersection.origin,2,1,0);
+    x = (collision_plane_t){{0,-1,0,0}, 4};
+    assert(!collision_plane_plane(&y,&x,&r) && r.parallel && near(r.distance,3));
+    b.direction = a.direction;
+    assert(!collision_line_line(&a,&b,&r) && r.parallel && near(r.distance,sqrtf(17)));
+    b.direction.x = 0;
+    assert(collision_line_line(&a,&b,&r) < 0);
+
+    for(int i = 0; i < 8; ++i)
+        hull.corners[i] = (point_t){i&1 ? 1 : -1,i&2 ? 1 : -1,i&4 ? 1 : -1,1};
+    assert(collision_aabb_intersects_capsule(&bounds,&c) == 1);
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 1);
+    c.start.z = c.end.z = 1.1f;
+    assert(collision_aabb_intersects_capsule(&bounds,&c) == 0);
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 0);
+    /* Dividing all coordinates by 25 used to round this tangent apart. */
+    c = (collision_capsule_t){{-25,7,0,1},{25,7,0,1},6};
+    assert(collision_aabb_intersects_capsule(&bounds,&c) == 1);
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 1);
+    c.radius = 5.999f;
+    assert(collision_aabb_intersects_capsule(&bounds,&c) == 0);
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 0);
+    /* The hull edge path also compares segment pairs at contact. */
+    collision_capsule_t edge = {{-1,5,0,1},{1,5,0,1},0};
+    c = (collision_capsule_t){{-25,6,0,1},{25,6,0,1},1};
+    assert(collision_capsule_intersects_capsule(&edge,&c) == 1);
+    /* Exact 3-4-5 edge contact and 1-2-2 corner contact. */
+    c = (collision_capsule_t){{-3,4,5,1},{3,4,5,1},5};
+    assert(collision_aabb_intersects_capsule(&bounds,&c) == 1);
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 1);
+    c.start = c.end = (point_t){2,3,3,1};
+    c.radius = 3;
+    assert(collision_aabb_intersects_capsule(&bounds,&c) == 1);
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 1);
+    c.radius = 2.99f;
+    assert(collision_aabb_intersects_capsule(&bounds,&c) == 0);
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 0);
+    c.start.x = -3;
+    c.end.x = 3;
+    c.start.z = c.end.z = c.start.y = c.end.y = c.radius = 0;
+    assert(collision_obb_intersects_capsule(&rotated,&c) == 1);
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 1);
+    c.start = c.end = (point_t){1.5f,0,0,1};
+    c.radius = 0.5f;
+    assert(collision_aabb_intersects_capsule(&bounds,&c) == 1);
+    for(int i = 0; i < 8; ++i)
+        hull.corners[i].x += hull.corners[i].y;
+    c.start = c.end = (point_t){1.5f,-0.9f,0,1};
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 0);
+    c.start.y = c.end.y = 0.9f;
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) == 1);
+    hull.corners[7].z += 0.2f;
+    assert(collision_hexahedron_intersects_capsule(&hull,&c) < 0);
+}
+
 int main(void) {
+    test_lines_and_capsules();
     test_plane();
     test_point_segment();
     test_segment_pair();

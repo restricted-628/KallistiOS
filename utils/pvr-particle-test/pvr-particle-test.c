@@ -360,7 +360,54 @@ static void test_trails(void) {
     assert(errno == ERANGE && !memcmp(output, unchanged, sizeof(output)));
 }
 
+static int mesh_pose(uint16_t index, pvr_deform_vertex_t *v, void *data) {
+    unsigned *calls = data;
+    assert(index == 5 + (*calls)++);
+    v->position.y += index;
+    return 0;
+}
+
+static void test_mesh(void) {
+    static const uint32_t words[] = {
+        PVR_CHUNK_VERTEX_XYZ | (10u << 16), 0x30005,
+        0,0,0, 0x3f800000,0,0, 0,0x3f800000,0, 0xff
+    };
+    static const uint16_t strips[] = { PVR_CHUNK_STRIP_INDEX, 6, 1, 4, 5,6,7,5, 0xff };
+    pvr_chunk_model_t model = {
+        .vertex_words = words, .vertex_word_count = sizeof(words)/4,
+        .polygon_words = strips, .polygon_word_count = sizeof(strips)/2, .radius = 2
+    };
+    pvr_chunk_model_view_t view;
+    pvr_chunk_model_plan_t plan;
+    pvr_chunk_vertex_index_entry_t entries[256];
+    pvr_particle_billboard_desc_t desc = {
+        1,1, {{1,0,0,0},{0,1,0,0}}, &identity
+    };
+    pvr_particle_t scratch[3];
+    pvr_particle_emit_result_t result;
+    alignas(32) pvr_vertex_t out[18];
+    alignas(32) matrix_t world;
+    unsigned calls = 0;
+    pvr_particle_mesh_t mesh = { .plan = &plan,
+        .seed = { .lifetime = 1, .flags = PVR_PARTICLE_ACTIVE,
+                  .scale_x = 1, .scale_y = 1, .color = 0xffffffff } };
+    assert(!pvr_chunk_model_open(&model, &view));
+    assert(!pvr_chunk_model_plan_build(&view, entries, 256, &plan));
+    assert(!pvr_particle_compile_mesh(out,18,&mesh,scratch,3,&desc,&result));
+    assert(result.produced_vertices == 18 && scratch[1].position.x == 1);
+    memcpy(world,identity,sizeof(world));
+    world[3][0] = 10;
+    mesh.object_to_world = &world;
+    mesh.resolve = mesh_pose;
+    mesh.data = &calls;
+    assert(pvr_particle_compile_mesh(out,17,&mesh,scratch,3,&desc,NULL) < 0);
+    assert(calls == 0);
+    assert(!pvr_particle_compile_mesh(out,18,&mesh,scratch,3,&desc,&result));
+    assert(calls == 3 && scratch[1].position.x == 11 && scratch[2].position.y == 8);
+}
+
 int main(void) {
+    test_mesh();
     test_pool_and_spawn();
     test_step();
     test_sprite_instances();

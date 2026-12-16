@@ -564,6 +564,26 @@ static void test_render_policy_binding(void) {
     assert(memcmp(&cached_vertex, &immediate_vertex,
                   sizeof(cached_vertex)) == 0);
 
+    {
+        pvr_intensity_pass_t pass;
+        const pvr_intensity_light_t off[2] = {0};
+        assert(!pvr_intensity_prepare(&pass, &lighting, off, 0, 0));
+        assert(!pvr_chunk_render_policy_binding_init_intensity(
+            &binding, &config, &pass));
+        immediate_vertex.argb = 0xffffffff;
+        immediate_vertex.oargb = 0xffffff;
+        cached_vertex = immediate_vertex;
+        state.strip_flags |= PVR_CHUNK_STRIP_IGNORE_AMBIENT;
+        assert(!pvr_chunk_render_policy_binding_prepare_vertex(
+            &state, &vertex_attributes, &strip_attributes, &immediate_vertex, &binding));
+        assert(!pvr_chunk_render_policy_binding_prepare_cached_vertex(
+            &state, 7, &deformation, &cached_vertex, &binding));
+        assert(!memcmp(&cached_vertex, &immediate_vertex, sizeof(cached_vertex)));
+        assert(!(cached_vertex.argb & 0xffffff) && !cached_vertex.oargb);
+        assert(cached_vertex.u == 0.5f && cached_vertex.v == 0.5f);
+        assert(!pvr_chunk_render_policy_binding_init(&binding, &config));
+    }
+
     /* A lit scene must not relight an authored unlit material, even without
        normals. Test both paths against authored colors, not each other only. */
     state.strip_flags = PVR_CHUNK_STRIP_UNLIT;

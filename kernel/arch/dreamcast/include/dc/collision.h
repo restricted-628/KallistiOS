@@ -143,6 +143,56 @@ typedef struct collision_ray_interval {
     float exit_distance;
 } collision_ray_interval_t;
 
+/** \brief Infinite line, using the same origin and direction as a ray. */
+typedef collision_ray_t collision_line_t;
+
+/** \brief Convex hexahedron. Corner indices use XYZ bits 0, 1 and 2.
+    Each face must be a planar convex quad. */
+typedef struct collision_hexahedron {
+    point_t corners[8];
+} collision_hexahedron_t;
+
+/** \brief Closest points on two infinite primitives, in input order.
+    Parallel inputs select a representative pair. Only nonparallel planes
+    produce an intersection line. Distances are unsigned. */
+typedef struct collision_separation {
+    point_t first, second;
+    float distance;
+    int parallel;
+    collision_line_t intersection;
+} collision_separation_t;
+
+/** \brief Project onto an infinite line. The parameter is signed distance
+    along its normalized direction. */
+int collision_point_line_closest(const point_t *point, const collision_line_t *line,
+                                 collision_closest_point_t *output);
+
+/** \brief Compare infinite lines. Directions need not be normalized.
+    These separation queries return zero on success and -1 on failure.
+    Normalized sine (line pair or plane pair) or absolute cosine (mixed
+    pair) at most 8 * FLT_EPSILON is treated as parallel. */
+int collision_line_line(const collision_line_t *first, const collision_line_t *second,
+                        collision_separation_t *output);
+
+/** \brief Compare an infinite line and a plane with a unit normal. */
+int collision_line_plane(const collision_line_t *line, const collision_plane_t *plane,
+                         collision_separation_t *output);
+
+/** \brief Compare two planes with unit normals and find their intersection. */
+int collision_plane_plane(const collision_plane_t *first, const collision_plane_t *second,
+                          collision_separation_t *output);
+
+/** \brief Test a closed box against a capsule. Touching counts as a hit.
+    Return 1 for contact, 0 for separation, or -1 on error. */
+int collision_aabb_intersects_capsule(const collision_aabb_t *box,
+                                      const collision_capsule_t *capsule);
+/** \brief Test an oriented box against a capsule. */
+int collision_obb_intersects_capsule(const collision_obb_t *box,
+                                     const collision_capsule_t *capsule);
+/** \brief Test a convex hexahedron against a capsule. */
+int collision_hexahedron_intersects_capsule(const collision_hexahedron_t *box,
+                                            const collision_capsule_t *capsule);
+
 /** \brief Build a unit plane from three counter-clockwise points.
 
     XYZ components must be finite and the triangle must have nonzero area.

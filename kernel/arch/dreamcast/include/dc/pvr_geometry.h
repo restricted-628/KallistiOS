@@ -19,6 +19,7 @@
 __BEGIN_DECLS
 
 #include <stddef.h>
+#include <stdbool.h>
 
 #include <dc/matrix.h>
 #include <dc/pvr.h>
@@ -71,6 +72,14 @@ typedef enum pvr_geometry_sink_kind {
     PVR_GEOMETRY_SINK_BUFFERED_LIST     /**< Explicit buffered PVR list. */
 } pvr_geometry_sink_kind_t;
 
+/** \brief Map projected screen pixels to texture coordinates.
+    For six repeats across a 640-pixel viewport, use scale_u = 6.0f / 640.
+    Offsets include scrolling and any correction for a nonzero viewport origin. */
+typedef struct pvr_screen_uv {
+    float scale_u, scale_v;
+    float offset_u, offset_v;
+} pvr_screen_uv_t;
+
 /** \brief Allocation-free geometry output sink.
 
     Initialize this structure with one of the pvr_geometry_sink_init_*()
@@ -88,6 +97,11 @@ typedef struct pvr_geometry_sink {
         } memory;
         pvr_list_t list;
     } destination;
+
+    /** Optional borrowed mapping for single-volume Compact model draws.
+        Applied after clipping and division, including cached draws. Set
+        after sink initialization. Raw geometry emissions ignore this. */
+    const pvr_screen_uv_t *screen_uv;
 } pvr_geometry_sink_t;
 
 /** \brief Format-bound output sink for complete 32-byte or 64-byte vertices.
@@ -186,6 +200,29 @@ int pvr_geometry_project_vertices(
     void *output, size_t output_capacity,
     const pvr_geometry_vertex_stream_t *stream,
     const matrix_t *matrix, pvr_geometry_result_t *result);
+
+/** \brief Linear overlay on a caller-controlled clock. */
+typedef struct pvr_fade {
+    uint32_t rgb;
+    uint32_t duration, elapsed;
+    uint8_t from, to;
+} pvr_fade_t;
+
+/** \brief Start or restart a fade between two alpha values (0..255).
+    Duration zero selects the final alpha immediately. Only RGB is used. */
+void pvr_fade_start(pvr_fade_t *fade, uint32_t rgb, uint8_t from,
+                    uint8_t to, uint32_t duration);
+
+/** \brief Advance by ticks, saturating at the end. Returns true when done. */
+bool pvr_fade_advance(pvr_fade_t *fade, uint32_t ticks);
+
+/** \brief Emit the current full-screen overlay, skipping zero opacity.
+    Submit an untextured translucent header with source alpha blending,
+    culling off, depth always and no depth writes. Draw last, with a positive
+    reciprocal depth in front of other translucent geometry if autosorting.
+    The clock is independent of submission and can be retried on failure. */
+int pvr_fade_emit(const pvr_fade_t *fade, pvr_geometry_sink_t *sink,
+                  float width, float height, float depth);
 
 /** \brief Initialize a caller-owned memory sink.
 

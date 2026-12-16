@@ -823,3 +823,43 @@ int pvr_geometry_vertex_sink_emit(
     sink->emitted_vertices += count;
     return 0;
 }
+
+void pvr_fade_start(pvr_fade_t *fade, uint32_t rgb, uint8_t from,
+                    uint8_t to, uint32_t duration) {
+    *fade = (pvr_fade_t){ .rgb = rgb & 0xffffffu, .from = from,
+                          .to = to, .duration = duration };
+}
+
+bool pvr_fade_advance(pvr_fade_t *fade, uint32_t ticks) {
+    if(ticks >= fade->duration - fade->elapsed)
+        fade->elapsed = fade->duration;
+    else
+        fade->elapsed += ticks;
+    return fade->elapsed == fade->duration;
+}
+
+int pvr_fade_emit(const pvr_fade_t *fade, pvr_geometry_sink_t *sink,
+                  float width, float height, float depth) {
+    alignas(32) pvr_vertex_t vertices[4] = {0};
+    if(!fade || !sink || fade->elapsed > fade->duration ||
+       !isfinite(width) || !isfinite(height) || !isfinite(depth) ||
+       width <= 0 || height <= 0 || depth <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint32_t alpha = fade->to;
+    if(fade->elapsed < fade->duration) {
+        float t = (float)fade->elapsed / (float)fade->duration;
+        alpha = (uint32_t)(fade->from + t * (fade->to - fade->from) + 0.5f);
+    }
+    if(!alpha)
+        return 0;
+    for(unsigned i = 0; i < 4; ++i) {
+        vertices[i].flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+        vertices[i].x = (i & 1) ? width : 0;
+        vertices[i].y = (i & 2) ? height : 0;
+        vertices[i].z = depth;
+        vertices[i].argb = (alpha << 24) | fade->rgb;
+    }
+    return pvr_geometry_sink_emit(sink, vertices, 4);
+}

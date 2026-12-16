@@ -1068,7 +1068,32 @@ static void test_modifier_near_warp(void) {
     assert(errno == EILSEQ && !memcmp(&output, &unchanged, sizeof(output)));
 }
 
+static void test_fade(void) {
+    _Alignas(32) pvr_vertex_t vertices[4];
+    pvr_geometry_sink_t sink;
+    pvr_fade_t fade;
+
+    assert(!pvr_geometry_sink_init_memory(&sink, vertices, 4));
+    pvr_fade_start(&fade, 0xff112233, 0, 255, 10);
+    assert(!pvr_fade_emit(&fade, &sink, 640, 480, 1));
+    assert(sink.emitted_vertices == 0);
+    assert(!pvr_fade_advance(&fade, 5));
+    assert(!pvr_fade_emit(&fade, &sink, 640, 480, 1));
+    assert(vertices[0].argb == 0x80112233 && vertices[3].x == 640);
+    assert(vertices[3].flags == PVR_CMD_VERTEX_EOL && vertices[3].y == 480);
+    assert(pvr_fade_advance(&fade, UINT32_MAX));
+    assert(pvr_fade_emit(&fade, &sink, 640, 480, 1) < 0);
+    assert(!pvr_geometry_sink_init_memory(&sink, vertices, 4));
+    assert(!pvr_fade_emit(&fade, &sink, 640, 480, 1));
+    assert(vertices[0].argb == 0xff112233);
+    pvr_fade_start(&fade, 0, 255, 0, 0);
+    assert(pvr_fade_advance(&fade, 0));
+    assert(!pvr_fade_emit(&fade, &sink, 640, 480, 1));
+    assert(pvr_fade_emit(&fade, &sink, 640, 480, 0) < 0);
+}
+
 int main(void) {
+    test_fade();
     test_projection();
     test_projection_failures();
     test_line_geometry();

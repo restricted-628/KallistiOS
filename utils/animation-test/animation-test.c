@@ -1068,7 +1068,37 @@ static void test_events_and_morph_binding(void) {
     }
 }
 
+static void test_spline_and_flags(void) {
+    vector_t p[5] = {{0,0,0,1},{1,0,0,1},{2,1,0,1},{3,0,0,1},{4,0,0,1}};
+    vector_t out, temp[5];
+    anim_spline_knot_t cardinal = {1,0,0}, tcb = {0,1,1};
+    anim_event_key_t keys[] = {{1,0,3},{4,0,8},{7,0,0}};
+    anim_event_track_t events = {keys,3};
+    anim_event_track_view_t view;
+    uint32_t flags;
+
+    assert(!anim_spline_sample(p,NULL,NULL,0.5f,&out));
+    assert(close_enough(out.x,1.5f) && close_enough(out.y,0.5625f));
+    assert(!anim_spline_sample(p,&cardinal,&cardinal,0.25f,&out));
+    assert(close_enough(out.x,1.15625f));
+    assert(!anim_spline_sample(p,&tcb,&tcb,0.5f,&out));
+    assert(close_enough(out.x,1.75f));
+    assert(!anim_bezier_sample(p,4,0.5f,NULL,0,&out));
+    assert(close_enough(out.y,0.375f));
+    assert(!anim_bezier_sample(p,5,0.5f,temp,5,&out));
+    assert(close_enough(out.x,2) && close_enough(out.y,0.375f));
+    assert(anim_bezier_sample(p,5,0.5f,temp,4,&out) < 0);
+    assert(anim_bezier_sample(p,5,0.5f,p,5,&out) < 0);
+    assert(!anim_bezier_sample(p,5,1,temp,5,&out) && out.x == 4);
+    assert(!anim_event_track_open(&events,&view));
+    assert(!anim_event_flags_at(&view,4,&flags) && flags == 8);
+    assert(!anim_event_flags_at(&view,8,&flags) && !flags);
+    assert(!anim_event_flags_at(&view,2,&flags) && flags == 3);
+    assert(!anim_event_flags_at(&view,0,&flags) && !flags);
+}
+
 int main(void) {
+    test_spline_and_flags();
     const char *matrix_failure = verify_animation_matrices(NULL, 0.00003);
     if(matrix_failure)
         fprintf(stderr, "%s\n", matrix_failure);

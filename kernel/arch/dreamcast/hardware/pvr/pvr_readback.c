@@ -11,12 +11,15 @@
 #include <arch/arch.h>
 #include <dc/asic.h>
 #include <dc/memory.h>
+#include <dc/sq.h>
+#include <dc/video.h>
 #include <kos/cache.h>
 #include <kos/irq.h>
 #include <kos/platform.h>
 #include "pvr_internal.h"
 
 #define RB_REG(addr) (*(volatile uint32_t *)(addr))
+#define RB_STAGING(ptr) (ptr)
 #endif
 
 #define PDSTAP  0xa05f7c00u
@@ -76,13 +79,13 @@ static int release_events(void) {
     return 0;
 }
 
-static int reserve(void) {
+static int reserve(bool capture) {
     irq_disable_scoped();
     if(!pvr_state.valid || closing)
         return refuse(ENODEV);
     if(pvr_state.strip_lines)
         return refuse(ENOTSUP);
-    if(serial == UINT64_MAX)
+    if(!capture && serial == UINT64_MAX)
         return refuse(EOVERFLOW);
     if(pvr_state.readback_busy || claimed || pvr_state.scene_active ||
        pvr_state.ta_busy || pvr_state.render_busy || pvr_flush_borrowed() ||
@@ -100,6 +103,17 @@ static int reserve(void) {
     if((RB_REG(PDST) & 1u) || (RB_REG(PDEN) & 1u) ||
        RB_REG(PDTNRM) || RB_REG(PDTEXT))
         return refuse(EBUSY);
+    if(capture) {
+        /* No pending flip or TA work may recycle the displayed bank.
+           CPU reads and SQ writes need no Holly DMA event claims. */
+        if(pvr_state.render_completed)
+            return refuse(EBUSY);
+        if(!pvr_state.displayed_render_id)
+            return refuse(EAGAIN);
+        pvr_state.readback_busy = true;
+        pvr_status_advance();
+        return 0;
+    }
     for(unsigned i = 0; i < sizeof(events) / sizeof(events[0]); ++i) {
         if(asic_evt_claim(events[i], ASIC_IRQ_DEFAULT, observe, NULL, &claims[i]) < 0) {
             int error = errno;
@@ -111,6 +125,88 @@ static int reserve(void) {
     pvr_state.readback_busy = true;
     pvr_status_advance();
     return 0;
+}
+
+int pvr_framebuffer_capture(const pvr_txr_surface_t *surface,
+                            void *scratch, size_t capacity,
+                            pvr_framebuffer_mode_t mode) {
+    pvr_ptr_t texture;
+    uintptr_t address = (uintptr_t)scratch;
+    if(!thread_context())
+        return refuse(EPERM);
+    if(KOS_PLATFORM_IS_NAOMI)
+        return refuse(ENOTSUP);
+    if(!surface || !scratch || (address & 31u) ||
+       (mode != PVR_FRAMEBUFFER_STAGED && mode != PVR_FRAMEBUFFER_BANDED))
+        return refuse(EINVAL);
+    if(pvr_txr_surface_get_texture_address(surface, &texture) < 0)
+        return -1;
+    if(surface->mipmapped || (surface->layout != PVR_TXR_SURFACE_LINEAR &&
+                               surface->layout != PVR_TXR_SURFACE_STRIDE) ||
+       ((uintptr_t)texture & 31u))
+        return refuse(EINVAL);
+
+    size_t bytes, block;
+    uintptr_t frame;
+    {
+        irq_disable_scoped();
+        if(!pvr_state.valid || !vid_mode)
+            return refuse(ENODEV);
+        if(!((vid_mode->pm == PM_RGB565 && surface->format == PVR_TXR_SURFACE_RGB565) ||
+             (vid_mode->pm == PM_RGB555 && surface->format == PVR_TXR_SURFACE_ARGB1555)))
+            return refuse(ENOTSUP);
+        /* Zero means normal scanout, without the optional PAL scaler. */
+        uint32_t lines = pvr_state.scanout_lines ? pvr_state.scanout_lines :
+                         (uint32_t)vid_mode->height;
+        if(surface->width != (uint32_t)pvr_state.w || surface->height < lines ||
+           (uintptr_t)texture - PVR_RAM_INT_BASE < pvr_state.texture_base)
+            return refuse(EINVAL);
+        bytes = surface->width * lines * 2u;
+        block = mode == PVR_FRAMEBUFFER_BANDED && bytes > 8192 ? 8192 : bytes;
+        if(!bytes || (bytes & 31u))
+            return refuse(EINVAL);
+        if(capacity < block)
+            return refuse(ENOSPC);
+        if((address & ~MEM_AREA_CACHE_MASK) != MEM_AREA_P1_BASE ||
+           !dc_dma_main_ram_contains(address & MEM_AREA_CACHE_MASK, block,
+                                     HW_MEMSIZE, false))
+            return refuse(EFAULT);
+        if(reserve(true) < 0)
+            return -1;
+        frame = PVR_RAM_BASE + pvr_state.frame_buffers[pvr_state.view_target].frame;
+    }
+
+    /* Read the linear 32-bit scanout aperture. Only the separate texture
+       uses the bank-interleaved 64-bit aperture. Keep interrupts enabled. */
+    uint32_t *stage = RB_STAGING(scratch);
+    const volatile uint32_t *src = (const volatile uint32_t *)frame;
+    int result = 0;
+    for(size_t offset = 0; offset < bytes; offset += block) {
+        size_t n = bytes - offset < block ? bytes - offset : block;
+        for(size_t i = 0; i < n / sizeof(*stage); ++i)
+            stage[i] = *src++;
+        /* Limit each mapping to the same 1 MiB span as sq_cpy(). */
+        for(size_t sent = 0; sent < n; ) {
+            size_t burst = n - sent;
+            if(burst > 0x100000u)
+                burst = 0x100000u;
+            uint32_t *sq = sq_lock((uint8_t *)texture + offset + sent);
+            if(!sq) {
+                result = -1;
+                break;
+            }
+            sq_fast_cpy(sq, (uint8_t *)stage + sent, burst / 32u);
+            sq_wait();
+            sq_unlock();
+            sent += burst;
+        }
+        if(result < 0)
+            break;
+    }
+    irq_disable_scoped();
+    pvr_state.readback_busy = false;
+    pvr_status_advance();
+    return result;
 }
 
 static int start(const pvr_txr_surface_t *surface, const pvr_render_ticket_t *writer,
@@ -152,7 +248,7 @@ static int start(const pvr_txr_surface_t *surface, const pvr_render_ticket_t *wr
         if(stage < PVR_RENDER_STAGE_COMPLETE)
             return refuse(EAGAIN);
     }
-    if(reserve() < 0)
+    if(reserve(false) < 0)
         return -1;
 
     /* Entire cache lines are lent. Keep potentially long cache operations

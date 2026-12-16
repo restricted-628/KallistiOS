@@ -6,6 +6,7 @@ include dc/sound/adx_input.h
 include dc/maple/mie.h
 include dc/expansion.h
 include dc/pvr/pvr_texture_heap.h
+include dc/pvr/pvr_readback.h
 include dc/pvr_skin_prepared.h
 include dc/pvr_chunk_skeleton_affine.h
 
@@ -608,6 +609,9 @@ anim_track_sample_quaternion
 anim_euler_to_quaternion
 anim_track_sample_boolean
 anim_event_track_open
+anim_event_flags_at
+anim_spline_sample
+anim_bezier_sample
 anim_transform_sample
 anim_transform_blend
 anim_transform_matrix_build
@@ -634,6 +638,13 @@ anim_light_sample
 anim_playback_sample_light
 anim_morph_targets_sample
 collision_plane_from_points
+collision_point_line_closest
+collision_line_line
+collision_line_plane
+collision_plane_plane
+collision_obb_intersects_capsule
+collision_aabb_intersects_capsule
+collision_hexahedron_intersects_capsule
 collision_point_segment_closest
 collision_segment_closest_points
 collision_point_plane_project
@@ -668,6 +679,9 @@ pvr_geometry_sink_init_memory
 pvr_geometry_sink_init_current
 pvr_geometry_sink_init_buffered
 pvr_geometry_sink_emit
+pvr_fade_start
+pvr_fade_advance
+pvr_fade_emit
 pvr_geometry_vertex_sink_init_memory
 pvr_geometry_vertex_sink_init_current
 pvr_geometry_vertex_sink_init_buffered
@@ -869,6 +883,7 @@ pvr_chunk_environment_map_binding_init
 pvr_chunk_environment_map_binding_begin_strip
 pvr_chunk_environment_map_binding_prepare_vertex
 pvr_chunk_render_policy_binding_init
+pvr_chunk_render_policy_binding_init_intensity
 pvr_chunk_render_policy_binding_begin_strip
 pvr_chunk_render_policy_binding_begin_cached_strip
 pvr_chunk_render_policy_binding_prepare_vertex
@@ -927,6 +942,9 @@ pvr_lighting_prepare
 pvr_lighting_prepare_extended
 pvr_lighting_apply_prepared
 pvr_lighting_apply_extended_prepared
+pvr_intensity_prepare
+pvr_intensity_shade
+pvr_intensity_white
 pvr_material_compile_polygon
 pvr_material_compile_sprite
 pvr_material_compile_two_volume
@@ -964,6 +982,7 @@ pvr_particle_spawn
 pvr_particle_step
 pvr_particle_emit_sprite_instances
 pvr_particle_compile_billboards
+pvr_particle_compile_mesh
 pvr_particle_compile_trail
 pvr_txr_load_dma
 pvr_dma_ready
@@ -1086,6 +1105,7 @@ pvr_txr_surface_upload_rect
 pvr_txr_surface_readback
 pvr_txr_surface_readback_part
 pvr_txr_surface_readback_level
+pvr_framebuffer_capture
 pvr_txr_surface_upload_async
 pvr_txr_surface_upload_part_async
 pvr_txr_surface_upload_level_async

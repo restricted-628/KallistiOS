@@ -19,6 +19,11 @@ static struct pipeline { bool dma_chain_active; } multi;
 static struct {
     bool valid, readback_busy, scene_active, ta_busy, render_busy;
     unsigned strip_lines;
+    int w, view_target;
+    uint32_t texture_base, scanout_lines;
+    bool render_completed;
+    uint64_t displayed_render_id;
+    struct { uint32_t frame; } frame_buffers[2];
     semaphore_t dma_lock;
     struct pipeline *multipass;
 } pvr_state = { .valid = true, .dma_lock = 1 };
@@ -53,9 +58,72 @@ static void dcache_inval_range(uintptr_t base, size_t bytes) {
     assert(pvr_state.readback_busy && base == 0x8c100000 && bytes && !(bytes & 31));
     ++cache_ops;
 }
+enum { PM_RGB555, PM_RGB565 };
+static struct { int pm, height; } display = { PM_RGB565, 80 }, *vid_mode = &display;
+static _Alignas(32) uint32_t framebuffer[8192], staging[4096];
+#define PVR_RAM_BASE ((uintptr_t)framebuffer)
+#define RB_STAGING(ptr) staging
+static unsigned bursts, drained, fail_burst;
+static uint32_t *sq_lock(void *dst) {
+    assert(pvr_state.readback_busy && !held && bursts == drained);
+    if(bursts + 1 == fail_burst) {
+        errno = EBUSY;
+        return NULL;
+    }
+    ++bursts;
+    return dst;
+}
+static void sq_fast_cpy(void *dst, const void *src, size_t lines) {
+    assert(!((uintptr_t)dst & 31u) && !((uintptr_t)src & 31u));
+    memcpy(dst, src, lines * 32);
+}
+static void sq_wait(void) { ++drained; }
+static void sq_unlock(void) { assert(drained == bursts); }
 #include "pvr_readback.c"
 
+static void check_capture(void) {
+    pvr_txr_surface_t surface;
+    void *scratch = (void *)0x8c100000;
+    assert(!pvr_txr_surface_init(&surface, 64, 128, PVR_TXR_SURFACE_RGB565,
+                                 PVR_TXR_SURFACE_STRIDE, false));
+    surface.vram = host_vram + 8192;
+    surface.capacity = surface.byte_size;
+    pvr_state.w = 64;
+    pvr_state.view_target = 1;
+    pvr_state.frame_buffers[1].frame = 16384;
+    pvr_state.texture_base = 8192;
+    for(unsigned i = 0; i < 8192; ++i)
+        framebuffer[i] = 13u * i;
+    memset(surface.vram, 0xaa, surface.byte_size);
+    assert(pvr_framebuffer_capture(&surface, scratch, 8192, PVR_FRAMEBUFFER_BANDED) < 0 &&
+           errno == EAGAIN);
+    pvr_state.displayed_render_id = 1;
+    pvr_state.render_completed = true;
+    assert(pvr_framebuffer_capture(&surface, scratch, 8192, PVR_FRAMEBUFFER_BANDED) < 0 &&
+           errno == EBUSY);
+    pvr_state.render_completed = false;
+    pvr_state.ta_busy = true;
+    assert(pvr_framebuffer_capture(&surface, scratch, 8192, PVR_FRAMEBUFFER_BANDED) < 0 &&
+           errno == EBUSY);
+    pvr_state.ta_busy = false;
+    assert(pvr_framebuffer_capture(&surface, scratch, 8192, PVR_FRAMEBUFFER_STAGED) < 0 &&
+           errno == ENOSPC);
+    assert(!bursts && !pvr_state.readback_busy);
+    fail_burst = 2;
+    assert(pvr_framebuffer_capture(&surface, scratch, 8192, PVR_FRAMEBUFFER_BANDED) < 0 &&
+           errno == EBUSY && !pvr_state.readback_busy);
+    fail_burst = 0;
+    assert(!pvr_framebuffer_capture(&surface, scratch, 8192, PVR_FRAMEBUFFER_BANDED));
+    assert(bursts == 3 && !memcmp(surface.vram, framebuffer + 4096, 10240));
+    assert(((uint8_t *)surface.vram)[10240] == 0xaa);
+    pvr_state.view_target = 0;
+    assert(!pvr_framebuffer_capture(&surface, scratch, 10240, PVR_FRAMEBUFFER_STAGED));
+    assert(bursts == 4 && !memcmp(surface.vram, framebuffer, 10240));
+    assert(!held && !pvr_state.readback_busy && pvr_state.dma_lock);
+}
+
 static void check_readback(void) {
+    check_capture();
     pvr_texture_heap_t heap = {0};
     pvr_texture_heap_slot_t slots[3];
     pvr_texture_handle_t gap, h, other;

@@ -16,6 +16,7 @@ int pvr_lighting_apply_extended_admitted(
     pvr_lighting_output_t *output, size_t output_capacity,
     const pvr_lighting_extended_stream_t *stream,
     const pvr_lighting_extended_context_t *context,
-    pvr_lighting_result_t *result);
+    pvr_lighting_result_t *result,
+    const pvr_intensity_light_t *controls);
 
 #endif /* __PVR_LIGHTING_INTERNAL_H */

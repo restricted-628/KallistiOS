@@ -412,6 +412,19 @@ static int squared_distance(const point_t *first, const point_t *second,
     return 0;
 }
 
+static float contact_scale(float scale) {
+    /* Preserve exact tangencies. An arbitrary common divisor can round
+       the face and the radius in opposite directions. Retain only the
+       binary32 exponent, keeping squared terms in range. */
+    uint32_t bits;
+    memcpy(&bits, &scale, sizeof(bits));
+    bits &= UINT32_C(0x7f800000);
+    memcpy(&scale, &bits, sizeof(scale));
+    if(scale < FLT_MIN)
+        scale = FLT_MIN;
+    return scale;
+}
+
 static int point_distance_within_radii(const point_t *first,
                                        const point_t *second,
                                        float first_radius,
@@ -423,6 +436,7 @@ static int point_distance_within_radii(const point_t *first,
 
     if(scale == 0.0f)
         return 1;
+    scale = contact_scale(scale);
     delta = scaled_subtract(first, second, scale);
     radius = first_radius / scale + second_radius / scale;
     return magnitude_squared(delta) <= radius * radius;
@@ -1278,4 +1292,291 @@ int collision_aabb_from_points(const void *points, size_t point_count,
     bounds.maximum.w = 1.0f;
     memcpy(output, &bounds, sizeof(bounds));
     return 0;
+}
+
+static int separation_result(collision_separation_t *output,
+                             collision_separation_t *result) {
+    float square;
+
+    if(!output) {
+        errno = EINVAL;
+        return -1;
+    }
+    result->first.w = result->second.w = 1.0f;
+    if(!finite_xyz(&result->first) || !finite_xyz(&result->second)) {
+        errno = ERANGE;
+        return -1;
+    }
+    if(squared_distance(&result->first, &result->second, &square) < 0)
+        return -1;
+    result->distance = square == 0 ? 0 : shz_sqrtf(square);
+    *output = *result;
+    return 0;
+}
+
+int collision_point_line_closest(const point_t *point, const collision_line_t *line,
+                                 collision_closest_point_t *output) {
+    collision_closest_point_t result;
+    xyz_t direction;
+
+    if(!finite_xyz(point) || !output) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(ray_direction(line, &direction) < 0)
+        return -1;
+    result.parameter = dot(subtract(point, &line->origin), direction);
+    result.point = ray_point(line, direction, result.parameter);
+    if(squared_distance(point, &result.point, &result.squared_distance) < 0)
+        return -1;
+    *output = result;
+    return 0;
+}
+
+#define PARALLEL_LIMIT (8.0f * FLT_EPSILON)
+
+int collision_line_line(const collision_line_t *first, const collision_line_t *second,
+                        collision_separation_t *output) {
+    collision_separation_t result = {0};
+    xyz_t a, b, n, delta;
+    float denominator;
+
+    if(ray_direction(first, &a) < 0 || ray_direction(second, &b) < 0)
+        return -1;
+    delta = subtract(&second->origin, &first->origin);
+    n = cross(a, b);
+    denominator = magnitude_squared(n);
+    result.parallel = denominator <= PARALLEL_LIMIT * PARALLEL_LIMIT;
+    if(result.parallel) {
+        result.first = first->origin;
+        result.second = ray_point(second, b, -dot(delta, b));
+    }
+    else {
+        result.first = ray_point(first, a, dot(cross(delta, b), n) / denominator);
+        result.second = ray_point(second, b, dot(cross(delta, a), n) / denominator);
+    }
+    return separation_result(output, &result);
+}
+
+int collision_line_plane(const collision_line_t *line, const collision_plane_t *plane,
+                         collision_separation_t *output) {
+    collision_separation_t result = {0};
+    collision_plane_projection_t projection;
+    xyz_t d;
+    float step;
+
+    if(ray_direction(line, &d) < 0 ||
+       collision_point_plane_project(&line->origin, plane, &projection) < 0)
+        return -1;
+    step = dot(d, (xyz_t){ plane->normal.x, plane->normal.y, plane->normal.z });
+    result.parallel = shz_fabsf(step) <= PARALLEL_LIMIT;
+    if(result.parallel) {
+        result.first = line->origin;
+        result.second = projection.point;
+    }
+    else {
+        result.first = ray_point(line, d, -projection.signed_distance / step);
+        result.second = result.first;
+    }
+    return separation_result(output, &result);
+}
+
+int collision_plane_plane(const collision_plane_t *first, const collision_plane_t *second,
+                          collision_separation_t *output) {
+    collision_separation_t result = {0};
+    collision_plane_projection_t a, b;
+    point_t origin = {0};
+    xyz_t u, v, n;
+    float denominator;
+
+    if(collision_point_plane_project(&origin, first, &a) < 0 ||
+       collision_point_plane_project(&a.point, second, &b) < 0)
+        return -1;
+    u = (xyz_t){ first->normal.x, first->normal.y, first->normal.z };
+    v = (xyz_t){ second->normal.x, second->normal.y, second->normal.z };
+    n = cross(u, v);
+    denominator = magnitude_squared(n);
+    result.parallel = denominator <= PARALLEL_LIMIT * PARALLEL_LIMIT;
+    if(result.parallel) {
+        result.first = a.point;
+        result.second = b.point;
+    }
+    else {
+        xyz_t t = cross(n, u);
+        float scale = -b.signed_distance / denominator;
+        result.first = (point_t){ a.point.x + scale * t.x, a.point.y + scale * t.y,
+                                  a.point.z + scale * t.z, 1 };
+        result.second = result.intersection.origin = result.first;
+        if(unit_xyz(n, &n) < 0)
+            return -1;
+        result.intersection.direction = (vector_t){ n.x, n.y, n.z, 0 };
+    }
+    return separation_result(output, &result);
+}
+
+/* In box space the squared distance along the axis is piecewise quadratic.
+   Split at slab crossings so rounded edges are tested without inflating
+   the entire box into a larger cuboid. */
+int collision_obb_intersects_capsule(const collision_obb_t *box,
+                                     const collision_capsule_t *capsule) {
+    float a[3], d[3], e[3], cuts[8] = { 0, 1 };
+    int count = 2;
+    float scale;
+    xyz_t start, end;
+
+    if(!obb_valid(box) || !capsule_valid(capsule)) {
+        errno = EINVAL;
+        return -1;
+    }
+    scale = geometry_scale(shz_fmaxf(shz_fmaxf(point_scale(&box->center),
+                              largest_extent(box)), shz_fmaxf(capsule->radius,
+                              shz_fmaxf(point_scale(&capsule->start),
+                                        point_scale(&capsule->end)))));
+    scale = contact_scale(scale);
+    start = scaled_subtract(&capsule->start, &box->center, scale);
+    end = scaled_subtract(&capsule->end, &box->center, scale);
+    for(int i = 0; i < 3; ++i) {
+        const vector_t *v = box->axes + i;
+        xyz_t axis = {v->x, v->y, v->z};
+        a[i] = dot(start, axis);
+        d[i] = dot(end, axis) - a[i];
+        e[i] = obb_extent(box, i) / scale;
+        if(d[i] == 0)
+            continue;
+        for(int side = -1; side <= 1; side += 2) {
+            float t = (side * e[i] - a[i]) / d[i];
+            int j = count;
+            if(t <= 0 || t >= 1)
+                continue;
+            while(j && cuts[j - 1] > t) {
+                cuts[j] = cuts[j - 1];
+                --j;
+            }
+            cuts[j] = t;
+            ++count;
+        }
+    }
+    for(int k = 1; k < count; ++k) {
+        float lo = cuts[k - 1], hi = cuts[k], mid = (lo + hi) * 0.5f;
+        float slope = 0, curvature = 0, distance = 0;
+        float radius = capsule->radius / scale;
+        for(int i = 0; i < 3; ++i) {
+            float x = a[i] + mid * d[i];
+            if(shz_fabsf(x) > e[i]) {
+                slope += (a[i] - (x < 0 ? -e[i] : e[i])) * d[i];
+                curvature += d[i] * d[i];
+            }
+        }
+        float t = curvature > 0 ? shz_fminf(hi, shz_fmaxf(lo, -slope / curvature)) : mid;
+        for(int i = 0; i < 3; ++i) {
+            float gap = shz_fmaxf(0, shz_fabsf(a[i] + t * d[i]) - e[i]);
+            distance += gap * gap;
+        }
+        if(distance <= radius * radius)
+            return 1;
+    }
+    return 0;
+}
+
+int collision_aabb_intersects_capsule(const collision_aabb_t *box,
+                                      const collision_capsule_t *capsule) {
+    collision_obb_t oriented;
+    if(!aabb_valid(box)) {
+        errno = EINVAL;
+        return -1;
+    }
+    oriented = aabb_as_obb(box);
+    return collision_obb_intersects_capsule(&oriented, capsule);
+}
+
+/* Validate all faces before returning a hit. For each supporting plane the
+   opposite four vertices must lie strictly on the inside. */
+int collision_hexahedron_intersects_capsule(const collision_hexahedron_t *box,
+                                            const collision_capsule_t *capsule) {
+    static const unsigned char faces[6][4] = {
+        {0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1},
+        {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}
+    };
+    const point_t *p;
+    float enter = 0, leave = 1;
+    int hit = 0;
+
+    if(!box || !capsule_valid(capsule)) {
+        errno = EINVAL;
+        return -1;
+    }
+    p = box->corners;
+    for(int i = 0; i < 8; ++i) {
+        if(!finite_xyz(p + i)) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+    for(int i = 0; i < 6; ++i) {
+        const unsigned char *f = faces[i];
+        const point_t *base = p + f[0];
+        xyz_t u = subtract(p + f[1], base), v = subtract(p + f[2], base), n;
+        float a, b, sign, tolerance;
+        if(unit_xyz(cross(u, v), &n) < 0)
+            return -1;
+        tolerance = 32 * FLT_EPSILON * shz_sqrtf(magnitude_squared(v));
+        if(!isfinite(tolerance) ||
+           shz_fabsf(dot(n, subtract(p + f[3], base))) > tolerance)
+            goto invalid;
+        sign = dot(n, subtract(p + faces[i ^ 1][0], base)) > 0 ? -1 : 1;
+        for(int j = 0; j < 4; ++j) {
+            xyz_t edge = subtract(p + f[(j + 1) % 4], p + f[j]);
+            xyz_t next = subtract(p + f[(j + 2) % 4], p + f[j]);
+            xyz_t opposite = subtract(p + faces[i ^ 1][j], base);
+            if(!(dot(n, cross(edge, next)) > 0) || !(sign * dot(n, opposite) < 0))
+                goto invalid;
+        }
+
+        /* Clip the center segment against the solid for interior crossings. */
+        a = sign * dot(n, subtract(&capsule->start, base));
+        b = sign * dot(n, subtract(&capsule->end, base));
+        if(!isfinite(a) || !isfinite(b) || !isfinite(a - b)) {
+            errno = ERANGE;
+            return -1;
+        }
+        if(a > 0 && b > 0)
+            enter = 2;
+        else if(a > 0)
+            enter = shz_fmaxf(enter, a / (a - b));
+        else if(b > 0)
+            leave = shz_fminf(leave, a / (a - b));
+
+        /* Otherwise a closest pair involves a segment endpoint or a box
+           edge. Parallel face contact is covered by these same cases. */
+        for(int j = 0; j < 2 && !hit; ++j) {
+            const point_t *end = j ? &capsule->end : &capsule->start;
+            if(shz_fabsf(j ? b : a) > capsule->radius)
+                continue;
+            hit = 1;
+            for(int k = 0; k < 4; ++k) {
+                const point_t *q = p + f[k];
+                xyz_t edge = subtract(p + f[(k + 1) % 4], q);
+                if(dot(cross(edge, subtract(end, q)), n) < 0) {
+                    hit = 0;
+                    break;
+                }
+            }
+        }
+    }
+    if(hit || enter <= leave)
+        return 1;
+    for(int i = 0; i < 8; ++i) {
+        for(int bit = 1; bit <= 4; bit *= 2) {
+            if(i & bit)
+                continue;
+            collision_capsule_t edge = {p[i], p[i | bit], 0};
+            hit = collision_capsule_intersects_capsule(capsule, &edge);
+            if(hit)
+                return hit;
+        }
+    }
+    return 0;
+invalid:
+    errno = EDOM;
+    return -1;
 }

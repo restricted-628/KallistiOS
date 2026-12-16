@@ -157,6 +157,7 @@ typedef struct pvr_chunk_render_policy_binding {
     pvr_chunk_render_prepare_vertex_t prepare_vertex;
     void *begin_strip_data;
     void *prepare_vertex_data;
+    const pvr_intensity_pass_t *intensity;
 } pvr_chunk_render_policy_binding_t;
 
 /** \brief Resolve one model identifier's global palette-bank selector.
@@ -393,6 +394,18 @@ int pvr_chunk_environment_map_binding_prepare_vertex(
 int pvr_chunk_render_policy_binding_init(
     pvr_chunk_render_policy_binding_t *binding,
     const pvr_chunk_render_policy_config_t *config);
+
+/** \brief Bind a prepared intensity pass to immediate and cached draws.
+    Use a lit policy. The immutable pass replaces config->lighting and must
+    outlive the binding. Material and strip overrides still apply. Environment
+    strips use view normals and the pass's U/V ratios about the map center.
+    The begin-strip callback binds a modulated texture and enables additive
+    offset color for specular. A neutral texture can use pvr_intensity_white
+    uploaded to an 8x8 RGB565 surface with pvr_txr_surface_upload(). */
+int pvr_chunk_render_policy_binding_init_intensity(
+    pvr_chunk_render_policy_binding_t *binding,
+    const pvr_chunk_render_policy_config_t *config,
+    const pvr_intensity_pass_t *pass);
 
 /** \brief Forward strip setup to a render policy's material callback. */
 int pvr_chunk_render_policy_binding_begin_strip(

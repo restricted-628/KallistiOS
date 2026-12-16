@@ -585,7 +585,8 @@ static int lighting_apply_extended(
         pvr_lighting_output_t *output, size_t output_capacity,
         const pvr_lighting_extended_stream_t *stream,
         const pvr_lighting_extended_context_t *context,
-        pvr_lighting_result_t *result, int admit_context, int prepared) {
+        pvr_lighting_result_t *result, int admit_context, int prepared,
+        const pvr_intensity_light_t *controls) {
     pvr_lighting_result_t progress = { 0 };
     uintptr_t input_start;
     uintptr_t output_start;
@@ -709,7 +710,10 @@ static int lighting_apply_extended(
             float attenuation = 1.0f;
             float lambert;
             float diffuse_scale;
+            const pvr_intensity_light_t *gain = controls ? controls + light_index : NULL;
 
+            if(gain && !gain->diffuse && !gain->specular)
+                continue;
             if(light->kind == PVR_LIGHT_DIRECTIONAL) {
                 direction_x = light->source.direction.x;
                 direction_y = light->source.direction.y;
@@ -744,6 +748,9 @@ static int lighting_apply_extended(
                     if(!isfinite(denominator) || denominator <= FLT_MIN)
                         continue;
                     attenuation = 1.0f / denominator;
+                    if(gain && gain->fade_start > 0 && distance > gain->fade_start)
+                        attenuation *= (light->range - distance) /
+                                       (light->range - gain->fade_start);
                 }
 
                 direction_x *= reciprocal_length;
@@ -757,6 +764,8 @@ static int lighting_apply_extended(
             lambert = saturate(lambert);
 
             diffuse_scale = lambert * light->intensity * attenuation;
+            if(gain)
+                diffuse_scale *= gain->diffuse;
             if(!isfinite(diffuse_scale) ||
                add_checked(&diffuse[0], diffuse_scale * light->color.x) < 0 ||
                add_checked(&diffuse[1], diffuse_scale * light->color.y) < 0 ||
@@ -792,8 +801,11 @@ static int lighting_apply_extended(
                            Accumulate first; normal color packing saturates
                            the final result, not each light's contribution. */
                         specular_scale = shz_powf(saturate(normal_half),
+                            gain && gain->exponent ? gain->exponent :
                             context->specular_exponent) * light->intensity *
                             attenuation * sample->specular_intensity;
+                        if(gain)
+                            specular_scale *= gain->specular;
                         if(!isfinite(specular_scale) ||
                            add_checked(&specular[0], specular_scale *
                                light->color.x * sample->specular[0]) < 0 ||
@@ -834,16 +846,17 @@ int pvr_lighting_apply_extended(
         const pvr_lighting_extended_context_t *context,
         pvr_lighting_result_t *result) {
     return lighting_apply_extended(output, output_capacity, stream, context,
-                                   result, 1, 0);
+                                   result, 1, 0, NULL);
 }
 
 int pvr_lighting_apply_extended_admitted(
         pvr_lighting_output_t *output, size_t output_capacity,
         const pvr_lighting_extended_stream_t *stream,
         const pvr_lighting_extended_context_t *context,
-        pvr_lighting_result_t *result) {
+        pvr_lighting_result_t *result,
+        const pvr_intensity_light_t *controls) {
     return lighting_apply_extended(output, output_capacity, stream, context,
-                                   result, 0, 0);
+                                   result, 0, controls != NULL, controls);
 }
 
 /* Preparation owns a snapshot, not a borrowed mutable context. Check all
@@ -948,5 +961,73 @@ int pvr_lighting_apply_extended_prepared(
         const pvr_lighting_extended_prepared_t *prepared,
         pvr_lighting_result_t *result) {
     return lighting_apply_extended(output, output_capacity, stream,
-                          prepared ? &prepared->context : NULL, result, 0, 1);
+                          prepared ? &prepared->context : NULL, result, 0, 1, NULL);
+}
+
+const uint16_t pvr_intensity_white[64] __attribute__((aligned(32))) = {
+    [0 ... 63] = 0xffff
+};
+
+int pvr_intensity_prepare(pvr_intensity_pass_t *pass,
+                          const pvr_lighting_extended_context_t *context,
+                          const pvr_intensity_light_t *controls,
+                          float environment_u, float environment_v) {
+    pvr_intensity_pass_t next = {0};
+
+    if(!pass || !controls || !context || !context->light_count ||
+       context->light_count > 8 || !extended_context_valid(context) ||
+       !isfinite(environment_u) || !isfinite(environment_v)) {
+        errno = EINVAL;
+        return -1;
+    }
+    for(size_t i = 0; i < context->light_count; ++i) {
+        const pvr_intensity_light_t *c = controls + i;
+        if(!finite3(c->diffuse, c->specular, c->exponent) ||
+           c->diffuse < 0 || c->specular < 0 ||
+           (c->exponent != 0 && (c->exponent < 1 || c->exponent > 128)) ||
+           !isfinite(c->fade_start) || c->fade_start < 0 ||
+           (c->fade_start > 0 && (context->lights[i].kind != PVR_LIGHT_POINT ||
+                                   c->fade_start >= context->lights[i].range))) {
+            errno = EINVAL;
+            return -1;
+        }
+        next.controls[i] = *c;
+    }
+    prepare_lights(next.lights, context->lights, context->light_count);
+    next.context = *context;
+    next.context.lights = NULL;
+    next.environment_u = environment_u;
+    next.environment_v = environment_v;
+    *pass = next;
+    return 0;
+}
+
+int pvr_intensity_shade(const pvr_intensity_pass_t *pass,
+                        const pvr_lighting_extended_sample_t *sample,
+                        pvr_lighting_output_t *colors, float uv[2]) {
+    pvr_lighting_extended_context_t context;
+    pvr_lighting_extended_stream_t stream = { sample, 1, sizeof(*sample) };
+    pvr_lighting_output_t result;
+    float u, v;
+
+    if(!pass || !sample || !colors || !uv || !pass->context.light_count ||
+       pass->context.light_count > 8) {
+        errno = EINVAL;
+        return -1;
+    }
+    context = pass->context;
+    context.lights = pass->lights;
+    if(lighting_apply_extended(&result, 1, &stream, &context, NULL, 0, 1,
+                               pass->controls) < 0)
+        return -1;
+    u = 0.5f + 0.5f * pass->environment_u * sample->normal.x;
+    v = 0.5f - 0.5f * pass->environment_v * sample->normal.y;
+    if(!isfinite(u) || !isfinite(v)) {
+        errno = ERANGE;
+        return -1;
+    }
+    *colors = result;
+    uv[0] = u;
+    uv[1] = v;
+    return 0;
 }

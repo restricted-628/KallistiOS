@@ -954,7 +954,7 @@ static int model_emit(
                         goto fail;
                     }
                 }
-                if(pvr_geometry_sink_emit(sink, workspace,
+                if(pvr_chunk_emit_projected(sink, workspace,
                                           strip.vertex_count) < 0)
                     goto fail;
 
@@ -1156,7 +1156,7 @@ static void independent_triangle(const pvr_vertex_t *strip,
 static int prepare_clipped_triangle(
     pvr_vertex_t triangle[3], pvr_vertex_t *clip_workspace,
     const pvr_frustum_t *frustum, pvr_chunk_clip_policy_t policy,
-    const pvr_vertex_t **output, size_t *output_count) {
+    pvr_vertex_t **output, size_t *output_count) {
     pvr_frustum_classification_t classification;
 
     *output = NULL;
@@ -1288,7 +1288,7 @@ static int model_emit_clipped(
                     triangle_index + 2u < strip.vertex_count;
                     ++triangle_index) {
                     alignas(32) pvr_vertex_t triangle[3];
-                    const pvr_vertex_t *output;
+                    pvr_vertex_t *output;
                     size_t emitted;
 
                     independent_triangle(workspace, triangle_index,
@@ -1307,7 +1307,7 @@ static int model_emit_clipped(
                             goto fail;
                         }
                     }
-                    if(pvr_geometry_sink_emit(sink, output, emitted) < 0)
+                    if(pvr_chunk_emit_projected(sink, output, emitted) < 0)
                         goto fail;
                     strip_started = 1;
                     progress.emitted_vertices += emitted;

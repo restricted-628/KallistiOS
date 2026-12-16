@@ -726,3 +726,86 @@ int pvr_particle_compile_trail(
         *result = progress;
     return 0;
 }
+
+int pvr_particle_compile_mesh(
+        pvr_vertex_t *output, size_t output_capacity,
+        const pvr_particle_mesh_t *mesh, pvr_particle_t *workspace, size_t capacity,
+        const pvr_particle_billboard_desc_t *description,
+        pvr_particle_emit_result_t *result) {
+    const pvr_chunk_model_plan_t *plan;
+    const matrix_t *m;
+    pvr_particle_stream_t stream;
+    size_t count = 0, bytes;
+
+    if(result)
+        *result = (pvr_particle_emit_result_t){0};
+    if(!mesh || !mesh->plan || !description || !active_particle_valid(&mesh->seed)) {
+        errno = EINVAL;
+        return -1;
+    }
+    plan = mesh->plan;
+    m = mesh->object_to_world;
+    if(m && (!matrix_valid(m) || (*m)[0][3] || (*m)[1][3] ||
+             (*m)[2][3] || (*m)[3][3] != 1.0f)) {
+        errno = EINVAL;
+        return -1;
+    }
+    stream = (pvr_particle_stream_t){workspace, plan->view.info.vertex_entries,
+                                      sizeof(*workspace)};
+    if(stream.particle_count > capacity) {
+        errno = ENOSPC;
+        return -1;
+    }
+    if(stream_range(&stream, &bytes) < 0)
+        return -1;
+    if(output_range_valid(output, output_capacity, sizeof(*output),
+                          mesh->seed.flags & PVR_PARTICLE_HIDDEN ? 0 : 6 * stream.particle_count,
+                          32, (uintptr_t)workspace, bytes) < 0)
+        return -1;
+
+    for(unsigned page = 0; page < PVR_CHUNK_VERTEX_INDEX_PAGE_COUNT; ++page) {
+        unsigned slot = plan->vertex_page_slots[page];
+        if(!slot)
+            continue;
+        if(!plan->vertex_index || slot > plan->vertex_index_count /
+                                       PVR_CHUNK_VERTEX_INDEX_PAGE_SIZE) {
+            errno = EINVAL;
+            return -1;
+        }
+        size_t base = (slot - 1) * PVR_CHUNK_VERTEX_INDEX_PAGE_SIZE;
+        for(unsigned j = 0; j < PVR_CHUNK_VERTEX_INDEX_PAGE_SIZE; ++j) {
+            pvr_chunk_vertex_attributes_t source;
+            pvr_deform_vertex_t pose;
+            uint16_t index = page * PVR_CHUNK_VERTEX_INDEX_PAGE_SIZE + j;
+
+            if(!plan->vertex_index[base + j].type)
+                continue;
+            if(count >= stream.particle_count) {
+                errno = EINVAL;
+                return -1;
+            }
+            if(pvr_chunk_model_plan_vertex_attributes_get(plan, index, &source) < 0)
+                return -1;
+            pose = (pvr_deform_vertex_t){source.position, source.normal};
+            if(mesh->resolve && mesh->resolve(index, &pose, mesh->data) < 0)
+                return -1;
+            point_t pos = pose.position;
+            if(m) {
+                shz_vec3_t world = shz_vec4_dot3(
+                    shz_vec4_init(pos.x, pos.y, pos.z, 1),
+                    shz_vec4_init((*m)[0][0], (*m)[1][0], (*m)[2][0], (*m)[3][0]),
+                    shz_vec4_init((*m)[0][1], (*m)[1][1], (*m)[2][1], (*m)[3][1]),
+                    shz_vec4_init((*m)[0][2], (*m)[1][2], (*m)[2][2], (*m)[3][2]));
+                pos = (point_t){world.x, world.y, world.z, 1};
+            }
+            workspace[count] = mesh->seed;
+            workspace[count++].position = pos;
+        }
+    }
+    if(count != stream.particle_count) {
+        errno = EINVAL;
+        return -1;
+    }
+    return pvr_particle_compile_billboards(output, output_capacity, &stream,
+                                           description, result);
+}

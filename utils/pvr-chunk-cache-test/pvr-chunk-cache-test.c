@@ -321,6 +321,7 @@ static void test_admitted_draw(const pvr_chunk_model_cache_t *cache) {
     matrix[0][0] = 2.0f;
     matrix[3][0] = 3.0f;
     matrix[0][3] = 0.25f;
+    const pvr_screen_uv_t map = {2, -1, 1, 0};
     for(unsigned mask = 0; mask < 8; ++mask) {
         pvr_chunk_cache_begin_strip_t begin = mask & 1 ? begin_strip : NULL;
         pvr_chunk_cache_resolve_vertex_t resolve = mask & 2 ? resolve_vertex : NULL;
@@ -329,11 +330,17 @@ static void test_admitted_draw(const pvr_chunk_model_cache_t *cache) {
         expected_callbacks.fail_index = UINT16_MAX;
         callbacks = expected_callbacks;
         assert(pvr_geometry_sink_init_memory(&sink, checked, 3) == 0);
+        sink.screen_uv = mask == 7 ? &map : NULL;
         assert(pvr_chunk_model_cache_emit(cache, &matrix, &sink, workspace, 3,
             begin, resolve, prepare, &expected_callbacks, &expected) == 0);
         assert(pvr_geometry_sink_init_memory(&sink, admitted, 3) == 0);
+        sink.screen_uv = mask == 7 ? &map : NULL;
         assert(pvr_chunk_model_cache_draw_emit(&draw, &matrix, &sink, workspace, 3,
             NULL, begin, resolve, prepare, &callbacks, &result) == 0);
+        if(mask == 7) {
+            assert(checked[0].u == checked[0].x * 2 + 1);
+            assert(checked[0].v == -checked[0].y);
+        }
         assert(!memcmp(checked, admitted, sizeof(checked)));
         assert(!memcmp(&expected, &result, sizeof(result)));
         assert(!memcmp(&expected_callbacks, &callbacks, sizeof(callbacks)));

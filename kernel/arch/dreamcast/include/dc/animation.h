@@ -402,6 +402,33 @@ int anim_track_sample_boolean(const anim_track_view_t *track, float time,
 int anim_event_track_open(const anim_event_track_t *track,
                           anim_event_track_view_t *output);
 
+/** \brief Current flags for one node at a resolved clip time.
+    Give each node its own validated event track. Values replace the
+    complete bitmask. Before the first key the mask is zero. This query
+    is independent of the direction of playback and consumes no events. */
+int anim_event_flags_at(const anim_event_track_view_t *node, float time,
+                        uint32_t *flags);
+
+/** \brief Uniform Kochanek-Bartels controls at a spline knot. */
+typedef struct anim_spline_knot {
+    float tension, continuity, bias;
+} anim_spline_knot_t;
+
+/** \brief Sample XYZW between controls 1 and 2 of a four-point curve.
+    Supply outgoing and incoming controls for Kochanek-Bartels. A NULL
+    knot means all zero (uniform Overhauser / Catmull-Rom). Equal tension
+    and zero continuity and bias give Cardinal. Normalized t is in [0,1].
+    For scalar data use X and clear the other components. */
+int anim_spline_sample(const vector_t points[4], const anim_spline_knot_t *from,
+                       const anim_spline_knot_t *to, float t, vector_t *output);
+
+/** \brief Sample a Bezier curve of any degree at normalized t in [0,1].
+    Up to four control points (including cubic) require no scratch. For
+    larger curves supply count disjoint workspace vectors. Cost is quadratic.
+    Input and output may alias. Errors leave the output unchanged. */
+int anim_bezier_sample(const vector_t *points, size_t count, float t,
+                       vector_t *workspace, size_t capacity, vector_t *output);
+
 /** \brief Sample the available tracks of one object.
 
     Missing channels retain their fallback values. Translation and scale tracks

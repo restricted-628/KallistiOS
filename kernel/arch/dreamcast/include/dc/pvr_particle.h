@@ -23,6 +23,8 @@ __BEGIN_DECLS
 #include <stdint.h>
 
 #include <dc/pvr_sprite_geometry.h>
+#include <dc/pvr_chunk_model.h>
+#include <dc/pvr_deform.h>
 
 /** \defgroup pvr_particle Particle geometry
     \brief                     Caller-owned simulation and PVR emission
@@ -172,6 +174,30 @@ int pvr_particle_emit_sprite_instances(
 int pvr_particle_compile_billboards(
     pvr_vertex_t *output, size_t output_capacity,
     const pvr_particle_stream_t *stream,
+    const pvr_particle_billboard_desc_t *description,
+    pvr_particle_emit_result_t *result);
+
+/** \brief One particle per distinct Compact source vertex in index order.
+    The plan must be prepared and immutable. A resolver compatible with
+    pvr_chunk_cache_resolve_vertex_t may supply the current skin or morph
+    pose. A non-NULL affine object_to_world transforms that pose before
+    billboard expansion. Use the current hierarchy node matrix for motion.
+    The seed supplies color, rotation, scale and flip flags. Set its active
+    flag and a positive lifetime. Workspace needs view.info.vertex_entries
+    slots and may change on failure. Keep all input, scratch and output
+    ranges disjoint. The resolver is called once per source, never per UV. */
+typedef struct pvr_particle_mesh {
+    const pvr_chunk_model_plan_t *plan;
+    const matrix_t *object_to_world;
+    int (*resolve)(uint16_t index, pvr_deform_vertex_t *vertex, void *data);
+    void *data;
+    pvr_particle_t seed;
+} pvr_particle_mesh_t;
+
+/** \brief Compile a posed mesh using the ordinary billboard output contract. */
+int pvr_particle_compile_mesh(
+    pvr_vertex_t *output, size_t output_capacity,
+    const pvr_particle_mesh_t *mesh, pvr_particle_t *workspace, size_t capacity,
     const pvr_particle_billboard_desc_t *description,
     pvr_particle_emit_result_t *result);
 

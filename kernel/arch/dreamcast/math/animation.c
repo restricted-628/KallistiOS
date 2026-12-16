@@ -2259,3 +2259,123 @@ int anim_morph_targets_sample(const anim_morph_target_tracks_t *tracks,
     }
     return 0;
 }
+
+int anim_event_flags_at(const anim_event_track_view_t *node, float time,
+                        uint32_t *flags) {
+    size_t lo = 0, hi;
+    if(!node || !node->track.events || !node->track.event_count ||
+       !flags || !isfinite(time)) {
+        errno = EINVAL;
+        return -1;
+    }
+    hi = node->track.event_count;
+    while(lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if(node->track.events[mid].time <= time)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    *flags = lo ? node->track.events[lo - 1].value : 0;
+    return 0;
+}
+
+static int spline_weights(const anim_spline_knot_t *knot, float side,
+                          float weights[2]) {
+    if(!knot) {
+        weights[0] = weights[1] = 0.5f;
+        return 0;
+    }
+    if(!finite4(knot->tension, knot->continuity, knot->bias, 0)) {
+        errno = EDOM;
+        return -1;
+    }
+    float scale = 0.5f * (1 - knot->tension);
+    weights[0] = scale * (1 + side * knot->continuity) * (1 + knot->bias);
+    weights[1] = scale * (1 - side * knot->continuity) * (1 - knot->bias);
+    return 0;
+}
+
+int anim_spline_sample(const vector_t points[4], const anim_spline_knot_t *from,
+                       const anim_spline_knot_t *to, float t, vector_t *output) {
+    float a[2], b[2], p[4][4], value[4];
+
+    if(!points || !output || !isfinite(t) || t < 0 || t > 1) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(spline_weights(from, 1, a) < 0 || spline_weights(to, -1, b) < 0)
+        return -1;
+    for(int i = 0; i < 4; ++i) {
+        if(!finite4(points[i].x, points[i].y, points[i].z, points[i].w)) {
+            errno = EDOM;
+            return -1;
+        }
+        memcpy(p[i], points + i, sizeof(p[i]));
+    }
+    if(t == 0 || t == 1) {
+        *output = points[t == 0 ? 1 : 2];
+        return 0;
+    }
+    for(int i = 0; i < 4; ++i) {
+        float delta = p[2][i] - p[1][i];
+        float out = a[0] * (p[1][i] - p[0][i]) + a[1] * delta;
+        float in = b[0] * delta + b[1] * (p[3][i] - p[2][i]);
+        if(hermite_component(p[1][i], p[2][i], out, in, 1, t, value + i) < 0)
+            return -1;
+    }
+    *output = (vector_t){value[0],value[1],value[2],value[3]};
+    return 0;
+}
+
+int anim_bezier_sample(const vector_t *points, size_t count, float t,
+                       vector_t *workspace, size_t capacity, vector_t *output) {
+    vector_t local[4];
+    uintptr_t src = (uintptr_t)points, dst = (uintptr_t)workspace;
+    uintptr_t out = (uintptr_t)output;
+    size_t bytes;
+
+    if(!output || !points || !count || !isfinite(t) || t < 0 || t > 1 ||
+       count > (UINTPTR_MAX - src) / sizeof(*points)) {
+        errno = EINVAL;
+        return -1;
+    }
+    bytes = count * sizeof(*points);
+    if(count <= 4)
+        workspace = local;
+    else if(!workspace || capacity < count) {
+        errno = ENOSPC;
+        return -1;
+    }
+    else if(bytes > UINTPTR_MAX - dst || sizeof(*output) > UINTPTR_MAX - out ||
+            (src < dst + bytes && dst < src + bytes) ||
+            (out < dst + bytes && dst < out + sizeof(*output))) {
+        errno = EINVAL;
+        return -1;
+    }
+    for(size_t i = 0; i < count; ++i) {
+        if(!finite4(points[i].x, points[i].y, points[i].z, points[i].w)) {
+            errno = EDOM;
+            return -1;
+        }
+    }
+    if(t == 0 || t == 1) {
+        *output = points[t == 0 ? 0 : count - 1];
+        return 0;
+    }
+    memcpy(workspace, points, bytes);
+    for(size_t n = count; n > 1; --n) {
+        for(size_t i = 0; i + 1 < n; ++i) {
+            vector_t a = workspace[i], b = workspace[i + 1];
+            shz_vec4_t v = shz_vec4_lerp(shz_vec4_init(a.x, a.y, a.z, a.w),
+                                         shz_vec4_init(b.x, b.y, b.z, b.w), t);
+            if(!finite4(v.x, v.y, v.z, v.w)) {
+                errno = ERANGE;
+                return -1;
+            }
+            workspace[i] = (vector_t){v.x,v.y,v.z,v.w};
+        }
+    }
+    *output = workspace[0];
+    return 0;
+}

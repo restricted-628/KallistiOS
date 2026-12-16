@@ -8,6 +8,14 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-15 — Compact graphics and animation
+
+- Add per-node flag queries, spline and Bézier sampling, line and plane
+  queries, and capsule tests for boxes and convex hexahedra.
+- Add projected UVs, intensity lighting, mesh particles, fades and staged
+  or banded framebuffer capture. Rebuild callers of `pvr_geometry_sink_t`
+  and `pvr_chunk_render_policy_binding_t` because both structures grew.
+
 ## 2026-12-15 — SH4ZAM math refresh
 
 - Update SH4ZAM from `a17a33e8` to `865d9dd4`. Rebuild inline consumers.

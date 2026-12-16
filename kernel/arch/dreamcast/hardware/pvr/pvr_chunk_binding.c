@@ -1152,6 +1152,38 @@ int pvr_chunk_render_policy_binding_init(
     return 0;
 }
 
+int pvr_chunk_render_policy_binding_init_intensity(
+        pvr_chunk_render_policy_binding_t *binding,
+        const pvr_chunk_render_policy_config_t *config,
+        const pvr_intensity_pass_t *pass) {
+    if(!config || !render_policy_lit(config->policy) || !pass ||
+       !pass->context.light_count || pass->context.light_count > 8) {
+        errno = EINVAL;
+        return -1;
+    }
+    pvr_lighting_extended_context_t context = pass->context;
+    pvr_chunk_render_policy_config_t local = *config;
+    context.lights = pass->lights;
+    local.lighting = &context;
+    if(pvr_chunk_render_policy_binding_init(binding, &local) < 0)
+        return -1;
+    binding->intensity = pass;
+    return 0;
+}
+
+static int intensity_environment(const pvr_intensity_pass_t *pass,
+                                 pvr_vertex_t *vertex) {
+    if(pass) {
+        vertex->u = 0.5f + (vertex->u - 0.5f) * pass->environment_u;
+        vertex->v = 0.5f + (vertex->v - 0.5f) * pass->environment_v;
+        if(!isfinite(vertex->u) || !isfinite(vertex->v)) {
+            errno = ERANGE;
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int pvr_chunk_render_policy_binding_begin_strip(
         const pvr_chunk_render_state_t *state,
         const pvr_chunk_strip_view_t *strip, void *data) {
@@ -1249,7 +1281,8 @@ static int lit_vertex_apply_common(
     stream.sample_count = 1;
     stream.stride = sizeof(sample);
     if(pvr_lighting_apply_extended_admitted(
-           &output, 1, &stream, &context, NULL) < 0)
+           &output, 1, &stream, &context, NULL,
+           binding->intensity ? binding->intensity->controls : NULL) < 0)
         return -1;
     vertex->argb = output.argb;
     vertex->oargb = output.oargb;
@@ -1315,7 +1348,8 @@ int pvr_chunk_render_policy_binding_prepare_vertex(
         if(binding->features & PVR_CHUNK_RENDER_POLICY_ENVIRONMENT_MAP) {
             if(environment_map_apply(&binding->view_normal_matrix,
                                      vertex_attributes, strip_attributes,
-                                     vertex) < 0)
+                                     vertex) < 0 ||
+               intensity_environment(binding->intensity, vertex) < 0)
                 return -1;
         }
         else if(!binding->prepare_vertex) {
@@ -1392,7 +1426,8 @@ int pvr_chunk_render_policy_binding_prepare_cached_vertex(
             return -1;
         }
         if(environment_map_normal_apply(&binding->view_normal_matrix,
-                                        &deformation->normal, vertex) < 0)
+                                        &deformation->normal, vertex) < 0 ||
+           intensity_environment(binding->intensity, vertex) < 0)
             return -1;
     }
 

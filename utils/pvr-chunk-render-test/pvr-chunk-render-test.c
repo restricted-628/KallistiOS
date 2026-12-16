@@ -370,6 +370,8 @@ static void test_clipped_emit(void) {
     memset(&callback, 0, sizeof(callback));
     assert(pvr_geometry_sink_init_memory(
         &sink, output, PVR_FRUSTUM_CLIP_MAX_VERTICES) == 0);
+    const pvr_screen_uv_t map = { 3, -2, 1, 0.5f };
+    sink.screen_uv = &map;
     assert(pvr_chunk_model_emit_clipped(
                &view, &frustum, PVR_CHUNK_CLIP_SPLIT, &sink,
                workspace, 3, clip_workspace,
@@ -380,6 +382,11 @@ static void test_clipped_emit(void) {
     assert(callback.begins == 1 && callback.prepares == 3);
     for(i = 0; i < sink.emitted_vertices; ++i)
         assert(output[i].x >= -0.50001f && output[i].x <= 0.50001f);
+
+    for(i = 0; i < sink.emitted_vertices; ++i) {
+        assert(close_enough(output[i].u, output[i].x * 3 + 1));
+        assert(close_enough(output[i].v, output[i].y * -2 + 0.5f));
+    }
 
     memset(&callback, 0, sizeof(callback));
     callback.desired_list = PVR_LIST_OP_POLY;

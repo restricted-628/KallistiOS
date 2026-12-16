@@ -42,5 +42,30 @@ int pvr_texture_heap_readback_begin(pvr_texture_heap_t *heap,
     nothing. Resume polling the original ID. No implicit DMA abort. */
 int pvr_readback_poll(pvr_readback_id_t id);
 
+/** \brief How much main RAM to use for a displayed-frame copy. */
+typedef enum pvr_framebuffer_mode {
+    PVR_FRAMEBUFFER_STAGED, /**< Read the whole frame before uploading. */
+    PVR_FRAMEBUFFER_BANDED  /**< Reuse up to 8192 bytes between SQ bursts. */
+} pvr_framebuffer_mode_t;
+
+/** \brief Copy the displayed Dreamcast frame into a separate texture.
+
+    Call between scenes after DISPLAYED, from one thread with interrupts
+    enabled. Pass an idle, exclusive, non-mipmapped linear or X32-stride
+    surface in texture RAM matching the display width and pixel packing
+    (RGB565 or RGB555 as ARGB1555 with texture alpha ignored). Use a height
+    covering the scanout lines. Extra rows stay untouched. Configure the
+    shared stride separately and restrict UVs to the copied area.
+
+    Supply 32-byte aligned P1 scratch disjoint from the descriptor, of size
+    width * scanout_lines * 2, or min(that, 8192) for BANDED. Serialize raw
+    VRAM access, mode changes, shutdown and device transfers as for readback.
+    Both modes are synchronous. Returns 0 on success or -1 with errno, e.g.
+    EAGAIN before first presentation or EBUSY during rendering or a pending
+    flip. Discard the output after an SQ error. No background work survives. */
+int pvr_framebuffer_capture(const pvr_txr_surface_t *surface,
+                            void *scratch, size_t capacity,
+                            pvr_framebuffer_mode_t mode);
+
 __END_DECLS
 #endif
