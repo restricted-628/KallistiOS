@@ -8,6 +8,15 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-16 — Upstream KOS through 59e69be3
+
+- Send queued TCP data when an advancing ACK frees window space. Use the
+  dedicated Maple detection frame so device polling can run in the same frame.
+- Unlink VBlank handlers before freeing them at shutdown. Keep the fork's
+  integer handles, callback ordering, deferred removal and ASIC claim checks.
+- Exercise last-in, last-out read locks. Link examples with either ports layout
+  and use the existing six-triangle default in Bruce's Balls.
+
 ## 2026-12-15 — Compact graphics and animation
 
 - Add per-node flag queries, spline and Bézier sampling, line and plane

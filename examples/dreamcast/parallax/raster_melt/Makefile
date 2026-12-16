@@ -12,8 +12,12 @@ clean: rm-elf
 rm-elf:
 	-rm -f $(TARGET) romdisk.*
 
+ifneq ($(KOS_SYSROOT),$(KOS_PORTS))
+IMAGELOAD_LIB = -limageload
+endif
+
 $(TARGET): $(OBJS)
-	kos-cc -o $(TARGET) $(OBJS) -lparallax -ljpeg -lkmg -lpng -lz -lkosutils
+	kos-cc -o $(TARGET) $(OBJS) -lparallax $(IMAGELOAD_LIB) -ljpeg -lkmg -lpng -lz -lkosutils
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)

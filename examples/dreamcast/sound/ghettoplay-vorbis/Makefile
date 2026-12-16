@@ -12,8 +12,14 @@ clean: rm-elf
 rm-elf:
 	-rm -f $(TARGET) romdisk.*
 	
+ifneq ($(KOS_SYSROOT),$(KOS_PORTS))
+VORBIS_LIBS = -lvorbisfile -lvorbis -logg
+else
+VORBIS_LIBS = -lvorbis -logg
+endif
+
 $(TARGET): $(OBJS)
-	kos-cc -o $(TARGET) $(OBJS) -loggvorbisplay -lvorbis -logg
+	kos-cc -o $(TARGET) $(OBJS) -loggvorbisplay $(VORBIS_LIBS)
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)

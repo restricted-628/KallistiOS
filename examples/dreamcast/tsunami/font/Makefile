@@ -1,7 +1,7 @@
 #
 # Tsunami font test
 # (c)2002 Megan Potter
-#   
+#
 
 TARGET = font.elf
 OBJS = font.o romdisk.o
@@ -21,8 +21,12 @@ clean: rm-elf
 rm-elf:
 	-rm -f $(TARGET) romdisk.*
 
+ifneq ($(KOS_SYSROOT),$(KOS_PORTS))
+IMAGELOAD_LIB = -limageload
+endif
+
 $(TARGET): $(OBJS)
-	kos-cc -o $(TARGET) $(OBJS) -ltsunami -lstdc++ -lparallax -lpng -ljpeg -lkmg -lz -lkosutils
+	kos-cc -o $(TARGET) $(OBJS) -ltsunami -lstdc++ -lparallax $(IMAGELOAD_LIB) -lpng -ljpeg -lkmg -lz -lkosutils
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)

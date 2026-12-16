@@ -15,8 +15,14 @@ clean: rm-elf
 rm-elf:
 	-rm -f $(TARGET) romdisk.*
 
+ifneq ($(KOS_SYSROOT),$(KOS_PORTS))
+PNG_LIBS = -limageload -lpng -lkos-zlib -lz
+else
+PNG_LIBS = -lpng -lz
+endif
+
 $(TARGET): $(OBJS) 
-	kos-cc -o $(TARGET) $(OBJS) -lpng -lz
+	kos-cc -o $(TARGET) $(OBJS) $(PNG_LIBS)
 
 wfont.o: wfont.bin
 	$(KOS_BASE)/utils/bin2o/bin2o wfont.bin wfont wfont.o

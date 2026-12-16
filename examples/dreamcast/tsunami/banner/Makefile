@@ -1,7 +1,7 @@
 #
 # Tsunami banner test
 # (c)2002 Megan Potter
-#   
+#
 
 TARGET = banner.elf
 OBJS = banner.o romdisk.o
@@ -21,8 +21,12 @@ clean: rm-elf
 rm-elf:
 	-rm -f $(TARGET) romdisk.*
 
+ifneq ($(KOS_SYSROOT),$(KOS_PORTS))
+IMAGELOAD_LIB = -limageload
+endif
+
 $(TARGET): $(OBJS)
-	kos-cc -o $(TARGET) $(OBJS) -ltsunami -lstdc++ -lparallax -lpng -ljpeg -lkmg -lkosutils -lz
+	kos-cc -o $(TARGET) $(OBJS) -ltsunami -lstdc++ -lparallax $(IMAGELOAD_LIB) -lpng -ljpeg -lkmg -lkosutils -lz
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)
