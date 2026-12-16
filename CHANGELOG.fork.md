@@ -8,6 +8,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-16 — Gallery geometry and spline sampling
+
+- Transform and shade each gallery mesh point once per draw. Reuse shared
+  rings, seam vertices and the center of each tapered line segment.
+- Compute Hermite weights once per four-component spline sample while
+  preserving scalar evaluation order. Use SH4ZAM for Compact clip distances.
+
 ## 2026-12-16 — Upstream KOS through 59e69be3
 
 - Send queued TCP data when an advancing ACK frees window space. Use the

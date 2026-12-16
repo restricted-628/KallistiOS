@@ -131,7 +131,7 @@ static unsigned near_fan(ksma_strips_t *s, float z, pvr_vertex_t *out) {
     for(unsigned i = 0; i < 3; ++i) {
         float a = s->xf[8 * s->clipped[i] + 2];
         float b = s->xf[8 * s->clipped[(i + 1) % 3] + 2];
-        float dz = fabsf(a - b);
+        float dz = shz_fabsf(a - b);
         if(a == z || ((a < z) != (b < z) && (dz < 0x1p-62f || dz > 0x1p63f)))
             ordinary = false;
     }

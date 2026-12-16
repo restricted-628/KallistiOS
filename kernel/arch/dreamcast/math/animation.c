@@ -350,20 +350,27 @@ static int catmull_component(float previous, float lower, float upper,
     return 0;
 }
 
+static inline shz_vec4_t hermite_basis(float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return shz_vec4_init(2.0f * t3 - 3.0f * t2 + 1.0f,
+                         t3 - 2.0f * t2 + t,
+                         -2.0f * t3 + 3.0f * t2,
+                         t3 - t2);
+}
+
+static inline float hermite_value(shz_vec4_t basis, float lower, float upper,
+                                  float out, float in, float interval) {
+    return basis.x * lower + basis.y * interval * out +
+           basis.z * upper + basis.w * interval * in;
+}
+
 static int hermite_component(float lower, float upper,
                              float lower_out_tangent,
                              float upper_in_tangent, float interval,
                              float factor, float *output) {
-    float factor_squared = factor * factor;
-    float factor_cubed = factor_squared * factor;
-    float value;
-
-    value = (2.0f * factor_cubed - 3.0f * factor_squared + 1.0f) * lower +
-            (factor_cubed - 2.0f * factor_squared + factor) *
-                interval * lower_out_tangent +
-            (-2.0f * factor_cubed + 3.0f * factor_squared) * upper +
-            (factor_cubed - factor_squared) *
-                interval * upper_in_tangent;
+    float value = hermite_value(hermite_basis(factor), lower, upper,
+                                lower_out_tangent, upper_in_tangent, interval);
     if(!isfinite(value)) {
         errno = ERANGE;
         return -1;
@@ -2311,18 +2318,24 @@ int anim_spline_sample(const vector_t points[4], const anim_spline_knot_t *from,
             errno = EDOM;
             return -1;
         }
-        memcpy(p[i], points + i, sizeof(p[i]));
     }
     if(t == 0 || t == 1) {
         *output = points[t == 0 ? 1 : 2];
         return 0;
     }
+
+    /* All four components share a normalized interval and basis. */
+    shz_vec4_t basis = hermite_basis(t);
+    memcpy(p, points, sizeof(p));
     for(int i = 0; i < 4; ++i) {
         float delta = p[2][i] - p[1][i];
         float out = a[0] * (p[1][i] - p[0][i]) + a[1] * delta;
         float in = b[0] * delta + b[1] * (p[3][i] - p[2][i]);
-        if(hermite_component(p[1][i], p[2][i], out, in, 1, t, value + i) < 0)
+        value[i] = hermite_value(basis, p[1][i], p[2][i], out, in, 1.0f);
+        if(!isfinite(value[i])) {
+            errno = ERANGE;
             return -1;
+        }
     }
     *output = (vector_t){value[0],value[1],value[2],value[3]};
     return 0;
