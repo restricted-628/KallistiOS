@@ -9,6 +9,8 @@ Read root `AGENTS.md` and relevant `notes.md` decisions first. Owning lane:
 - `addons/liblz4`: KOS build and decode/service adapters.
 - `addons/include/lz4*.h` and related vendor headers: preserve provenance/API.
 - `addons/include/kos/pvr_chunk_asset_lz4*.h`: fork decode/service contracts.
+- `addons/include/kos/lz4_block_service.h`: persistent raw Block workers,
+  caller-owned job lifetime and reusable workspace.
 - `addons/liblz4/README.md` and `doc/lz4-dreamcast-port-plan.md`: recheck claims
   against current source; a plan does not establish implementation.
 - `utils/lz4-adapter-test`: inspect its Makefile and allocation fixtures before

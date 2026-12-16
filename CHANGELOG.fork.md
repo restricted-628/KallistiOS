@@ -8,6 +8,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-16 — Reusable LZ4 Block services
+
+- [Encode and decode independent blocks](addons/liblz4/README.md#persistent-block-workers)
+  on persistent fibers sharing an executor. Reuse encoder state and optional
+  decoder scratch without allocating for each request.
+
 ## 2026-12-16 — Standalone texture archives
 
 - Pack DcTx images and optional palettes into [PTX1 archives](doc/pvr-texture-archives.md).

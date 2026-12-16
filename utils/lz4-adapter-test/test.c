@@ -563,8 +563,10 @@ static void requirements_error_test(void) {
 }
 
 #include "frame-cases.h"
+#include "block-cases.h"
 
 int main(void) {
+    block_cases();
     allocation_test(false, 100, 7);
     allocation_test(true, 100, 7);
     allocation_test(false, sizeof(plain), 8192);

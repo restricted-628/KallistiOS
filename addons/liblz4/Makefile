@@ -22,7 +22,8 @@ endif
 LZ4_COPY_OBJS = $(LZ4_COPY_DIR)/lz4.o $(LZ4_COPY_DIR)/lz4hc.o
 LZ4_OBJS = $(LZ4_COPY_DIR)/lz4.o .build/lz4frame.o \
            $(LZ4_COPY_DIR)/lz4hc.o .build/xxhash.o
-OBJS = $(LZ4_OBJS) pvr_chunk_asset_lz4.o pvr_chunk_asset_lz4_service.o
+OBJS = $(LZ4_OBJS) pvr_chunk_asset_lz4.o pvr_chunk_asset_lz4_service.o \
+       lz4_block_service.o
 
 ifeq ($(wildcard $(LZ4_LIB)/lz4.h),)
 ifneq ($(MAKECMDGOALS),clean)

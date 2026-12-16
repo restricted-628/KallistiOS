@@ -7,6 +7,10 @@ this Makefile automatically.
 
 Coverage:
 
+- Persistent Block services reuse the same requests and workspace across
+  32 turns per direction without allocations. Tests cover direct and
+  scratch-only output, exact lengths, consumer failure, cancellation,
+  backpressure and shutdown before first dispatch.
 - State creation prepares both upstream scratch buffers without consuming
   frame payload or writing the destination.
 - Every creation allocation can fail with ENOMEM, with no leaked allocations

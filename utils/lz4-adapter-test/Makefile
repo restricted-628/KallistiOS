@@ -8,9 +8,11 @@ CPPFLAGS += -Iinclude -I../pvr-chunk-model-test/include \
             -include test-alloc.h -DLZ4F_HEAPMODE=1
 TARGET = lz4-adapter-test
 SOURCES = test.c test-alloc.c \
+          ../../addons/liblz4/lz4_block_service.c \
           ../../addons/liblz4/pvr_chunk_asset_lz4.c \
           $(LZ4_HOST_SOURCES)
-HEADERS = test-alloc.h frame-cases.h $(wildcard include/*/*.h) \
+HEADERS = test-alloc.h frame-cases.h block-cases.h $(wildcard include/*/*.h) \
+          ../../addons/include/kos/lz4_block_service.h \
           ../../addons/include/kos/pvr_chunk_asset_lz4.h \
           ../../addons/include/kos/pvr_chunk_asset_lz4_service.h \
           ../../addons/liblz4/pvr_chunk_asset_lz4_service.c
