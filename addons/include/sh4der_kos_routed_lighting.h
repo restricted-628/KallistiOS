@@ -43,6 +43,15 @@ typedef struct sh4der_kos_routed_lighting_plan {
     float weights[SH4DER_KOS_ROUTED_VOLUMES][SH4DER_KOS_ROUTED_FIELDS][SH4DER_KOS_ROUTED_CHANNELS][SH4DER_KOS_ROUTED_LIGHT_MAX];
 } sh4der_kos_routed_lighting_plan_t;
 
+/** Build a closed shaft for a two-volume receiver. Supply two projected
+    convex quads in matching perimeter order (x, y, positive reciprocal Z).
+    The quads must bound a convex volume with planar faces. Submit the first
+    11 triangles with OTHER_POLY, the last with INCLUDE_LAST_POLY, culling
+    disabled. The receiver's inside route supplies the illuminated material.
+    Failure returns -1/EINVAL and leaves out untouched. */
+int sh4der_kos_light_shaft(pvr_modifier_vol_t out[12],
+    const shz_vec3_t front[4], const shz_vec3_t back[4]);
+
 /* Prepare once per light or material change. Bit i in each base/offset mask
    selects lights[i]. Supply the admitted cache format. Color-only caches
    accept base routes only. NULL ambient starts all fields at zero. Failure

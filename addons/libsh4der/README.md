@@ -1,7 +1,7 @@
 # SH4DER-PVR for KOS Experimental
 
 Pinned dependency: [JiltedValkyrie/SH4DER-PVR](https://github.com/JiltedValkyrie/SH4DER-PVR)
-at `2e128b0afd57dba995c7ce975281f5ca3fbd19d3`. Initialize these dependencies
+at `7ec21f870bf2ccdb466bac84d1cce9df93f1839c`. Initialize these dependencies
 from the KOS root:
 
 ```sh
@@ -10,8 +10,8 @@ git -C addons/libsh4der/upstream submodule update --init -- third_party/kosmaths
 ```
 
 The addon and its consumers use KOS's SH4ZAM pin. The public upstream colour,
-PSM raster, SQ sender and view-cull headers also use KOSMOS Maths at
-`3e2b2d963a3cfe75f67cdfdc66e0c01529313a73`. Use the flat header names
+look, PSM raster, SQ sender and view-cull headers also use KOSMOS Maths at
+`c5f875af3f94e3f4ead3cb63e78ce7b109409c66`. Use the flat header names
 (for example, `<ksma_colour.h>`); older `<kosmaths/...>` includes still work.
 
 Use `<ksma_twiddle.h>` to prepare a 4-bit paletted texture in RAM before
@@ -36,6 +36,15 @@ There is no new global fast-math policy.
 
 ### Compact cache and textures
 
+Use `sh4der_kos_chunk_cull` to reject batches of world-space spheres before
+capture. The view looks along positive Z. For large projected faces,
+`sh4der_kos_chunk_split` emits independent triangles into caller storage.
+Split after clipping and account for strip parity. Each division factor n
+costs 3n² vertices. Measure the tradeoff on the actual scene.
+The lower-level transform and upright cylinder helpers are available as
+`<ksma_xform.h>` and `<ksma_ray_cylinder.h>`. The cylinder helper tests
+the closest horizontal approach, so its distance describes that point.
+
 Include `<sh4der_kos_chunk.h>`. After `pvr_chunk_model_cache_draw_prepare`,
 pass view positions indexed by source vertex to `sh4der_kos_chunk_capture`.
 Reuse one scratch area across strips. For a positive count, bind the
@@ -58,6 +67,18 @@ still have an active transfer; do not treat its callback as permission
 to reuse either buffer. The adapter does not install those hooks.
 
 ### Scheduling transfers
+
+Use `sh4der_kos_batch_budget` once per gap to limit new transfers in bytes.
+Refill with enough space for the next whole surface. Pause before a disc read,
+poll until idle or retired, then resume the live batch after the read. Each
+pause needs a matching resume. Keep job storage alive while jobs remain.
+For glow, draw from a separate ready pair while the next pair loads. Switch
+only after success and respect the previous pair's last render ticket.
+
+The optional `dma-bench.elf` target in `utils/sh4der-glow-test` compares
+8 and 32 KiB uploads with a byte check on a standalone Dreamcast. It assumes
+exclusive channel 3 ownership and idle rendering and storage. The production
+batch continues to use the KOS texture and readback APIs.
 
 Use [sh4der_kos_transfer.h](../include/sh4der_kos_transfer.h) for a FIFO
 of whole textures. The addon borrows your job array. KOS submits checked

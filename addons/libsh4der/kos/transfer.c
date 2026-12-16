@@ -2,6 +2,7 @@
    Copyright (C) 2026 Joseph Black. */
 #include <sh4der_kos_transfer.h>
 #include <errno.h>
+#include <limits.h>
 
 static int fail(int error) {
     errno = error;
@@ -48,8 +49,35 @@ int sh4der_kos_batch_begin(sh4der_kos_batch_t *b, sh4der_kos_transfer_t *jobs,
     for(size_t i = 0; i < count; ++i)
         if(!valid(&jobs[i]))
             return fail(EINVAL);
-    *b = (sh4der_kos_batch_t){ .jobs = jobs, .count = count };
+    *b = (sh4der_kos_batch_t){ .jobs = jobs, .count = count, .remaining = SIZE_MAX };
     return 0;
+}
+
+int sh4der_kos_batch_budget(sh4der_kos_batch_t *b, size_t bytes) {
+    if(!b || !b->jobs)
+        return fail(EINVAL);
+    b->remaining = bytes;
+    return 0;
+}
+
+int sh4der_kos_batch_pause(sh4der_kos_batch_t *b) {
+    if(!b || !b->jobs)
+        return fail(EINVAL);
+    if(b->pauses == UINT_MAX)
+        return fail(EOVERFLOW);
+    ++b->pauses;
+    return 0;
+}
+
+int sh4der_kos_batch_resume(sh4der_kos_batch_t *b) {
+    if(!b || !b->jobs || !b->pauses)
+        return fail(EINVAL);
+    --b->pauses;
+    return 0;
+}
+
+bool sh4der_kos_batch_idle(const sh4der_kos_batch_t *b) {
+    return b && !b->read && !b->heap_upload && !b->upload;
 }
 
 /* No scene hooks. A sealed TMMP pass or a list DMA interrupt is not the
@@ -68,6 +96,11 @@ static int finish(sh4der_kos_batch_t *b, int error) {
 }
 
 static int start(sh4der_kos_batch_t *b, sh4der_kos_transfer_t *j) {
+    size_t bytes = j->bytes;
+    if(j->kind == SH4DER_KOS_GLOW_PAIR)
+        bytes = b->small ? sizeof(j->maps->small) : sizeof(j->maps->big);
+    if(b->pauses || bytes > b->remaining)
+        return 0;
     int rc = quiet(false);
     if(rc <= 0)
         return rc < 0 ? finish(b, errno) : 0;
@@ -111,6 +144,8 @@ static int start(sh4der_kos_batch_t *b, sh4der_kos_transfer_t *j) {
         default:
             return finish(b, EINVAL);
     }
+    if(!rc && b->remaining != SIZE_MAX)
+        b->remaining -= bytes;
     if(rc < 0 && errno != EBUSY && errno != EINPROGRESS && errno != EAGAIN)
         return finish(b, errno);
     return 0;

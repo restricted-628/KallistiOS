@@ -2,6 +2,8 @@
    Copyright (C) 2026 Joseph Black. See libsh4der/README.md for dependencies. */
 #include <sh4der_kos_chunk.h>
 #include <ksma_strips.h>
+#include <ksma_planes.h>
+#include <sh4der/sh4der_tri_split.h>
 #include <ksma_twiddle.h>
 #include <errno.h>
 #include <math.h>
@@ -35,6 +37,81 @@ int sh4der_kos_chunk_pal4(pvr_chunk_texture_image_t *image, uint16_t id,
     return 0;
 }
 
+int sh4der_kos_chunk_cull(const shz_mat4x4_t *view, float focal,
+    float half_width, float half_height, float near_z, float far_z,
+    const float *bounds, size_t stride, size_t count, uint8_t *reject) {
+    if(!view || !isfinite(focal) || focal <= 0 || !isfinite(half_width) ||
+       half_width <= 0 || !isfinite(half_height) || half_height <= 0 ||
+       !isfinite(near_z) || !isfinite(far_z) || near_z <= 0 || far_z <= near_z ||
+       (count && (!bounds || !reject || stride < 16 || ((uintptr_t)bounds | stride) % 4 ||
+                  count > SIZE_MAX / stride))) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(count) {
+        _Alignas(32) shz_mat4x4_t saved;
+        _Alignas(32) ksma_planes6_t planes;
+        shz_xmtrx_store_4x4(&saved);
+        ksma_planes6_from_view(&planes, view, focal, half_width, half_height, near_z, far_z);
+        ksma_planes6_load(&planes);
+        ksma_planes6_cull_batch(reject, &planes, bounds, stride, count);
+        shz_xmtrx_load_4x4(&saved);
+    }
+    return 0;
+}
+
+static uint32_t split_color(uint32_t a, uint32_t b, uint32_t c, float x, float y) {
+    uint32_t color = 0;
+    for(unsigned k = 0; k < 32; k += 8) {
+        float first = (a >> k) & 255u;
+        float value = first + (((b >> k) & 255u) - first) * x
+                            + (((c >> k) & 255u) - first) * y;
+        color |= (uint32_t)(shz_clampf(value, 0, 255) + 0.5f) << k;
+    }
+    return color;
+}
+
+int sh4der_kos_chunk_split(const pvr_vertex_t v[3], unsigned n,
+    float *scratch, size_t floats, pvr_vertex_t *out, size_t capacity) {
+    if(!v || !scratch || !out || !n || n > SH4DER_TRI_SPLIT_MAX) {
+        errno = EINVAL;
+        return -1;
+    }
+    unsigned count = 3 * sh4der_tri_split_count(n);
+    if(capacity < count || floats < 3 * count) {
+        errno = ENOSPC;
+        return -1;
+    }
+    for(unsigned i = 0; i < 3; ++i) {
+        if(!isfinite(v[i].x) || !isfinite(v[i].y) || !isfinite(v[i].z) ||
+           v[i].z <= 0 || !isfinite(v[i].u) || !isfinite(v[i].v)) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+    /* Split the unit basis once. Use screen weights for position and
+       reciprocal-depth weights for all varying attributes. */
+    static const float basis[9] = {1,0,0, 0,1,0, 0,0,1};
+    sh4der_tri_split_xyz(scratch, basis, n);
+    for(unsigned i = 0; i < count; ++i) {
+        const float *w = scratch + 3 * i;
+        float a = shz_clampf(w[0], 0, 1), b = w[1], c = w[2];
+        float z = a * v[0].z + b * v[1].z + c * v[2].z;
+        float x = b * v[1].z / z, y = c * v[2].z / z;
+        out[i] = (pvr_vertex_t){
+            .flags = i % 3 == 2 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX,
+            .x = a * v[0].x + b * v[1].x + c * v[2].x,
+            .y = a * v[0].y + b * v[1].y + c * v[2].y,
+            .z = z,
+            .u = v[0].u + x * (v[1].u - v[0].u) + y * (v[2].u - v[0].u),
+            .v = v[0].v + x * (v[1].v - v[0].v) + y * (v[2].v - v[0].v),
+            .argb = split_color(v[0].argb, v[1].argb, v[2].argb, x, y),
+            .oargb = split_color(v[0].oargb, v[1].oargb, v[2].oargb, x, y)
+        };
+    }
+    return (int)count;
+}
+
 static uint32_t color_lerp(uint32_t a, uint32_t b, float t) {
     uint32_t color = 0;
     for(unsigned shift = 0; shift < 32; shift += 8) {
@@ -46,7 +123,31 @@ static uint32_t color_lerp(uint32_t a, uint32_t b, float t) {
 
 /* KSMA returns the three corners in winding order. Traverse crossing edges
    outside-to-inside for identical arithmetic on shared edges. */
-static unsigned near_fan(const ksma_strips_t *s, float z, pvr_vertex_t *out) {
+static unsigned near_fan(ksma_strips_t *s, float z, pvr_vertex_t *out) {
+    /* The upstream cutter emits both endpoints at exact contact. Keep
+       our single-copy rule there, and direct division outside the safe
+       range for squaring a crossing edge's depth difference. */
+    bool ordinary = true;
+    for(unsigned i = 0; i < 3; ++i) {
+        float a = s->xf[8 * s->clipped[i] + 2];
+        float b = s->xf[8 * s->clipped[(i + 1) % 3] + 2];
+        float dz = fabsf(a - b);
+        if(a == z || ((a < z) != (b < z) && (dz < 0x1p-62f || dz > 0x1p63f)))
+            ordinary = false;
+    }
+    /* Compact starts the fan at the cut on edge 2->0, if present.
+       KSMA emits the first inside vertex before its outgoing cut. Start
+       at the last outside vertex or keep the original fan diagonal. */
+    if(ordinary && (!s->codes[s->clipped[0]] || s->codes[s->clipped[2]])) {
+        if(s->codes[s->clipped[2]]) {
+            uint32_t last = s->clipped[2];
+            s->clipped[2] = s->clipped[1];
+            s->clipped[1] = s->clipped[0];
+            s->clipped[0] = last;
+        }
+        uintptr_t cursor = (uintptr_t)out;
+        return ksma_strips_near_clip(s, &cursor, 0, z);
+    }
     float poly[4 * 5];
     uint32_t colors[4];
     unsigned n = 0;
@@ -155,6 +256,10 @@ int sh4der_kos_chunk_capture(const pvr_chunk_cache_draw_t *draw, size_t strip,
         if(!clipped)
             break;
         unsigned emitted = near_fan(&walk, camera->near_z, cursor);
+        if(emitted == KSMA_STRIPS_NEAR_NO_ROOM) {
+            errno = ENOSPC;
+            return -1;
+        }
         walk.budget -= emitted;
         cursor = (pvr_vertex_t *)cursor + emitted;
     }

@@ -10,6 +10,29 @@
 #include <string.h>
 
 int main(void) {
+    pvr_modifier_vol_t shaft[12];
+    shz_vec3_t front[4] = {shz_vec3_init(0,0,2), shz_vec3_init(1,0,2),
+                           shz_vec3_init(1,1,2), shz_vec3_init(0,1,2)};
+    shz_vec3_t back[4] = {shz_vec3_init(0,0,1), shz_vec3_init(1,0,1),
+                          shz_vec3_init(1,1,1), shz_vec3_init(0,1,1)};
+    assert(!sh4der_kos_light_shaft(shaft, front, back));
+    unsigned edges[8][8] = {0};
+    for(unsigned i = 0; i < 12; ++i) {
+        const pvr_modifier_vol_t *t = &shaft[i];
+        assert(t->flags == PVR_CMD_VERTEX_EOL && !t->d1 && !t->d6);
+        unsigned a = t->ax + 2*t->ay + 4*(t->az-1);
+        unsigned b = t->bx + 2*t->by + 4*(t->bz-1);
+        unsigned c = t->cx + 2*t->cy + 4*(t->cz-1);
+        assert(a < 8 && b < 8 && c < 8 && a != b && b != c && a != c);
+        ++edges[a][b]; ++edges[b][c]; ++edges[c][a];
+    }
+    for(unsigned i = 0; i < 8; ++i)
+        for(unsigned j = 0; j < 8; ++j)
+            assert(edges[i][j] == edges[j][i] && edges[i][j] <= 1);
+    back[3].z = 0;
+    shaft[0].flags = 0;
+    assert(sh4der_kos_light_shaft(shaft, front, back) < 0 && !shaft[0].flags);
+
     const pvr_chunk_cache_prepare_two_volume_vertex_t prepare = sh4der_kos_routed_lighting_vertex;
     const pvr_geometry_vertex_format_t textured = PVR_GEOMETRY_VERTEX_TWO_VOLUME_TEXTURED;
     const pvr_geometry_vertex_format_t color = PVR_GEOMETRY_VERTEX_TWO_VOLUME_COLOR;

@@ -4,6 +4,10 @@ This example renders a textured Compact receiver with separate directional
 lighting on either side of a modifier volume. Its packed two-volume vertices
 carry two base colors and two offset colors. The modifier switches between
 the outside and inside material state without drawing the receiver twice.
+`sh4der_kos_light_shaft` closes two projected quads with twelve triangles.
+The inside route lights only the part of the receiver within that shaft.
+`sh4der_kos_opb_observe` counts OPB events with both cursors at their initial
+positions separately. The image checks still decide whether the draw passed.
 
 Build with the tree's KOS environment active.
 

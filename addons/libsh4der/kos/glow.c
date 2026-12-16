@@ -2,6 +2,7 @@
    Copyright (C) 2026 Joseph Black. */
 #include <sh4der_kos_glow.h>
 #include <errno.h>
+#include <ksma_fill.h>
 #include <math.h>
 #include <string.h>
 
@@ -19,30 +20,16 @@ int sh4der_kos_glow_prepare(sh4der_kos_glow_stage_t *out,
         errno = EINVAL; return -1;
     }
     if(count < SH4DER_KOS_FRAME_SAMPLES) { errno = ENOSPC; return -1; }
-    unsigned sum = 0;
-    for(unsigned y = 0; y < SH4DER_GLOW_GRID_Y; ++y) {
-        for(unsigned x = 0; x < SH4DER_GLOW_GRID_X; ++x) {
-            unsigned i = y * SH4DER_GLOW_TEX_W + x;
-            uint16_t pixel = sh4der_glow_texel(grid[y * SH4DER_GLOW_GRID_X + x], lut);
-            if(keep) {
-                unsigned old = previous->big[i], next = 256u - keep;
-                unsigned r = ((old >> 11) * keep + (pixel >> 11) * next + 128u) >> 8;
-                unsigned g = (((old >> 5) & 63u) * keep + ((pixel >> 5) & 63u) * next + 128u) >> 8;
-                unsigned b = ((old & 31u) * keep + (pixel & 31u) * next + 128u) >> 8;
-                pixel = (uint16_t)((r << 11) | (g << 5) | b);
-            }
-            sum += sh4der_glow_luma8_(pixel);
-            out->big[i] = pixel;
-        }
-        memset(out->big + y * SH4DER_GLOW_TEX_W + SH4DER_GLOW_GRID_X, 0,
-               (SH4DER_GLOW_TEX_W - SH4DER_GLOW_GRID_X) * sizeof(uint16_t));
-    }
-    memset(out->big + SH4DER_GLOW_GRID_Y * SH4DER_GLOW_TEX_W, 0,
-           (SH4DER_GLOW_TEX_H - SH4DER_GLOW_GRID_Y) * SH4DER_GLOW_TEX_W * sizeof(uint16_t));
-    memset(out->small, 0, sizeof(out->small));
-    sh4der_glow_shrink4(out->big, SH4DER_GLOW_TEX_W,
-                      out->small, SH4DER_GLOW_SMALL_TEX_W);
-    out->mean = sh4der_div_((float)sum, 255.0f * SH4DER_KOS_FRAME_SAMPLES);
+    /* The builder writes only the active rectangle. Keep the texture
+       padding deterministic, including when updating history in place. */
+    for(unsigned y = 0; y < SH4DER_GLOW_GRID_Y; ++y)
+        ksma_zero_bytes(out->big + y * SH4DER_GLOW_TEX_W + SH4DER_GLOW_GRID_X,
+            (SH4DER_GLOW_TEX_W - SH4DER_GLOW_GRID_X) * sizeof(uint16_t));
+    ksma_zero_bytes(out->big + SH4DER_GLOW_GRID_Y * SH4DER_GLOW_TEX_W,
+        (SH4DER_GLOW_TEX_H - SH4DER_GLOW_GRID_Y) * SH4DER_GLOW_TEX_W * sizeof(uint16_t));
+    ksma_zero_bytes(out->small, sizeof(out->small));
+    out->mean = sh4der_glow_build_map(lut, grid, keep,
+        keep ? previous->big : NULL, out->big, out->small);
     out->source = source;
     return 0;
 }

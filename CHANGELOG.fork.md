@@ -8,6 +8,15 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-15 — SH4DER and Compact rendering
+
+- Update SH4DER-PVR from `2e128b0a` to `7ec21f87`, bringing KOSMOS Maths
+  from `3e2b2d96` to `c5f875af`. Add Compact sphere culling, subdivision
+  and modifier light shafts. Preserve exact near-plane contact handling.
+- Use the upstream glow builder with paired KOS uploads. Add per-batch
+  byte allowances, nested pauses, an OPB observer and a standalone
+  channel 3 upload benchmark. Rebuild add-on consumers for the batch layout.
+
 ## 2026-12-15 — Dreamcast scenes and render targets
 
 - Add textured backgrounds, scene regions, deferred presentation, per-pass

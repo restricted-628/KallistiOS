@@ -1,7 +1,40 @@
 #include <sh4der_kos_routed_lighting.h>
 
 #include <errno.h>
+#include <math.h>
 #include <sh4zam/shz_scalar.h>
+
+int sh4der_kos_light_shaft(pvr_modifier_vol_t out[12],
+    const shz_vec3_t front[4], const shz_vec3_t back[4]) {
+    static const uint8_t faces[12][3] = {
+        {0,1,2}, {0,2,3}, {4,6,5}, {4,7,6},
+        {0,4,5}, {0,5,1}, {1,5,6}, {1,6,2},
+        {2,6,7}, {2,7,3}, {3,7,4}, {3,4,0}
+    };
+    if(!out || !front || !back) {
+        errno = EINVAL;
+        return -1;
+    }
+    const shz_vec3_t *v[8];
+    for(unsigned i = 0; i < 8; ++i) {
+        v[i] = i < 4 ? &front[i] : &back[i - 4];
+        if(!isfinite(v[i]->x) || !isfinite(v[i]->y) ||
+           !isfinite(v[i]->z) || v[i]->z <= 0) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+    for(unsigned i = 0; i < 12; ++i) {
+        const shz_vec3_t *a = v[faces[i][0]], *b = v[faces[i][1]], *c = v[faces[i][2]];
+        out[i] = (pvr_modifier_vol_t){
+            .flags = PVR_CMD_VERTEX_EOL,
+            .ax = a->x, .ay = a->y, .az = a->z,
+            .bx = b->x, .by = b->y, .bz = b->z,
+            .cx = c->x, .cy = c->y, .cz = c->z
+        };
+    }
+    return 0;
+}
 
 int sh4der_kos_routed_lighting_prepare(
     sh4der_kos_routed_lighting_plan_t *plan,

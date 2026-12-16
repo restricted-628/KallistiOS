@@ -24,6 +24,7 @@ CHUNK_SOURCES = chunk-test.c ../../addons/libsh4der/kos/chunk.c \
     $(addprefix ../../kernel/arch/dreamcast/hardware/pvr/,pvr_chunk_model.c pvr_chunk_render.c pvr_chunk_cache.c pvr_geometry.c pvr_frustum.c)
 chunk-test: $(CHUNK_SOURCES) ../../addons/include/sh4der_kos_chunk.h \
             ../../addons/include/ksma_strips.h ../../addons/include/ksma_twiddle.h \
+            ../../addons/include/ksma_planes.h ../../addons/include/sh4der/sh4der_tri_split.h \
             sh4zam-state.o sh4zam-matrix.o
 	$(CC) $(CFLAGS) -I../pvr-chunk-render-test/include -I../pvr-chunk-texture-asset-test/include \
 	    $(CPPFLAGS) $(CHUNK_SOURCES) $(LDLIBS) -o $@

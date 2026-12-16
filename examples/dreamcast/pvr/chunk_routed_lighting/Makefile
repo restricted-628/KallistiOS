@@ -6,7 +6,8 @@ all: $(TARGET)
 
 include $(KOS_BASE)/Makefile.rules
 
-main.o: $(KOS_BASE)/addons/include/sh4der_kos_routed_lighting.h
+main.o: $(KOS_BASE)/addons/include/sh4der_kos_routed_lighting.h \
+        $(KOS_BASE)/addons/include/sh4der_kos_diagnostics.h
 $(TARGET): $(OBJS) $(SH4DER) $(KOS_BASE)/lib/$(KOS_ARCH)/libkallisti.a
 	kos-cc -o $@ $(OBJS) -lsh4der -lm
 

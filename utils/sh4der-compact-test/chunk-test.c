@@ -76,7 +76,35 @@ static int corner(const pvr_chunk_render_state_t *state,
     return 0;
 }
 
+static void check_projection(void) {
+    const pvr_vertex_t corners[3] = {
+        {.z=1}, {.x=6, .z=2, .u=1, .argb=0xff000000, .oargb=0xff},
+        {.y=6, .z=1, .v=1}
+    };
+    pvr_vertex_t split[12];
+    float weights[36];
+    assert(sh4der_kos_chunk_split(corners, 2, weights, 35, split, 12) < 0 && errno == ENOSPC);
+    assert(sh4der_kos_chunk_split(corners, 2, weights, 36, split, 12) == 12);
+    assert(fabsf(split[1].x - 3) < .001f && fabsf(split[1].u - 2.0f/3) < .001f);
+    assert(split[1].argb == 0xaa000000 && split[1].oargb == 0xaa);
+    for(unsigned i = 0; i < 12; i += 3) {
+        pvr_vertex_t *v = split + i;
+        assert(v[2].flags == PVR_CMD_VERTEX_EOL);
+        assert((v[1].x-v[0].x)*(v[2].y-v[0].y) > (v[2].x-v[0].x)*(v[1].y-v[0].y));
+    }
+    alignas(32) shz_mat4x4_t view, restored;
+    shz_mat4x4_init_identity(&view);
+    shz_xmtrx_load_4x4(&view);
+    const float bounds[][4] = {{0,0,2,.25f}, {8,0,2,.25f}, {0,0,12,.5f}};
+    uint8_t reject[3];
+    assert(!sh4der_kos_chunk_cull(&view, 100, 100, 100, 1, 10, bounds[0], 16, 3, reject));
+    assert(!reject[0] && reject[1] && reject[2]);
+    shz_xmtrx_store_4x4(&restored);
+    assert(!memcmp(&view, &restored, sizeof(view)));
+}
+
 int main(void) {
+    check_projection();
     uint32_t words[12] = {PVR_CHUNK_VERTEX_XYZ | (10u << 16), 3u << 16,
                           [11] = 0xff};
     const uint16_t polys[] = {PVR_CHUNK_STRIP_INDEX, 6, 1, 0x8004, 0, 1, 2, 0, 0xff};

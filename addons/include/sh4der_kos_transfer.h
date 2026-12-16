@@ -42,6 +42,8 @@ typedef struct sh4der_kos_batch {
     pvr_txr_request_t *upload;
     pvr_readback_id_t read;
     bool heap_upload, small, cancelling;
+    unsigned pauses;
+    size_t remaining;
 } sh4der_kos_batch_t;
 
 /** Admit a finite FIFO without starting hardware. Supply zero-initialized
@@ -58,6 +60,20 @@ typedef struct sh4der_kos_batch {
     Returns 0 or -1/errno without taking ownership on failure. */
 int sh4der_kos_batch_begin(sh4der_kos_batch_t *batch,
     sh4der_kos_transfer_t *jobs, size_t count);
+
+/** Set the byte allowance for new starts in the current gap between
+    scenes. Default SIZE_MAX is unlimited. Zero stops starts. Refill once
+    per gap. Each whole surface must fit, including each half of a glow pair.
+    In-flight requests have already been charged. */
+int sh4der_kos_batch_budget(sh4der_kos_batch_t *batch, size_t bytes);
+
+/** Pair each successful pause with a resume while the batch is live.
+    Pauses nest and block new starts only. Before starting a disc read,
+    keep polling until the batch retires or batch_idle reports true.
+    These calls only govern this batch. */
+int sh4der_kos_batch_pause(sh4der_kos_batch_t *batch);
+int sh4der_kos_batch_resume(sh4der_kos_batch_t *batch);
+bool sh4der_kos_batch_idle(const sh4der_kos_batch_t *batch);
 
 /** Service between scenes. One start or retirement per call. Returns 1
     when complete, 0 while pending, -1/errno on error. If jobs remains

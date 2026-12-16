@@ -11,6 +11,7 @@
 #include <dc/pvr/pvr_misc.h>
 
 #include <sh4der_kos_routed_lighting.h>
+#include <sh4der_kos_diagnostics.h>
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
 
@@ -39,14 +40,9 @@ static const matrix_t object_to_screen = {
     {0, 0, 0, 1}
 };
 
-/* Cover the right side of the receiver. Inverse-Z 2 is closer than the
-   receiver at 1. Sample points avoid the edges and diagonal seams. */
-static const pvr_modifier_vol_t volume[] = {
-    {.flags=PVR_CMD_VERTEX_EOL,
-     .ax=32, .ay=57, .az=2, .bx=32, .by=7, .bz=2, .cx=57, .cy=57, .cz=2},
-    {.flags=PVR_CMD_VERTEX_EOL,
-     .ax=32, .ay=7, .az=2, .bx=57, .by=57, .bz=2, .cx=57, .cy=7, .cz=2},
-};
+/* The shaft spans the receiver at reciprocal Z = 1. */
+static pvr_modifier_vol_t volume[12];
+static sh4der_kos_opb_stats_t opb;
 
 typedef struct render_context {
     const pvr_material_t *material;
@@ -99,8 +95,9 @@ static int draw_case(const pvr_chunk_two_volume_cache_draw_t *draw,
     }
     CHECK(pvr_list_finish() == 0);
     CHECK(pvr_list_begin(PVR_LIST_OP_MOD) == 0);
-    for(unsigned i = 0; i < 2; ++i) {
-        CHECK(pvr_prim(&modifier_headers[i], sizeof(modifier_headers[i])) == 0);
+    for(unsigned i = 0; i < 12; ++i) {
+        const pvr_mod_hdr_t *header = &modifier_headers[i == 11];
+        CHECK(pvr_prim(header, sizeof(*header)) == 0);
         CHECK(pvr_prim(&volume[i], sizeof(volume[i])) == 0);
     }
     CHECK(pvr_list_finish() == 0);
@@ -148,12 +145,24 @@ int main(void) {
               &section, cache_storage, sizeof(cache_storage), &cache) == 0);
     CHECK(pvr_chunk_model_two_volume_cache_draw_prepare(&cache, &draw) == 0);
 
+    const shz_vec3_t front[] = {
+        shz_vec3_init(32,57,2), shz_vec3_init(32,7,2),
+        shz_vec3_init(57,7,2), shz_vec3_init(57,57,2)
+    };
+    const shz_vec3_t back[] = {
+        shz_vec3_init(32,55,.5f), shz_vec3_init(32,9,.5f),
+        shz_vec3_init(55,9,.5f), shz_vec3_init(55,55,.5f)
+    };
+    CHECK(sh4der_kos_light_shaft(volume, front, back) == 0);
     pvr_init_params_t params = {
+        .opb_overflow_count=3,
         .opb_sizes={PVR_BINSIZE_16, PVR_BINSIZE_16, 0, 0, 0},
         .vertex_buf_size=256 * 1024
     };
     vid_set_mode(DM_640x480, PM_RGB565);
     CHECK(pvr_init(&params) == 0);
+    int observer = pvr_event_handler_add(PVR_EVENT_FAULT, sh4der_kos_opb_observe, &opb);
+    CHECK(observer >= 0);
     pvr_set_bg_color(0, 0, 1);
     pvr_set_shadow_scale(false, 1.0f);
     pvr_txr_surface_t target = {0}, texture = {0};
@@ -286,6 +295,9 @@ int main(void) {
         images_ok = false;
     pvr_txr_surface_release(&texture);
     pvr_txr_surface_release(&target);
+    CHECK(pvr_event_handler_remove(observer) == 0);
+    printf("OPB events at initial cursors %lu, advanced cursors %lu\n",
+           (unsigned long)opb.at_start, (unsigned long)opb.after_submission);
     pvr_shutdown();
     CHECK(images_ok);
     puts("COMPACT ROUTED LIGHTING RTT PASS");

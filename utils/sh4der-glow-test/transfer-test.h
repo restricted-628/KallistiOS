@@ -47,7 +47,13 @@ static void check_transfers(void) {
     pipe_status.queued_render_id = 17;
     assert(!sh4der_kos_batch_poll(&q) && !held);
     pipe_status.completed_render_id = 17;
+    assert(sh4der_kos_batch_resume(&q) < 0 && errno == EINVAL);
+    assert(!sh4der_kos_batch_budget(&q, n - 1));
+    assert(!sh4der_kos_batch_poll(&q) && sh4der_kos_batch_idle(&q));
+    assert(!sh4der_kos_batch_budget(&q, n));
     assert(!sh4der_kos_batch_poll(&q) && q.read && held == 3);
+    assert(!q.remaining && !sh4der_kos_batch_idle(&q));
+    assert(!sh4der_kos_batch_pause(&q) && !sh4der_kos_batch_pause(&q));
     assert(sh4der_kos_batch_compact(&q, &heap, &move) == 1);
     assert(move.before.generation == b.generation);
     assert(jobs[1].handle.generation == move.after.generation);
@@ -57,6 +63,11 @@ static void check_transfers(void) {
     assert(!sh4der_kos_batch_poll(&q) && q.read);
     RB_REG(PDST) = 0;
     assert(!sh4der_kos_batch_poll(&q) && q.completed == 1 && !held);
+    assert(sh4der_kos_batch_idle(&q));
+    assert(!sh4der_kos_batch_resume(&q));
+    assert(!sh4der_kos_batch_budget(&q, SIZE_MAX));
+    assert(!sh4der_kos_batch_poll(&q) && !q.heap_upload);
+    assert(!sh4der_kos_batch_resume(&q));
     assert(!sh4der_kos_batch_poll(&q) && q.heap_upload);
     assert(sh4der_kos_batch_compact(&q, &heap, &move) < 0 && errno == EBUSY);
     assert(!sh4der_kos_batch_poll(&q) && q.heap_upload);
@@ -94,9 +105,12 @@ static void check_transfers(void) {
     assert(!sh4der_kos_batch_poll(&q) && glow.ready && !request.active);
     stage = PVR_RENDER_STAGE_COMPLETE;
     for(unsigned pass = 0; pass < 2; ++pass) {
+        assert(!sh4der_kos_batch_budget(&q, sizeof(maps.big)));
         assert(!sh4der_kos_batch_poll(&q) && !glow.ready && q.upload);
         dma = PVR_TXR_REQUEST_COMPLETE;
         assert(!sh4der_kos_batch_poll(&q) && !glow.ready && !q.upload);
+        assert(!sh4der_kos_batch_poll(&q) && !glow.ready && !q.upload && !q.remaining);
+        assert(!sh4der_kos_batch_budget(&q, sizeof(maps.small)));
         assert(!sh4der_kos_batch_poll(&q) && !glow.ready && q.upload);
         if(!pass) {
             dma = PVR_TXR_REQUEST_FAILED;

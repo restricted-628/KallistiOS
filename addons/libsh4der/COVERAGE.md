@@ -1,6 +1,6 @@
 # SH4DER and SH4DOW integration coverage
 
-Pinned source: SH4DER `2e128b0a`, including SH4DOW and KOSMOS Maths `3e2b2d96`.
+Pinned source: SH4DER `7ec21f87`, including SH4DOW and KOSMOS Maths `c5f875af`.
 The rows below cover the fork adapters, not every upstream demo or header.
 Availability of a math header alone does not establish renderer integration.
 
@@ -37,6 +37,12 @@ allocation, fog, stride and render tickets. New adapters must use one sink for
 headers and vertices, retain producers and readers before resource reuse, and
 avoid hidden state. Ordinary ordered GPU passes do not imply CPU waits between
 every pass. Host tests, SH-4 links, emulation and hardware remain distinct.
+
+The Compact helpers also support six-plane sphere rejection, perspective
+subdivision and near-plane clipping with an exact-contact fallback.
+The routed lighting example uses a closed projected light shaft. Its OPB
+observer reports initial and advanced cursor counts separately. Always
+inspect rendered output, since the counters alone cannot verify coverage.
 
 ## World effects in Compact
 
