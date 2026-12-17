@@ -156,7 +156,7 @@ cdrom_request_t *gdrom_direct_aica_stream_transfer_async(
     }
     request = cdrom_stream_session_transfer_aica_internal(session,
         (void *)(SPU_RAM_UNCACHED_BASE + offset), bytes, timeout,
-        aica_stream_release, writer, callback, callback_data);
+        0, aica_stream_release, writer, callback, callback_data);
     if(!request) {
         int error = errno;
         aica_stream_release(NULL, NULL, writer);

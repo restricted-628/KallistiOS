@@ -8,6 +8,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-17 — Direct GD-ROM audio playback
+
+- Add opt-in double-buffered playback from a FAD, an ISO9660 range or a
+  libAFS member. Loop banked PCM16, PCM8 and native AICA ADPCM. Check both
+  playheads before live refills and restart after a missed write window.
+- Add a generated three-format playback probe. Retail timing remains open.
+
 ## 2026-12-17 — Direct GD-ROM DMA to AICA
 
 - Queue whole loads and reservation fills, or drain a direct READ2 session

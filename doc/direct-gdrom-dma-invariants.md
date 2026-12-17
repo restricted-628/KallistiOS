@@ -79,6 +79,12 @@ physical upper-bank GD-ROM DMA correctness on a modified console.
   Wait for the terminal result after cancellation and for callback return
   before destroying the request. Each transfer keeps the same IRQ and
   FIFO restrictions. Real-time refill deadlines remain unverified.
+- The opt-in `snd_gdstream` player uses a private write window inside the
+  synchronous sound callback. Only the inactive half is eligible. Both stereo
+  channels must have fresh positions outside that half. The GD worker checks
+  the playback deadline with the full FIFO retirement budget subtracted.
+  Each READ2 command releases G1 after one bank. A missed window stops the
+  channels before re-priming. Public reservation rules are unchanged.
 - System RAM receives cache invalidation before and after DMA. For PVR RAM
   and bridge SRAM, use uncached CPU aliases and keep the span free of cached
   lines through other aliases.

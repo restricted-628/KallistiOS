@@ -64,14 +64,16 @@ int gdrom_direct_stream_transfer(
     gdrom_direct_stream_t *stream, cdrom_request_t *owner,
     cdrom_request_t *transfer, void *buffer, size_t bytes,
     uint32_t timeout, gdrom_direct_result_t *result);
-/* Only for an unpublished, pinned wave writer. */
+/* Pinned wave writer, or a synchronous sound ring callback with a hard
+   deadline for all destination writes, including the FIFO drain. */
 int gdrom_direct_stream_transfer_aica(
     gdrom_direct_stream_t *stream, cdrom_request_t *owner,
     cdrom_request_t *transfer, void *buffer, size_t bytes,
-    uint32_t timeout, gdrom_direct_result_t *result);
+    uint32_t timeout, uint64_t safe_until, gdrom_direct_result_t *result);
 cdrom_request_t *cdrom_stream_session_transfer_aica_internal(
     cdrom_stream_session_t *session, void *buffer, size_t bytes,
-    uint32_t timeout, cdrom_request_finalizer_t release, void *writer,
+    uint32_t timeout, uint64_t safe_until,
+    cdrom_request_finalizer_t release, void *writer,
     cdrom_request_callback_t callback, void *callback_data);
 int gdrom_direct_stream_end(gdrom_direct_stream_t *stream,
                             gdrom_direct_result_t *result);

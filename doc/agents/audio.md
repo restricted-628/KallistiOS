@@ -8,6 +8,7 @@ routing aid, not permission for broad changes. Owning lane: **AICA audio**.
 ARM command firmware, SH-4 transport, sound RAM, playback/DSP, PCM streams and bounded ADX support.
 
 - `kernel/arch/dreamcast/sound`
+- `snd_gdstream.c` and `dc/sound/gdstream.h` — direct READ2 playback, coordinated with [G1](disc-g1.md). Exercise `make playback` in `examples/dreamcast/cdrom/direct-aica`.
 - `kernel/arch/dreamcast/hardware/spu.c`
 - `kernel/arch/dreamcast/hardware/spu_request.c`
 - `kernel/arch/dreamcast/include/dc/sound`

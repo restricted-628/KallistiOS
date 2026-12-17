@@ -6,6 +6,12 @@
 # be needing something in here.
 
 include kos.h
+include dc/sound/gdstream.h
+
+snd_gdstream_open
+snd_gdstream_open_fad
+snd_gdstream_get_status
+snd_gdstream_close
 
 # Expansion port
 expansion_probe

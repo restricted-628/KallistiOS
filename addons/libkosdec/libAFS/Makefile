@@ -23,7 +23,7 @@ $(BUILD)/sh4/libAFS.a: $(BUILD)/sh4/afs.o
 
 install: sh4
 	mkdir -p $(PREFIX)/include/kosdec $(PREFIX)/lib/dreamcast
-	cp $(HEADER) $(PREFIX)/include/kosdec/
+	cp $(HEADER) include/kosdec/afs_gdstream.h $(PREFIX)/include/kosdec/
 	cp $(BUILD)/sh4/libAFS.a $(PREFIX)/lib/dreamcast/
 
 $(BUILD)/host/afs: src/cli.c $(SOURCE) $(HEADER) Makefile

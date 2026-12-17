@@ -3101,7 +3101,7 @@ static int direct_stream_advance(
 int gdrom_direct_stream_transfer_aica(
         gdrom_direct_stream_t *stream, cdrom_request_t *owner,
         cdrom_request_t *transfer, void *buffer, size_t bytes,
-        uint32_t timeout, gdrom_direct_result_t *result) {
+        uint32_t timeout, uint64_t safe_until, gdrom_direct_result_t *result) {
     uintptr_t address = (uintptr_t)buffer;
     uint32_t physical = address & MEM_AREA_CACHE_MASK;
     uint64_t deadline = timer_ms_gettime64() + timeout;
@@ -3120,6 +3120,17 @@ int gdrom_direct_stream_transfer_aica(
         return -1;
     }
 
+    /* Include worker scheduling delay and leave room for a forced stop.
+       poll_aica_dma rechecks the absolute limit under the interrupt mask. */
+    if(safe_until) {
+        if(safe_until <= GDROM_AICA_RETIRE_MS) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        safe_until -= GDROM_AICA_RETIRE_MS;
+        if(deadline > safe_until)
+            deadline = safe_until;
+    }
     result->phase = GDROM_DIRECT_PHASE_WAIT_DMA;
     int rv = poll_aica_dma(physical, bytes, deadline, result);
     result->transferred = result->dma_transferred;

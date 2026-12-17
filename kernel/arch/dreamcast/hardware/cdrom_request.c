@@ -936,11 +936,18 @@ static int process_direct_stream_transfer(
        so zero selects a generous bounded transport default instead. */
     timeout = transfer->timeout ? transfer->timeout
                                 : DIRECT_STREAM_TRANSFER_TIMEOUT_MS;
-    if((transfer->aica_stream ? gdrom_direct_stream_transfer_aica
-                              : gdrom_direct_stream_transfer)(
+    int rv;
+    if(transfer->aica_stream)
+        rv = gdrom_direct_stream_transfer_aica(
             stream, session->owner_request, transfer,
             transfer->dma_segment.buffer, transfer->dma_segment.io_bytes,
-            timeout, &transport) < 0) {
+            timeout, transfer->deadline, &transport);
+    else
+        rv = gdrom_direct_stream_transfer(
+            stream, session->owner_request, transfer,
+            transfer->dma_segment.buffer, transfer->dma_segment.io_bytes,
+            timeout, &transport);
+    if(rv < 0) {
         error = errno;
         result = direct_error_result(error, &transport);
     }
@@ -2049,7 +2056,8 @@ int cdrom_stream_session_wait(
 
 static cdrom_request_t *stream_transfer_async(
     cdrom_stream_session_t *session, void *buffer, size_t bytes,
-    uint32_t timeout, cdrom_request_finalizer_t aica_release, void *writer,
+    uint32_t timeout, uint64_t safe_until,
+    cdrom_request_finalizer_t aica_release, void *writer,
     cdrom_request_callback_t callback, void *callback_data) {
     cdrom_request_t *request;
     uintptr_t address = (uintptr_t)buffer;
@@ -2077,7 +2085,8 @@ static cdrom_request_t *stream_transfer_async(
     request->timeout = timeout;
     request->callback = callback;
     request->callback_data = callback_data;
-    request->aica_stream = aica_release != NULL;
+    request->aica_stream = aica_release != NULL || safe_until != 0;
+    request->deadline = safe_until;
     request->finalizer = aica_release;
     request->finalizer_data = writer;
     request->dma_read = true;
@@ -2152,16 +2161,17 @@ cdrom_request_t *cdrom_stream_session_transfer_async(
     cdrom_stream_session_t *session, void *buffer, size_t bytes,
     uint32_t timeout, cdrom_request_callback_t callback,
     void *callback_data) {
-    return stream_transfer_async(session, buffer, bytes, timeout, NULL, NULL,
+    return stream_transfer_async(session, buffer, bytes, timeout, 0, NULL, NULL,
                                  callback, callback_data);
 }
 
 cdrom_request_t *cdrom_stream_session_transfer_aica_internal(
     cdrom_stream_session_t *session, void *buffer, size_t bytes,
-    uint32_t timeout, cdrom_request_finalizer_t release, void *writer,
+    uint32_t timeout, uint64_t safe_until,
+    cdrom_request_finalizer_t release, void *writer,
     cdrom_request_callback_t callback, void *callback_data) {
-    return stream_transfer_async(session, buffer, bytes, timeout, release, writer,
-                                 callback, callback_data);
+    return stream_transfer_async(session, buffer, bytes, timeout, safe_until,
+                                 release, writer, callback, callback_data);
 }
 
 int cdrom_stream_session_cancel(cdrom_stream_session_t *session) {

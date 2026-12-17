@@ -22,6 +22,10 @@ OBJS = snd_iface.o \
 	snd_pcm_split.o \
 	snd_pcm16_sq.o
 
+ifneq ($(KOS_SUBARCH), naomi)
+    OBJS += snd_gdstream.o
+endif
+
 KOS_CFLAGS += -I $(KOS_BASE)/kernel/arch/dreamcast/include/dc/sound
 
 SUBDIRS = arm

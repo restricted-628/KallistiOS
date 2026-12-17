@@ -29,3 +29,21 @@ retained halt policy before any client regains access.
 This probe provides a byte-integrity check. Maple, networking and audio
 latency during direct AICA transfers require physical measurements before
 using the transport for live streaming.
+
+## Looping playback
+
+Run `make playback` to build `playback.elf` and generate `tones.afs`. Include
+the archive at the root of the data track, for example with
+`mkdcdisc -N -m -e playback.elf -f tones.afs -o playback.cdi`.
+The probe plays stereo PCM16, mono PCM8 and mono AICA ADPCM in order.
+`GDAUDIO PASS` requires advancing playheads, repeated source wraps and no
+recovery. Listen for dropouts and check the stereo placement on a console.
+
+Initialize `snd_stream` before opening a player. Use `snd_gdstream_open_fad`,
+`snd_gdstream_open` or `kosdec_afs_gdstream_open`. Store whole banks with
+left-channel sectors followed by right-channel sectors for stereo. A loop
+must join cleanly at its endpoints. ADPCM carries its decoder state across
+the wrap. The worker starts asynchronously and loops until close. On a
+missed deadline it stops and re-primes from the beginning, which can cause a
+gap. The worker holds the sound stream lock during a refill. Measure the
+impact on other streams and peripherals before relying on it in a game.
