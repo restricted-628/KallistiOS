@@ -82,7 +82,7 @@ static int append_entry(const vmu_root_t *root, const uint16_t *old_fat,
                         size_t fat_entries, vmu_dir_t *entry,
                         vmufs_defrag_plan_t *plan, uint16_t *next_target,
                         bool descending) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMUFS_FAT_ENTRY_COUNT];
     size_t first = plan->live_blocks;
 
     if(vmufs_chain_collect(root, old_fat, fat_entries, entry, blocks,

@@ -16,6 +16,7 @@
 
 typedef struct maple_device maple_device_t;
 
+#define VMUFS_FAT_ENTRY_COUNT (VMUFS_BLOCK_SIZE / sizeof(uint16_t))
 #define VMUFS_TRANSACTION_CANCELLED (-9)
 
 typedef enum vmufs_transaction_phase {

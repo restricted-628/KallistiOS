@@ -60,7 +60,7 @@ int vmufs_root_validate_at(const vmu_root_t *root, size_t card_blocks,
 
     /* KOS currently transfers one complete FAT block per operation. Refuse a
        larger geometry instead of allocating it and silently using only block 0. */
-    if(root->fat_size != 1 || root->blk_cnt > VMUFS_BLOCK_SIZE / sizeof(uint16_t)) {
+    if(root->fat_size != 1 || root->blk_cnt > VMUFS_FAT_ENTRY_COUNT) {
         errno = ENOTSUP;
         return -1;
     }

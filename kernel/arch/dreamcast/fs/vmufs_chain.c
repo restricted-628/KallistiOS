@@ -12,8 +12,6 @@
 
 #include "vmufs_internal.h"
 
-#define VMUFS_FAT_ENTRY_COUNT (VMUFS_BLOCK_SIZE / sizeof(uint16_t))
-
 int vmufs_chain_collect(const vmu_root_t *root, const uint16_t *fat,
                         size_t fat_entries, const vmu_dir_t *entry,
                         uint16_t *blocks, size_t block_capacity) {

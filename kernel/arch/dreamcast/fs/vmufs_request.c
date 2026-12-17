@@ -767,10 +767,10 @@ vmufs_request_t *vmufs_format_async(
     vmufs_format_mode_t mode, vmufs_request_callback_t callback,
     void *callback_data) {
     vmu_root_t root;
-    uint16_t fat[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t fat[VMUFS_FAT_ENTRY_COUNT];
 
     if(vmufs_format_build(options, &root, fat,
-                          sizeof(fat) / sizeof(fat[0])) < 0)
+                          __array_size(fat)) < 0)
         return NULL;
     const vmufs_request_submission_t submission = {
         .operation = VMUFS_REQUEST_FORMAT,

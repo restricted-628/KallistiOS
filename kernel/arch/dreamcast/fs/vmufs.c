@@ -279,7 +279,7 @@ static int vmufs_file_read_bounded(maple_device_t *dev,
                                    const vmu_root_t *root,
                                    const uint16_t *fat, size_t fat_entries,
                                    const vmu_dir_t *dirent, void *outbuf) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMUFS_FAT_ENTRY_COUNT];
     uint8_t *out = outbuf;
 
     if(!dev || !root || !fat || !dirent || !outbuf) {
@@ -291,7 +291,7 @@ static int vmufs_file_read_bounded(maple_device_t *dev,
        metadata therefore cannot select a metadata block, index beyond the FAT,
        loop over one block, or leave a partially filled output buffer. */
     if(vmufs_chain_collect(root, fat, fat_entries, dirent, blocks,
-                           sizeof(blocks) / sizeof(blocks[0])) < 0) {
+                           __array_size(blocks)) < 0) {
         char fn[13] = {0};
 
         memcpy(fn, dirent->filename, sizeof(dirent->filename));
@@ -323,7 +323,7 @@ static int vmufs_file_read_bounded(maple_device_t *dev,
 int vmufs_file_read(maple_device_t *dev, const uint16_t *fat,
                     const vmu_dir_t *dirent, void *outbuf) {
     vmu_root_t root = {
-        .blk_cnt = VMUFS_BLOCK_SIZE / sizeof(uint16_t)
+        .blk_cnt = VMUFS_FAT_ENTRY_COUNT
     };
 
     return vmufs_file_read_bounded(dev, &root, fat,
@@ -343,7 +343,7 @@ int vmufs_file_read_ex(maple_device_t *dev, const vmu_root_t *root,
 
 int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
                      vmu_dir_t *dir, vmu_dir_t *newdirent, const void *filebuf, int size) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMUFS_FAT_ENTRY_COUNT];
     const uint8_t *out = filebuf;
 
     if(!dev || !root || !fat || !dir || !newdirent || !filebuf || size <= 0) {
@@ -374,7 +374,7 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
     if(vmufs_chain_allocate(root, fat,
                             VMUFS_BLOCK_SIZE / sizeof(*fat),
                             newdirent->filetype, (size_t)size,
-                            blocks, sizeof(blocks) / sizeof(blocks[0])) < 0)
+                            blocks, __array_size(blocks)) < 0)
         return errno == ENOSPC ? -2 : -3;
 
     newdirent->firstblk = blocks[0];
@@ -406,7 +406,7 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
 }
 
 int vmufs_file_delete(const vmu_root_t *root, uint16_t *fat, vmu_dir_t *dir, const char *fn) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMUFS_FAT_ENTRY_COUNT];
 
     if(!root || !fat || !dir || !fn) {
         errno = EINVAL;
@@ -428,7 +428,7 @@ int vmufs_file_delete(const vmu_root_t *root, uint16_t *fat, vmu_dir_t *dir, con
     if(vmufs_chain_collect(root, fat,
                            VMUFS_BLOCK_SIZE / sizeof(*fat),
                            &dir[idx], blocks,
-                           sizeof(blocks) / sizeof(blocks[0])) < 0) {
+                           __array_size(blocks)) < 0) {
         dbglog(DBG_ERROR,
                "vmufs_file_delete: inconsistency -- corrupt FAT or dir\n");
         return -2;
@@ -962,7 +962,7 @@ int vmufs_read_blocks_observed(
     maple_device_t *dev, const char *fn, size_t first_block,
     void *outbuf, size_t block_count,
     const vmufs_transaction_observer_t *observer) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMUFS_FAT_ENTRY_COUNT];
     vmu_root_t root;
     vmu_dir_t *dir = NULL;
     uint16_t *fat = NULL;
@@ -998,7 +998,7 @@ int vmufs_read_blocks_observed(
     }
     if(vmufs_chain_collect(&root, fat,
                            (size_t)fatsize / sizeof(*fat), &dir[index],
-                           blocks, sizeof(blocks) / sizeof(blocks[0])) < 0) {
+                           blocks, __array_size(blocks)) < 0) {
         errno = EILSEQ;
         goto ex;
     }
@@ -1111,8 +1111,8 @@ int vmufs_rewrite_blocks_observed(
     maple_device_t *dev, const char *fn, size_t first_block,
     const void *inbuf, size_t block_count,
     const vmufs_transaction_observer_t *observer) {
-    uint16_t old_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
-    uint16_t new_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t old_blocks[VMUFS_FAT_ENTRY_COUNT];
+    uint16_t new_blocks[VMUFS_FAT_ENTRY_COUNT];
     uint8_t scratch[VMUFS_BLOCK_SIZE], verify[VMUFS_BLOCK_SIZE];
     vmu_root_t root;
     vmu_dir_t *dir = NULL;
@@ -1154,7 +1154,7 @@ int vmufs_rewrite_blocks_observed(
     if(vmufs_chain_collect(&root, fat,
                            (size_t)fatsize / sizeof(*fat), &dir[index],
                            old_blocks,
-                           sizeof(old_blocks) / sizeof(old_blocks[0])) < 0) {
+                           __array_size(old_blocks)) < 0) {
         errno = EILSEQ;
         goto out;
     }
@@ -1185,7 +1185,7 @@ int vmufs_rewrite_blocks_observed(
                             (size_t)fatsize / sizeof(*fat),
                             dir[index].filetype, dir[index].filesize,
                             new_blocks,
-                            sizeof(new_blocks) / sizeof(new_blocks[0])) < 0)
+                            __array_size(new_blocks)) < 0)
         goto out;
 
     for(size_t i = 0; i < dir[index].filesize; ++i) {
@@ -1279,8 +1279,8 @@ int vmufs_rewrite_blocks(maple_device_t *dev, const char *fn,
 int vmufs_write_observed(maple_device_t *dev, const char *fn,
                          const void *inbuf, int insize, int flags,
                          const vmufs_transaction_observer_t *observer) {
-    uint16_t old_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
-    uint16_t new_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t old_blocks[VMUFS_FAT_ENTRY_COUNT];
+    uint16_t new_blocks[VMUFS_FAT_ENTRY_COUNT];
     uint8_t verify[VMUFS_BLOCK_SIZE];
     vmu_root_t root;
     vmu_dir_t *dir = NULL, nd;
@@ -1311,7 +1311,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
             ~(VMUFS_BLOCK_SIZE - 1u) :
         VMUFS_BLOCK_SIZE;
     block_count = padded_size / VMUFS_BLOCK_SIZE;
-    if(block_count > VMUFS_BLOCK_SIZE / sizeof(uint16_t)) {
+    if(block_count > VMUFS_FAT_ENTRY_COUNT) {
         errno = ENOSPC;
         return -7;
     }
@@ -1378,8 +1378,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
         if(vmufs_chain_allocate(&root, fat,
                                 VMUFS_BLOCK_SIZE / sizeof(*fat),
                                 nd.filetype, block_count, new_blocks,
-                                sizeof(new_blocks) /
-                                    sizeof(new_blocks[0])) < 0) {
+                                __array_size(new_blocks)) < 0) {
             rv = errno == ENOSPC ? -7 : -4;
             goto ex;
         }
@@ -1475,8 +1474,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
         if(vmufs_chain_collect(&root, fat,
                                VMUFS_BLOCK_SIZE / sizeof(*fat),
                                &old_entry, old_blocks,
-                               sizeof(old_blocks) /
-                                   sizeof(old_blocks[0])) < 0) {
+                               __array_size(old_blocks)) < 0) {
             errno = EILSEQ;
             rv = -3;
             goto ex;
@@ -1487,8 +1485,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
         if(vmufs_chain_allocate(&root, fat,
                                 VMUFS_BLOCK_SIZE / sizeof(*fat),
                                 nd.filetype, block_count, new_blocks,
-                                sizeof(new_blocks) /
-                                    sizeof(new_blocks[0])) < 0) {
+                                __array_size(new_blocks)) < 0) {
             rv = errno == ENOSPC ? -7 : -4;
             goto ex;
         }
@@ -1955,7 +1952,7 @@ int vmufs_repair(maple_device_t *dev, vmufs_repair_result_t *result) {
 int vmufs_rename_observed(
     maple_device_t *dev, const char *old_name, const char *new_name,
     const vmufs_transaction_observer_t *observer) {
-    uint16_t replaced_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t replaced_blocks[VMUFS_FAT_ENTRY_COUNT];
     vmu_root_t root;
     vmu_dir_t *dir = NULL;
     uint16_t *fat = NULL;
@@ -2008,8 +2005,7 @@ int vmufs_rename_observed(
         if(vmufs_chain_collect(&root, fat,
                                VMUFS_BLOCK_SIZE / sizeof(*fat),
                                &dir[new_index], replaced_blocks,
-                               sizeof(replaced_blocks) /
-                                   sizeof(replaced_blocks[0])) < 0) {
+                               __array_size(replaced_blocks)) < 0) {
             errno = EILSEQ;
             goto ex;
         }

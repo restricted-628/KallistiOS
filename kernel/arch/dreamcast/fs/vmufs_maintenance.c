@@ -17,8 +17,6 @@
 
 #include "vmufs_internal.h"
 
-#define FAT_ENTRIES (VMUFS_BLOCK_SIZE / sizeof(uint16_t))
-
 static int valid_device(maple_device_t *dev) {
     if(!dev || !(dev->info.functions & MAPLE_FUNC_MEMCARD)) {
         errno = EINVAL;
@@ -52,8 +50,8 @@ int vmufs_format_observed(maple_device_t *dev,
                           const vmufs_transaction_observer_t *observer) {
     vmu_root_t root;
     vmu_root_t verify_root;
-    uint16_t fat[FAT_ENTRIES];
-    uint16_t verify_fat[FAT_ENTRIES];
+    uint16_t fat[VMUFS_FAT_ENTRY_COUNT];
+    uint16_t verify_fat[VMUFS_FAT_ENTRY_COUNT];
     uint8_t blank[VMUFS_BLOCK_SIZE] = {0};
     size_t data_blocks = mode == VMUFS_FORMAT_FULL ? 241u : 0u;
     size_t total_blocks = mode == VMUFS_FORMAT_FULL ? 257u : 16u;
@@ -63,7 +61,7 @@ int vmufs_format_observed(maple_device_t *dev,
 
     if(!valid_device(dev) ||
        (mode != VMUFS_FORMAT_QUICK && mode != VMUFS_FORMAT_FULL) ||
-       vmufs_format_build(options, &root, fat, FAT_ENTRIES) < 0)
+       vmufs_format_build(options, &root, fat, VMUFS_FAT_ENTRY_COUNT) < 0)
         return -1;
 
     transaction_update(observer, VMUFS_TRANSACTION_PREPARING, 0,
@@ -154,12 +152,12 @@ static int execute_move(maple_device_t *dev, vmu_root_t *root,
                         size_t *data_completed, size_t data_blocks) {
     const uint16_t *targets = &schedule->targets[step->target_offset];
     vmu_dir_t *entry = &directory[step->directory_index];
-    uint16_t old_blocks[FAT_ENTRIES];
-    uint16_t staging_fat[FAT_ENTRIES];
+    uint16_t old_blocks[VMUFS_FAT_ENTRY_COUNT];
+    uint16_t staging_fat[VMUFS_FAT_ENTRY_COUNT];
     uint8_t verify[VMUFS_BLOCK_SIZE];
 
-    if(vmufs_chain_collect(root, fat, FAT_ENTRIES, entry, old_blocks,
-                           FAT_ENTRIES) < 0)
+    if(vmufs_chain_collect(root, fat, VMUFS_FAT_ENTRY_COUNT, entry, old_blocks,
+                           VMUFS_FAT_ENTRY_COUNT) < 0)
         return -1;
 
     for(size_t i = 0; i < step->block_count; ++i) {
@@ -290,7 +288,7 @@ int vmufs_defragment_observed(
     for(size_t i = 0; i < directory_bytes / sizeof(*directory); ++i)
         directory[i].dirty = 0;
 
-    if(vmufs_defrag_schedule_build(&root, fat, FAT_ENTRIES, directory,
+    if(vmufs_defrag_schedule_build(&root, fat, VMUFS_FAT_ENTRY_COUNT, directory,
                                     directory_bytes / sizeof(*directory),
                                     schedule) < 0)
         goto out;
