@@ -8,6 +8,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-17 — Compact skeleton transforms
+
+- Update SH4ZAM from `f3c3c017` to `039c904d`. Compose normalized joint
+  rotations, translations and scales directly in XMTRX and store the compact
+  affine result. Rebuild consumers of the inline headers.
+
 ## 2026-12-17 — Direct GD-ROM audio playback
 
 - Add opt-in double-buffered playback from a FAD, an ISO9660 range or a

@@ -118,8 +118,8 @@ static int compact_finite(const shz_mat3x4_t *matrix) {
 
 /* Match animation's TRS admission, but retain the quaternion norm for use
    below rather than validating and normalizing it in separate passes. */
-static int local_affine(const anim_transform_t *source, uint32_t flags,
-                        shz_mat3x4_t *out) {
+static int compose_affine(const anim_transform_t *source, uint32_t flags,
+                          const shz_mat3x4_t *parent, shz_mat3x4_t *out) {
     shz_quat_t q = shz_quat_init(source->rotation.w, source->rotation.x,
                                 source->rotation.y, source->rotation.z);
     float norm;
@@ -140,22 +140,24 @@ static int local_affine(const anim_transform_t *source, uint32_t flags,
     else
         q = shz_quat_scale(q, shz_inv_sqrtf_fsrra(norm));
 
-    /* SH4ZAM's quaternion initializer supplies the rotation columns. Only
-       this small local temporary is 4x4; no full world-matrix array or
-       subsequent world-packing pass is required. */
-    shz_mat4x4_t rotation;
-    shz_mat4x4_init_rotation_quat(&rotation, q);
-    const int unit_scale = flags & PVR_CHUNK_NODE_SUPPRESS_SCALE;
-    out->col[0] = shz_vec3_scale(rotation.col[0].xyz,
-                                unit_scale ? 1.0f : source->scale.x);
-    out->col[1] = shz_vec3_scale(rotation.col[1].xyz,
-                                unit_scale ? 1.0f : source->scale.y);
-    out->col[2] = shz_vec3_scale(rotation.col[2].xyz,
-                                unit_scale ? 1.0f : source->scale.z);
-    out->col[3] = flags & PVR_CHUNK_NODE_SUPPRESS_TRANSLATION ?
+    const shz_vec3_t scale = flags & PVR_CHUNK_NODE_SUPPRESS_SCALE ?
+        shz_vec3_init(1.0f, 1.0f, 1.0f) :
+        shz_vec3_init(source->scale.x, source->scale.y, source->scale.z);
+    const shz_vec3_t pos = flags & PVR_CHUNK_NODE_SUPPRESS_TRANSLATION ?
         shz_vec3_init(0.0f, 0.0f, 0.0f) :
         shz_vec3_init(source->translation.x, source->translation.y,
                       source->translation.z);
+
+    /* The walk owns XMTRX. Compose directly into the parent and store only
+       the three affine rows needed by the next joint. */
+    if(parent) {
+        shz_xmtrx_load_3x4(parent);
+        shz_xmtrx_trs_quat(&pos, q, &scale);
+    }
+    else {
+        shz_xmtrx_init_trs_quat(&pos, q, &scale);
+    }
+    shz_xmtrx_store_3x4(out);
     return 0;
 }
 
@@ -166,8 +168,6 @@ int pvr_chunk_hierarchy_pose_build_affine(
     pvr_chunk_skeleton_affine_pose_t *prepared) {
     region_t input[4], output[2];
     shz_mat4x4_t saved;
-    const shz_mat3x4_t identity = {.elem = {
-        1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}};
     if(region_init(&input[0], hierarchy, 1, sizeof(*hierarchy),
                    _Alignof(pvr_chunk_hierarchy_affine_t)) < 0)
         return -1;
@@ -198,15 +198,13 @@ int pvr_chunk_hierarchy_pose_build_affine(
     *prepared = (pvr_chunk_skeleton_affine_pose_t){NULL, 0};
     shz_xmtrx_store_4x4(&saved);
     for(size_t i = 0; i < hierarchy->node_count; ++i) {
-        shz_mat3x4_t transform;
         const pvr_chunk_hierarchy_affine_node_t *node = hierarchy->nodes + i;
         const shz_mat3x4_t *parent = node->parent_index == PVR_CHUNK_NODE_NONE ?
-            (root ? root : &identity) : storage + node->parent_index;
-        if(local_affine(local + i, node->flags, &transform) < 0) {
+            root : storage + node->parent_index;
+        if(compose_affine(local + i, node->flags, parent, storage + i) < 0) {
             shz_xmtrx_load_4x4(&saved);
             return -1;
         }
-        shz_xmtrx_load_apply_store_3x4(storage + i, parent, &transform);
         if(!compact_finite(storage + i)) {
             shz_xmtrx_load_4x4(&saved);
             errno = ERANGE;

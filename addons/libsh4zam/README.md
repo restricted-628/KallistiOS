@@ -9,13 +9,18 @@ adapter and integration documentation; separate KOS helpers live under
 ## Source ownership and initialization
 
 `upstream/` is a Git submodule pinned to
-`f3c3c017b064bd8dcde0395cb38655d33ca300dd`, from
+`039c904de97784e3559e787e5d8e4edcb1b790ad`, from
 `https://github.com/gyrovorbis/sh4zam.git`. Upstream history, author notices,
 and license are retained; no local source patches are applied. Updating
 the dependency remains a separate reviewed change, not an automatic checkout
 of a moving branch.
 
-This advances `865d9dd4` with fused XMTRX translation, Euler rotation and
+This advances `f3c3c017` with fused quaternion and axis-angle transforms
+and XMTRX initializers. Compact skeletons use `shz_xmtrx_init_trs_quat`
+for an unparented node and `shz_xmtrx_trs_quat` to compose with a parent.
+The pose builder restores the caller's XMTRX after the walk.
+
+The previous update added fused XMTRX translation, Euler rotation and
 scale for XYZ, ZYX, ZXY, YXZ and YZX in radians or 16-bit angles. Rebuild
 inline consumers. The combined transform post-multiplies the parent and
 computes all four components of the translated column for projected parents.

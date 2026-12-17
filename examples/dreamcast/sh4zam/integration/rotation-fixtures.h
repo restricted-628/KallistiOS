@@ -149,6 +149,16 @@ static bool verify_release_rotations(void) {
                 expected.elem[12+c] = pos.e[c];
             }
             rotation_product_oracle(&product, &base, &expected);
+            shz_xmtrx_load_4x4(&base);
+            shz_xmtrx_init_trs_quat(&pos, q, &scale);
+            shz_xmtrx_store_4x4(&actual);
+            if(rotation_control() != control || !rotation_matches(&actual, &expected))
+                return false;
+            shz_xmtrx_load_4x4(&base);
+            shz_xmtrx_trs_quat(&pos, q, &scale);
+            shz_xmtrx_store_4x4(&actual);
+            if(rotation_control() != control || !rotation_matches(&actual, &product))
+                return false;
             for(unsigned ticks = 0; ticks < 2; ++ticks) {
                 shz_xmtrx_load_4x4(&base);
                 rotation_trs_call(order, &pos, &scale, x, y, z,
