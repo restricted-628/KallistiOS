@@ -47,6 +47,7 @@ __BEGIN_DECLS
 #define MOUSE_DOWNBUTTON    BIT(5)  /**< \brief Down auxiliary button */
 #define MOUSE_LEFTAUXBUTTON BIT(6)  /**< \brief Left auxiliary button */
 #define MOUSE_RIGHTAUXBUTTON BIT(7) /**< \brief Right auxiliary button */
+#define MOUSE_BUTTONS       GENMASK(3, 0) /**< \brief Original four mouse buttons. */
 /** @} */
 
 /** \defgroup   mouse_axes   Axes
