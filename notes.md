@@ -791,6 +791,15 @@ examples then use asynchronous ISO9660 playback and retire the reader
 before releasing its file and cache. Keep blocking and VFS paths available.
 Simulated drive latency is not a physical playback guarantee.
 
+### KOS Video (2026-12-17)
+
+KVX is the name for both audio layouts. Keep layout identifiers internal
+to the file format. The optional [banked player](addons/libkosdec/libKVX/README.md)
+uses one serialized file position and finite direct audio. Polls can block
+during guarded refills; the example uses an ordinary thread, not a cooperative
+fiber. Keep the finite extension private to this build. No change to default
+KOSdec builds, the looping playback API or the direct DMA safety contract.
+
 ### KOSdec compiler settings (2026-12-13)
 
 Use `-O3` for the MPEG picture decoder and bounded two-way loop unrolling

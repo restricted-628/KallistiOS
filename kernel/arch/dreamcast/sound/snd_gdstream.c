@@ -18,6 +18,10 @@
 
 #include "../hardware/gdrom_direct_internal.h"
 
+#ifdef KOS_GDSTREAM_FINITE
+#include "snd_gdstream_finite.h"
+#endif
+
 #define SECTOR GDROM_DIRECT_SECTOR_SIZE
 #define SETUP_MS 2000
 #define BURST_SECTORS 2
@@ -37,6 +41,12 @@ struct snd_gdstream {
     uintptr_t base[2];
     uint64_t last_fill;
     cdrom_stream_session_t *session;
+#ifdef KOS_GDSTREAM_FINITE
+    snd_gdstream_plan_t plan;
+    uint64_t cursor, observed_ms, last_motion;
+    bool seen;
+    int terminal;
+#endif
 };
 
 static bool stopping(snd_gdstream_t *p) {
@@ -121,6 +131,15 @@ static int playback_window(snd_gdstream_t *p, unsigned half, uint64_t *until) {
 static int read_bank(snd_gdstream_t *p, uintptr_t addresses[2], uint64_t until) {
     size_t count = p->half_bytes / SECTOR * p->config.channels;
     cdrom_stream_session_status_t state;
+#ifdef KOS_GDSTREAM_FINITE
+    if(p->plan.count) {
+        if(p->status.banks >= p->plan.count) {
+            errno = EPIPE;
+            return -1;
+        }
+        p->next = p->plan.offsets[p->status.banks];
+    }
+#endif
     if(p->fd != FILEHND_INVALID) {
         off_t offset = (off_t)((p->first + p->next) * SECTOR);
         if(fs_seek(p->fd, offset, SEEK_SET) != offset)
@@ -183,7 +202,12 @@ static int read_bank(snd_gdstream_t *p, uintptr_t addresses[2], uint64_t until) 
     p->next += count;
     irq_mask_t irq = irq_disable();
     ++p->status.banks;
-    if(p->next == p->sectors) {
+#ifdef KOS_GDSTREAM_FINITE
+    bool cyclic = !p->plan.count;
+#else
+    bool cyclic = true;
+#endif
+    if(cyclic && p->next == p->sectors) {
         p->next = 0;
         ++p->status.wraps;
     }
@@ -284,7 +308,7 @@ static void *playback_worker(void *data) {
     return NULL;
 }
 
-static snd_gdstream_t *open_source(const char *path, uint32_t first,
+static snd_gdstream_t *create_source(const char *path, file_t source, uint32_t first,
         uint32_t sectors, gdrom_direct_sector_type_t type,
         const snd_gdstream_config_t *config) {
     snd_stream_status_t status;
@@ -320,8 +344,8 @@ static snd_gdstream_t *open_source(const char *path, uint32_t first,
         return NULL;
     p->fd = FILEHND_INVALID;
     p->handle = SND_STREAM_INVALID;
-    if(path) {
-        p->fd = fs_open(path, O_RDONLY);
+    if(path || source != FILEHND_INVALID) {
+        p->fd = path ? fs_open(path, O_RDONLY) : fs_dup(source);
         if(p->fd == FILEHND_INVALID)
             goto fail;
         if(fs_iso9660_get_backend() != FS_ISO9660_BACKEND_DIRECT) {
@@ -363,6 +387,11 @@ static snd_gdstream_t *open_source(const char *path, uint32_t first,
     p->channel[1] = status.channel[1];
     snd_stream_set_userdata(p->handle, p);
     snd_stream_set_callback_direct(p->handle, fill);
+#ifdef KOS_GDSTREAM_FINITE
+    /* Only the finite API takes a shared descriptor and polls externally. */
+    if(source != FILEHND_INVALID)
+        return p;
+#endif
     kthread_attr_t attr = { .label = "[GD audio]", .stack_size = 32768 };
     p->worker = thd_create_ex(&attr, playback_worker, p);
     if(p->worker)
@@ -381,6 +410,10 @@ fail:
     }
 }
 
+#ifdef KOS_GDSTREAM_FINITE
+#include "snd_gdstream_finite.inc"
+#endif
+
 snd_gdstream_t *snd_gdstream_open(const char *path, size_t offset, size_t bytes,
                                   const snd_gdstream_config_t *config) {
     if(!path || offset % SECTOR || bytes % SECTOR ||
@@ -388,7 +421,7 @@ snd_gdstream_t *snd_gdstream_open(const char *path, size_t offset, size_t bytes,
         errno = EINVAL;
         return NULL;
     }
-    return open_source(path, offset / SECTOR, bytes / SECTOR,
+    return create_source(path, FILEHND_INVALID, offset / SECTOR, bytes / SECTOR,
                        GDROM_DIRECT_SECTOR_MODE1, config);
 }
 
@@ -400,7 +433,7 @@ snd_gdstream_t *snd_gdstream_open_fad(uint32_t fad, size_t sectors,
         errno = EINVAL;
         return NULL;
     }
-    return open_source(NULL, fad, sectors, type, config);
+    return create_source(NULL, FILEHND_INVALID, fad, sectors, type, config);
 }
 
 int snd_gdstream_get_status(const snd_gdstream_t *p,

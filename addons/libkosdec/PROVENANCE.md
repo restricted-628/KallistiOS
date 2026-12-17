@@ -18,3 +18,7 @@ libTM2X and libDuck are independent implementations. Format and test references:
 and [Duck DK4](https://wiki.multimedia.cx/index.php/Duck_DK4_IMA_ADPCM).
 FFmpeg was used for independent DK3, DK4 and PCM16 comparisons. Only synthetic
 fixtures are included; no third-party decoder or media is linked or shipped.
+
+libKVX is an independent KOS Video implementation. Its host encoder uses
+libVQ. The tools and player link LZ4 separately. The tests generate synthetic
+inputs; no movie assets are included.

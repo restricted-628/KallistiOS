@@ -8,6 +8,14 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-17 — KOS Video (KVX)
+
+- Add opt-in KOSdec libKVX, host encoder, checker, bank repacker and
+  Dreamcast examples. Both layouts use VQ pictures and Yamaha ADPCM.
+- The banked player streams audio directly from disc into AICA RAM,
+  stops at logical EOF and does not restart on underrun. Ordinary looping
+  streams are unchanged. Retail playback timing remains unverified.
+
 ## 2026-12-17 — SH4DER and KOSMOS Maths
 
 - Advance SH4DER from `7ec21f87` to `b61c48de` and KOSMOS Maths from

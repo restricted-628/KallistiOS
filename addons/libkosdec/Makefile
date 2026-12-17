@@ -4,6 +4,9 @@
 .PHONY: duck duck-test duck-sanitize duck-install tm2x tm2x-test tm2x-sanitize tm2x-install tm2x-examples
 media_goal = $(if $(findstring -,$@),$(lastword $(subst -, ,$@)),sh4)
 media_build = $(if $(BUILD),BUILD=$(abspath $(BUILD))/$(1))
+.PHONY: kvx kvx-host kvx-test kvx-sanitize kvx-example kvx-banked
+kvx kvx-host kvx-test kvx-sanitize kvx-example kvx-banked:
+	$(MAKE) -C libKVX $(media_goal) $(call media_build,kvx)
 duck duck-test duck-sanitize duck-install:
 	$(MAKE) -C libDuck $(media_goal) $(call media_build,duck)
 tm2x tm2x-test tm2x-sanitize tm2x-install:

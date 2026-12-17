@@ -6,6 +6,7 @@ KOSdec groups independently linkable Dreamcast media components:
 - [libSFD](libSFD/README.md): managed movie input, video decoding and presentation, with optional synchronized ADX playback.
 - [libDuck](libDuck/README.md): standalone DK3 stereo and DK4 mono/stereo ADPCM to PCM16.
 - [libTM2X](libTM2X/README.md): Duck TrueMotion 2X AVI, with optional libDuck audio, asynchronous direct ISO/AFS input and PVR/AICA playback.
+- [libKVX](libKVX/README.md): experimental KOS Video (KVX), with two-level VQ, bounded LZ4 blocks and native Yamaha ADPCM.
 - [libAHX](libAHX/README.md): incremental mono AHX decoding and streaming PCM16.
 - `libMP2`: [MPEG-1 Audio Layer II](libMP2/README.md) to PCM16, with incremental input.
 - [libAFS](libAFS/README.md): bounded archive reader, resident partition lookup, sparse overlays and host authoring.
@@ -31,6 +32,11 @@ make test
 make sanitize
 make install PREFIX=/path/to/isolated/addons
 ```
+
+For KVX, use `make kvx` for the SH-4 library or `make kvx-host kvx-test`
+for the host tools and tests. `make kvx-example kvx-banked` builds the
+interleaved and direct-audio examples. See [libKVX](libKVX/README.md)
+for LZ4 requirements, repacking and playback.
 
 SH-4 builds default to `-O2`. GCC builds the MPEG and TM2X picture decoders
 at `-O3` and enables at most two-way loop unrolling in the ADX predictor. An explicit
