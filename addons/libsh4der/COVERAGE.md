@@ -1,6 +1,6 @@
 # SH4DER and SH4DOW integration coverage
 
-Pinned source: SH4DER `7ec21f87`, including SH4DOW and KOSMOS Maths `c5f875af`.
+Pinned source: SH4DER `b61c48de`, including SH4DOW and KOSMOS Maths `026cad78`.
 The rows below cover the fork adapters, not every upstream demo or header.
 Availability of a math header alone does not establish renderer integration.
 

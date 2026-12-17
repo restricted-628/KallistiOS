@@ -1,7 +1,7 @@
 # SH4DER-PVR for KOS Experimental
 
 Pinned dependency: [JiltedValkyrie/SH4DER-PVR](https://github.com/JiltedValkyrie/SH4DER-PVR)
-at `7ec21f870bf2ccdb466bac84d1cce9df93f1839c`. Initialize these dependencies
+at `b61c48de803e9363640b2225232017ecaa885443`. Initialize these dependencies
 from the KOS root:
 
 ```sh
@@ -11,8 +11,17 @@ git -C addons/libsh4der/upstream submodule update --init -- third_party/kosmaths
 
 The addon and its consumers use KOS's SH4ZAM pin. The public upstream colour,
 look, PSM raster, SQ sender and view-cull headers also use KOSMOS Maths at
-`c5f875af3f94e3f4ead3cb63e78ce7b109409c66`. Use the flat header names
+`026cad788a378c08b7676016acad064367c46367`. Use the flat header names
 (for example, `<ksma_colour.h>`); older `<kosmaths/...>` includes still work.
+
+Use `<ksma_mesh.h>` to validate and adopt indexed records or bake them in
+strip order. The mesh retains a pointer to the polygon header, so keep that
+header alive while drawing. `<ksma_mesh_lit.h>` and `<ksma_mesh_lit2.h>`
+provide lit submission. `<ksma_light2_pass.h>` can update vertex colours in
+place. For two-bone seams use `<ksma_seam.h>` or `<ksma_seam_pair.h>`.
+Nonempty seam and light passes overwrite XMTRX. Reload the draw matrix
+before submitting a mesh. These helpers are opt-in. Compact keeps its
+existing clipping and submission paths.
 
 Use `<ksma_twiddle.h>` to prepare a 4-bit paletted texture in RAM before
 upload. `<ksma_strips.h>` provides short-strip projection and clipping

@@ -8,6 +8,13 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-17 — SH4DER and KOSMOS Maths
+
+- Advance SH4DER from `7ec21f87` to `b61c48de` and KOSMOS Maths from
+  `c5f875af` to `026cad78`. Preserve triangle winding when a clipped strip
+  restarts on an odd triangle. Expose mesh, lighting and two-bone seam
+  helpers while keeping scene and DMA ownership in KOS.
+
 ## 2026-12-17 — Compact skeleton transforms
 
 - Update SH4ZAM from `f3c3c017` to `039c904d`. Compose normalized joint
