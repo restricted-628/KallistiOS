@@ -758,6 +758,54 @@ int gdrom_direct_aica_fill(gdrom_direct_aica_reservation_t reservation,
                           gdrom_direct_sector_type_t sector_type,
                           uint32_t timeout, gdrom_direct_result_t *result);
 
+/** \brief Queue an owned, direct GD-to-wave-RAM load.
+
+    Same formats and hardware restrictions as gdrom_direct_load_aica().
+    Reserves before submission and writes *sound_offset only on success.
+    Keep outputs valid until request completion and callback data through
+    callback return. Wait for callback retirement before request destruction.
+    The 1..500 ms deadline starts on execution. Submission is asynchronous,
+    but each DMA and FIFO drain still masks IRQs. Cancellation cannot interrupt
+    that window. Do not rely on real-time audio or peripheral deadlines.
+
+    \return A normal CD request, or NULL with errno set.
+*/
+cdrom_request_t *gdrom_direct_load_aica_async(
+    uint32_t *sound_offset, uint32_t fad, size_t sectors,
+    gdrom_direct_sector_type_t type, uint32_t timeout,
+    gdrom_direct_result_t *result, cdrom_request_callback_t callback,
+    void *callback_data);
+
+/** \brief Queue gdrom_direct_aica_fill() with the async load lifetime rules.
+
+    Pins the next contiguous extent before submission. Wait for terminal
+    success before advancing byte_offset. On failure the prefix is unchanged.
+    A cancellation request or wait timeout alone does not release the writer.
+
+    \return A normal CD request, or NULL with errno set.
+*/
+cdrom_request_t *gdrom_direct_aica_fill_async(
+    gdrom_direct_aica_reservation_t reservation, size_t byte_offset,
+    uint32_t fad, size_t sectors, gdrom_direct_sector_type_t type,
+    uint32_t timeout, gdrom_direct_result_t *result,
+    cdrom_request_callback_t callback, void *callback_data);
+
+/** \brief Drain a ready direct CD_READ2 session into reserved wave RAM.
+
+    Submit 1..16 whole 2048-byte sectors per request, one transfer at a time.
+    BIOS sessions and partial data tails are rejected. Use consecutive offsets
+    or rotate independent reservations. Only adopt a fully loaded reservation.
+    Never refill a playing buffer. The deadline, IRQ and retirement rules of
+    gdrom_direct_load_aica_async() apply. A transport error ends the session.
+
+    \return A normal transfer request, or NULL with errno set.
+*/
+cdrom_request_t *gdrom_direct_aica_stream_transfer_async(
+    cdrom_stream_session_t *session,
+    gdrom_direct_aica_reservation_t reservation, size_t byte_offset,
+    size_t sectors, uint32_t timeout, cdrom_request_callback_t callback,
+    void *callback_data);
+
 /** \brief Publish a fully filled reservation as an ordinary sound allocation.
 
     Call from an IRQ-enabled thread. On success, invalidates the token and
@@ -867,8 +915,8 @@ cdrom_request_t *gdrom_direct_read_sectors_dma_gaps_async(
 
     This format-selecting counterpart to \ref cdrom_stream_session_start issues one
     `CD_READ2` packet command and leaves its read-ahead range resident in the
-    drive buffer. The application drains that range with ordinary
-    \ref cdrom_stream_session_transfer_async requests. No BIOS GD-ROM command
+    drive buffer. Drain it with \ref cdrom_stream_session_transfer_async
+    or \ref gdrom_direct_aica_stream_transfer_async. No BIOS GD-ROM command
     server syscall is used by either the session or its transfers.
 
     The session owns G1 continuously until its full range is transferred,

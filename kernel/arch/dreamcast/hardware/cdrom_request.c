@@ -86,6 +86,7 @@ struct cdrom_request {
     bool no_op;
     bool dma_read;
     bool direct_dma;
+    bool aica_stream;
     gdrom_direct_sector_type_t direct_sector_type;
     cdrom_request_dma_segment_t dma_segment;
     size_t io_completed_base;
@@ -935,7 +936,8 @@ static int process_direct_stream_transfer(
        so zero selects a generous bounded transport default instead. */
     timeout = transfer->timeout ? transfer->timeout
                                 : DIRECT_STREAM_TRANSFER_TIMEOUT_MS;
-    if(gdrom_direct_stream_transfer(
+    if((transfer->aica_stream ? gdrom_direct_stream_transfer_aica
+                              : gdrom_direct_stream_transfer)(
             stream, session->owner_request, transfer,
             transfer->dma_segment.buffer, transfer->dma_segment.io_bytes,
             timeout, &transport) < 0) {
@@ -943,7 +945,7 @@ static int process_direct_stream_transfer(
         result = direct_error_result(error, &transport);
     }
     else {
-        if(transfer->dma_segment.data_bytes
+        if(!transfer->aica_stream && transfer->dma_segment.data_bytes
                 < transfer->dma_segment.io_bytes) {
             memset((uint8_t *)transfer->dma_segment.buffer
                        + transfer->dma_segment.data_bytes,
@@ -963,6 +965,10 @@ static int process_direct_stream_transfer(
         session->status.transferred_bytes += transfer->status.io_bytes;
         session->status.completed_bytes += transfer->status.data_bytes;
         session->status.remaining_bytes -= transfer->status.io_bytes;
+    }
+    else {
+        /* Close admission before a failure callback can queue a new writer. */
+        session->closing = true;
     }
     irq_restore(irq);
 
@@ -1034,12 +1040,8 @@ static void process_direct_stream_session(cdrom_request_t *request) {
         }
 
         result = process_direct_stream_transfer(session, stream);
-        if(result != ERR_OK) {
-            irq_mask_t irq = irq_disable();
-            session->closing = true;
-            irq_restore(irq);
+        if(result != ERR_OK)
             break;
-        }
     }
 
 finished:
@@ -2045,10 +2047,10 @@ int cdrom_stream_session_wait(
     return status ? cdrom_stream_session_get_status(session, status) : 0;
 }
 
-cdrom_request_t *cdrom_stream_session_transfer_async(
+static cdrom_request_t *stream_transfer_async(
     cdrom_stream_session_t *session, void *buffer, size_t bytes,
-    uint32_t timeout, cdrom_request_callback_t callback,
-    void *callback_data) {
+    uint32_t timeout, cdrom_request_finalizer_t aica_release, void *writer,
+    cdrom_request_callback_t callback, void *callback_data) {
     cdrom_request_t *request;
     uintptr_t address = (uintptr_t)buffer;
     size_t data_bytes;
@@ -2075,6 +2077,9 @@ cdrom_request_t *cdrom_stream_session_transfer_async(
     request->timeout = timeout;
     request->callback = callback;
     request->callback_data = callback_data;
+    request->aica_stream = aica_release != NULL;
+    request->finalizer = aica_release;
+    request->finalizer_data = writer;
     request->dma_read = true;
     request->stream_owner = session;
     request->dma_segment = (cdrom_request_dma_segment_t) {
@@ -2109,9 +2114,14 @@ cdrom_request_t *cdrom_stream_session_transfer_async(
     };
 
     irq = irq_disable();
+    /* Wave RAM cannot use the ordinary CPU zero-fill of an ISO tail. */
+    data_bytes = session->status.data_bytes - session->status.completed_bytes;
     if(session->status.state != CDROM_STREAM_SESSION_READY
             || session->closing || session->transfer_request
             || session->owner_request->cancel_requested || request_shutdown
+            || (request->aica_stream
+                && (session->status.backend != CDROM_REQUEST_BACKEND_DIRECT
+                    || bytes > data_bytes))
             || bytes > session->status.remaining_bytes) {
         bool busy = session->transfer_request != NULL;
         bool usable = session->status.state == CDROM_STREAM_SESSION_READY
@@ -2128,7 +2138,6 @@ cdrom_request_t *cdrom_stream_session_transfer_async(
 
     session->transfer_request = request;
     session->status.transfer_active = true;
-    data_bytes = session->status.data_bytes - session->status.completed_bytes;
     if(data_bytes > bytes)
         data_bytes = bytes;
     request->dma_segment.data_bytes = data_bytes;
@@ -2137,6 +2146,22 @@ cdrom_request_t *cdrom_stream_session_transfer_async(
 
     sem_signal(&session->work);
     return request;
+}
+
+cdrom_request_t *cdrom_stream_session_transfer_async(
+    cdrom_stream_session_t *session, void *buffer, size_t bytes,
+    uint32_t timeout, cdrom_request_callback_t callback,
+    void *callback_data) {
+    return stream_transfer_async(session, buffer, bytes, timeout, NULL, NULL,
+                                 callback, callback_data);
+}
+
+cdrom_request_t *cdrom_stream_session_transfer_aica_internal(
+    cdrom_stream_session_t *session, void *buffer, size_t bytes,
+    uint32_t timeout, cdrom_request_finalizer_t release, void *writer,
+    cdrom_request_callback_t callback, void *callback_data) {
+    return stream_transfer_async(session, buffer, bytes, timeout, release, writer,
+                                 callback, callback_data);
 }
 
 int cdrom_stream_session_cancel(cdrom_stream_session_t *session) {

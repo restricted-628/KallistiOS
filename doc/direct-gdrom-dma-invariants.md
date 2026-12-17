@@ -67,11 +67,18 @@ physical upper-bank GD-ROM DMA correctness on a modified console.
   sound offset only on success. This loading-phase operation is not a
   general pointer target or an upload into an existing sound allocation.
   Exclude allocator reset/shutdown, raw G2 initiators and latency-sensitive
-  service. Do not use it for streaming, live playback or DSP-owned assets.
-  One deadline of 1–500 ms covers all direct commands; each masks normal
+  service. Never target playing or DSP-owned samples.
+  One deadline of 1–500 ms covers all commands in a load. Each masks normal
   IRQs for its GD data phase, then checks GDST and the SH-4/G2/AICA write
   buffers before restoring IRQs. A stuck engine or posted write takes the
   nonreturning DMA halt path. See the direct-aica example.
+- Async loads and fills pin the unpublished wave allocation at submission.
+  A direct READ2 session can drain 1–16 complete data sectors per request
+  into the next contiguous part of a reservation. Use ordinary RAM for a
+  partial file tail. Only successful retirement advances the loaded prefix.
+  Wait for the terminal result after cancellation and for callback return
+  before destroying the request. Each transfer keeps the same IRQ and
+  FIFO restrictions. Real-time refill deadlines remain unverified.
 - System RAM receives cache invalidation before and after DMA. For PVR RAM
   and bridge SRAM, use uncached CPU aliases and keep the span free of cached
   lines through other aliases.
@@ -194,8 +201,9 @@ buffer. Transfers from that buffer use ordinary request objects.
 - Transfers bypass the normal command queue because the session already owns
   the drive.
 - Session state and transfer progress remain separate.
-- Direct staged transfers accept system RAM only. Ordinary RAM/VRAM range
-  segmentation and leased GAPS reads do not add VRAM or GAPS streaming.
+- Ordinary direct transfers accept system RAM. Use the dedicated AICA
+  transfer API with a reservation for wave RAM. Staged sessions do not
+  support VRAM or GAPS destinations.
 - The optional `fiber_disc_stream_*` adapter lets a child await readiness,
   transfers and terminal retirement while its owner pumps and dispatches.
   Its terminal await also drains adapter transfer callbacks and waits for

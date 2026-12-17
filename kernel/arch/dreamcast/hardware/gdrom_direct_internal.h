@@ -64,6 +64,15 @@ int gdrom_direct_stream_transfer(
     gdrom_direct_stream_t *stream, cdrom_request_t *owner,
     cdrom_request_t *transfer, void *buffer, size_t bytes,
     uint32_t timeout, gdrom_direct_result_t *result);
+/* Only for an unpublished, pinned wave writer. */
+int gdrom_direct_stream_transfer_aica(
+    gdrom_direct_stream_t *stream, cdrom_request_t *owner,
+    cdrom_request_t *transfer, void *buffer, size_t bytes,
+    uint32_t timeout, gdrom_direct_result_t *result);
+cdrom_request_t *cdrom_stream_session_transfer_aica_internal(
+    cdrom_stream_session_t *session, void *buffer, size_t bytes,
+    uint32_t timeout, cdrom_request_finalizer_t release, void *writer,
+    cdrom_request_callback_t callback, void *callback_data);
 int gdrom_direct_stream_end(gdrom_direct_stream_t *stream,
                             gdrom_direct_result_t *result);
 

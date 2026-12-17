@@ -2,9 +2,13 @@
 
 This retail Dreamcast probe uses the public `gdrom_direct_load_aica` constructor with
 seventeen sectors from a low-density data track, verifies its allocated offset,
-adjacent guards and bytes, then frees the unplayed allocation. It also tests
-the private transport's sound offset and the
-uncached wave RAM image address in separate reads. It compares the readback
+adjacent guards and bytes, then frees the unplayed allocation. It repeats
+the check with `gdrom_direct_load_aica_async` and a direct READ2 session.
+The session fills one reservation in three requests of 8, 8 and 1 sectors.
+Each waits for callback retirement before reusing the request context. Only
+a complete reservation is adopted. The probe also tests the private transport's
+sound offset and uncached wave RAM image address in separate reads. It
+compares the readback
 with the same sector in main RAM and checks both adjacent guards. It also
 checks ordinary API rejection, an out-of-bounds AICA span and a firmware
 offset. Use a test disc and keep the allocation unplayed throughout.

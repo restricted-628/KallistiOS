@@ -8,6 +8,12 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-17 — Direct GD-ROM DMA to AICA
+
+- Queue whole loads and reservation fills, or drain a direct READ2 session
+  into unpublished wave RAM. Retain the G2 exclusion and FIFO drain through
+  every transfer. The direct-aica example checks callbacks, data and guards.
+
 ## 2026-12-17 — libVQ indexed mipmaps
 
 - Preserve compact and full PAL4/PAL8 VQ mip chains in PTX1 and AFS. Expand

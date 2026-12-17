@@ -2432,11 +2432,12 @@ static int read_sectors_dma_internal(
                                    : GDROM_DMA_DESTINATION_INVALID, 0);
 }
 
-/* Both entry points validate the whole destination and FAD span first. */
+/* All entry points validate the whole destination and FAD span first. */
 static int read_sectors_dma_range(
         uintptr_t buffer, uint32_t fad, size_t sectors,
         gdrom_direct_sector_type_t sector_type, uint32_t timeout,
-        gdrom_direct_result_t *observed, gdrom_dma_destination_t destination) {
+        gdrom_direct_result_t *observed, gdrom_dma_destination_t destination,
+        cdrom_request_t *request) {
     size_t sector_size = sector_type == GDROM_DIRECT_SECTOR_RAW2352
         ? GDROM_DIRECT_RAW_SECTOR_SIZE : GDROM_DIRECT_SECTOR_SIZE;
     size_t completed = 0;
@@ -2452,9 +2453,12 @@ static int read_sectors_dma_range(
            The bounded transport owns cache/IRQ/recovery for each command. */
         rv = read_sectors_dma_deadline((void *)(buffer + prior_bytes),
             fad + (uint32_t)completed, chunk, sector_type, timeout, observed,
-            GDROM_DIRECT_DMA_TEST_NONE, NULL, NULL, NULL, NULL, destination,
-            deadline);
+            GDROM_DIRECT_DMA_TEST_NONE, NULL,
+            request ? direct_request_cancelled : NULL, NULL, request,
+            destination, deadline);
         observed->transferred += prior_bytes;
+        if(request)
+            cdrom_request_update_direct_progress(request, observed->transferred);
         if(rv < 0)
             return -1;
         completed += chunk;
@@ -2485,11 +2489,11 @@ int gdrom_direct_read_sectors_dma(
     }
 
     return read_sectors_dma_range((uintptr_t)buffer, fad, sectors, sector_type,
-                                  timeout, observed, GDROM_DMA_DESTINATION_INVALID);
+                                  timeout, observed,
+                                  GDROM_DMA_DESTINATION_INVALID, NULL);
 }
 
-static int aica_read_args(uint32_t fad, size_t sectors, size_t bytes,
-                          uint32_t timeout) {
+static int aica_context(uint32_t timeout) {
     irq_mask_t irq_state;
 
     irq_state = irq_disable();
@@ -2502,8 +2506,18 @@ static int aica_read_args(uint32_t fad, size_t sectors, size_t bytes,
         errno = ENOTSUP;
         return -1;
     }
-    if(!bytes || !timeout || timeout > GDROM_AICA_MAX_POLL_MS
-            || fad < 150u || fad > GDROM_SPI_MAX_U24
+    if(!timeout || timeout > GDROM_AICA_MAX_POLL_MS) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
+static int aica_read_args(uint32_t fad, size_t sectors, size_t bytes,
+                          uint32_t timeout) {
+    if(aica_context(timeout) < 0)
+        return -1;
+    if(!bytes || fad < 150u || fad > GDROM_SPI_MAX_U24
             || sectors - 1u > GDROM_SPI_MAX_U24 - fad) {
         errno = EINVAL;
         return -1;
@@ -2539,11 +2553,12 @@ int gdrom_direct_read_sectors_dma_aica(
 
     return read_sectors_dma_range(SPU_RAM_UNCACHED_BASE + sound_offset, fad,
                                   sectors, sector_type, timeout, observed,
-                                  GDROM_DMA_DESTINATION_AICA);
+                                  GDROM_DMA_DESTINATION_AICA, NULL);
 }
 
 #include "gdrom_aica_load.inc"
 #include "gdrom_aica_reservation.inc"
+#include "gdrom_aica_async.inc"
 
 int gdrom_direct_read_sectors_dma_gaps(
         gaps_sram_lease_t lease, size_t offset, uint32_t fad, size_t sectors,
@@ -3058,6 +3073,70 @@ static int direct_stream_terminal_status(
     return 0;
 }
 
+static int direct_stream_advance(
+        gdrom_direct_stream_t *stream, cdrom_request_t *owner,
+        cdrom_request_t *transfer, size_t bytes, uint64_t deadline,
+        gdrom_direct_result_t *observed) {
+    stream->transferred_bytes += bytes;
+    if(stream->transferred_bytes == stream->total_bytes) {
+        if(direct_stream_terminal_status(stream, owner, transfer,
+                                         deadline, observed) < 0)
+            return -1;
+    }
+    else if(stream->operation.command_event) {
+        /* CD_READ2 must remain active until the requested physical range has
+           been drained. Early terminal INTRQ is a drive error/protocol fault. */
+        if(direct_stream_terminal_status(stream, owner, transfer,
+                                         deadline, observed) < 0)
+            return -1;
+        errno = EPROTO;
+        return -1;
+    }
+
+    return 0;
+}
+
+/* READ2 already owns G1. Keep GDAPRO unchanged for wave RAM, and use
+   the same masked, drained Holly window as a standalone AICA read. */
+int gdrom_direct_stream_transfer_aica(
+        gdrom_direct_stream_t *stream, cdrom_request_t *owner,
+        cdrom_request_t *transfer, void *buffer, size_t bytes,
+        uint32_t timeout, gdrom_direct_result_t *result) {
+    uintptr_t address = (uintptr_t)buffer;
+    uint32_t physical = address & MEM_AREA_CACHE_MASK;
+    uint64_t deadline = timer_ms_gettime64() + timeout;
+
+    if(!bytes || bytes > GDROM_DIRECT_DMA_MAX_SECTORS * GDROM_DIRECT_SECTOR_SIZE
+            || bytes % GDROM_DIRECT_SECTOR_SIZE
+            || bytes > stream->total_bytes - stream->transferred_bytes
+            || (address & 31u) || address != (MEM_AREA_P2_BASE | physical)
+            || !dma_range_contains(physical, bytes, SPU_RAM_BASE + AICA_RAM_START,
+                                   SPU_RAM_BASE + SPU_RAM_SIZE_2MB)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(direct_request_cancelled(owner) || direct_request_cancelled(transfer)) {
+        errno = ECANCELED;
+        return -1;
+    }
+
+    result->phase = GDROM_DIRECT_PHASE_WAIT_DMA;
+    int rv = poll_aica_dma(physical, bytes, deadline, result);
+    result->transferred = result->dma_transferred;
+    direct_request_progress(result->transferred, transfer);
+    if(rv < 0)
+        return -1;
+    if(result->transferred != bytes) {
+        errno = EPROTO;
+        return -1;
+    }
+    if(direct_request_cancelled(owner) || direct_request_cancelled(transfer)) {
+        errno = ECANCELED;
+        return -1;
+    }
+    return direct_stream_advance(stream, owner, transfer, bytes, deadline, result);
+}
+
 int gdrom_direct_stream_transfer(
         gdrom_direct_stream_t *stream, cdrom_request_t *owner,
         cdrom_request_t *transfer, void *buffer, size_t bytes,
@@ -3079,10 +3158,8 @@ int gdrom_direct_stream_transfer(
 
     destination = dma_destination_classify(buffer_address, bytes, false,
                                            &physical_address);
-    /* The common stream request object currently models cacheability as a
-       system-RAM alias property. Keep streams in system RAM until that layer
-       can represent PVR destinations explicitly; one-shot direct DMA is the
-       supported path for direct-to-PVR transfers. */
+    /* Ordinary streams accept only system RAM. AICA requires a pinned
+       writer and the separate polled transfer path. */
     if(destination != GDROM_DMA_DESTINATION_SYSTEM_RAM) {
         errno = EFAULT;
         return -1;
@@ -3149,23 +3226,7 @@ int gdrom_direct_stream_transfer(
         return -1;
     }
 
-    stream->transferred_bytes += bytes;
-    if(stream->transferred_bytes == stream->total_bytes) {
-        if(direct_stream_terminal_status(stream, owner, transfer,
-                                         deadline, observed) < 0)
-            return -1;
-    }
-    else if(stream->operation.command_event) {
-        /* CD_READ2 must remain active until the requested physical range has
-           been drained. Early terminal INTRQ is a drive error/protocol fault. */
-        if(direct_stream_terminal_status(stream, owner, transfer,
-                                         deadline, observed) < 0)
-            return -1;
-        errno = EPROTO;
-        return -1;
-    }
-
-    return 0;
+    return direct_stream_advance(stream, owner, transfer, bytes, deadline, observed);
 
 fail_dma:
     stop_dma_or_halt();
