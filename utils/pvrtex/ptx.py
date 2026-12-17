@@ -26,19 +26,25 @@ def texture(path, bank):
             not (32 <= w <= 992 and w % 32 == 0 if stride else dimension(w)) or
             (stride and (not linear or (mode >> 6) & 31 != w // 32)) or
             (linear and (vq or mips or fmt >= 5)) or (mips and w != h) or
-            (vq and mips and fmt >= 5) or (not vq and cb)):
+            (not vq and cb)):
         raise ValueError(f'{path}: unsupported or inconsistent DcTx layout')
 
     layout = 3 if vq else 2 if stride else 1 if linear else 0
     entries = cb + 1 if vq else 0
     bits = {5: 4, 6: 8}.get(fmt, 16)
-    length = entries * 8 + w * h * bits // (64 if vq else 8)
+    length = w * h * bits // 8
     if mips:
         # PTX1 uses the PVR's padded mip offsets, in encoded bytes.
         offset = (2 * w * w + 16) // 3
-        length += offset // (8 if vq else 16 // bits)
+        length += offset // (16 // bits)
+    if vq:
+        length = entries * 8 + (length + 7) // 8
     if size != 32 + ((length + 31) & ~31) or any(raw[32 + length:]):
         raise ValueError(f'{path}: unexpected encoded size or padding')
+
+    if (vq and mips and fmt >= 5 and entries < 256 and
+            min(raw[32 + entries * 8:32 + length]) < 256 - entries):
+        raise ValueError(f'{path}: index outside compact codebook')
 
     colors = b''
     if fmt >= 5:

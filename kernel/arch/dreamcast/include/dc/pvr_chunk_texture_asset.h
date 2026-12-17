@@ -5,11 +5,11 @@
 */
 
 /** \file    dc/pvr_chunk_texture_asset.h
-    \brief   Serialized PVR-ready texture images for compact assets.
+    \brief   Serialized PVR texture images for compact assets.
     \ingroup pvr_chunk_binding
 
     The texture-image section pairs stable compact texture identifiers with
-    checked, already encoded PVR storage bytes. Parsing never allocates or
+    checked, encoded texture bytes. Parsing never allocates or
     uploads. Applications retain control over VRAM ownership, residency, and
     transfer scheduling.
 */
@@ -47,7 +47,7 @@ typedef enum pvr_chunk_texture_image_flag {
     PVR_CHUNK_TEXTURE_IMAGE_MIPMAPPED = 1u << 0
 } pvr_chunk_texture_image_flag_t;
 
-/** \brief One decoded PVR-ready texture image. */
+/** \brief One encoded texture image. */
 typedef struct pvr_chunk_texture_image {
     uint16_t identifier;
     uint16_t codebook_entries;
@@ -73,7 +73,7 @@ typedef struct pvr_chunk_texture_section_view {
 
     Entries must be strictly increasing and unique. Every image is bounded,
     naturally aligned within the section, non-overlapping, individually
-    checksummed, and exactly described by the checked PVR surface layout.
+    checksummed, and sized according to its encoded layout.
     Source bytes must remain immutable while the view is used.
 */
 int pvr_chunk_texture_section_open(
@@ -94,15 +94,17 @@ int pvr_chunk_texture_section_find(
 
     The returned descriptor owns no VRAM. It can be allocated, bound to a
     reservation, or used as a fixed-residency prototype through the ordinary
-    checked texture-surface APIs.
+    checked texture-surface APIs. For PAL4/PAL8 VQ mip chains the prototype
+    is twiddled. Size VRAM from its byte_size and staging from image->data_size.
 */
 int pvr_chunk_texture_image_surface_init(
     const pvr_chunk_texture_image_t *image, pvr_txr_surface_t *surface);
 
 /** \brief Upload one admitted image to a compatible bound surface.
 
-    Descriptor metadata and byte size must match exactly. This performs no
-    allocation and delegates transfer ordering to pvr_txr_surface_upload().
+    The destination must match pvr_chunk_texture_image_surface_init().
+    PAL4/PAL8 VQ mip chains require PVR_TXR_TRANSFER_CPU for expansion.
+    Other uploads use pvr_txr_surface_upload(). Neither path allocates.
 */
 int pvr_chunk_texture_image_upload(
     const pvr_chunk_texture_image_t *image,

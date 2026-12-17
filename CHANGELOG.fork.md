@@ -8,6 +8,11 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-17 — libVQ indexed mipmaps
+
+- Preserve compact and full PAL4/PAL8 VQ mip chains in PTX1 and AFS. Expand
+  them on CPU upload into ordinary twiddled palette textures in VRAM.
+
 ## 2026-12-16 — KOS header compatibility
 
 - Restore the four-button `MOUSE_BUTTONS` mask. Mouse snapshots still report

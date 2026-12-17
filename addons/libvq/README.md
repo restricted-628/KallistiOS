@@ -63,8 +63,12 @@ Use `vq.h` for lower-level training or book partitioning:
 
 Group IDs are metadata, **not** texture palette indices. In PAL4/PAL8 VQ
 each physical codebook entry holds packed palette indices and rendering uses
-a separate color palette. Checked PAL4/PAL8 VQ surfaces currently accept
-non-mipmapped textures only.
+a separate color palette. Non-mipmapped PAL4/PAL8 textures use native VQ.
+For mip chains, allocate a mipmapped twiddled PAL4/PAL8 surface and call
+`pvr_txr_surface_upload_indexed_vq_mips` with the payload, its exact byte
+length and `codebook_bytes / 8` physical slots. The blocking CPU upload
+expands the chain once. [PTX1 archives](../../doc/pvr-texture-archives.md)
+handle this through the image upload API.
 The standalone grouped trainer counts all supplied slots. The texture
 encoder owns the YUV mip tail.
 

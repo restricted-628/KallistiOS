@@ -79,7 +79,6 @@ static int expected_image_size(uint32_t width, uint32_t height,
                                int mipmapped, uint16_t codebook_entries,
                                size_t *byte_size) {
     uint32_t bpp;
-    size_t top_size;
     size_t data_size;
     size_t codebook_size = 0;
 
@@ -105,7 +104,7 @@ static int expected_image_size(uint32_t width, uint32_t height,
     if((format == PVR_TXR_SURFACE_PAL4BPP ||
         format == PVR_TXR_SURFACE_PAL8BPP) &&
        layout != PVR_TXR_SURFACE_TWIDDLED &&
-       (layout != PVR_TXR_SURFACE_VQ || mipmapped)) {
+       layout != PVR_TXR_SURFACE_VQ) {
         errno = EILSEQ;
         return -1;
     }
@@ -129,21 +128,19 @@ static int expected_image_size(uint32_t width, uint32_t height,
     }
 
     bpp = bits_per_pixel(format);
-    top_size = ((size_t)width * height * bpp + 7u) / 8u;
-    if(layout == PVR_TXR_SURFACE_VQ)
-        top_size = ((size_t)width * height * bpp + 63u) / 64u;
-    data_size = top_size;
+    data_size = ((size_t)width * height * bpp + 7u) / 8u;
     if(mipmapped) {
         size_t offset = mip_offset_16bpp[integer_log2(width)];
 
-        if(layout == PVR_TXR_SURFACE_VQ)
-            offset /= 8u;
-        else if(format == PVR_TXR_SURFACE_PAL4BPP)
+        if(format == PVR_TXR_SURFACE_PAL4BPP)
             offset /= 4u;
         else if(format == PVR_TXR_SURFACE_PAL8BPP)
             offset /= 2u;
         data_size += offset;
     }
+    /* One index per eight bytes, including a partial final PAL4 vector. */
+    if(layout == PVR_TXR_SURFACE_VQ)
+        data_size = (data_size + 7u) / 8u;
     *byte_size = codebook_size + data_size;
     return 0;
 }

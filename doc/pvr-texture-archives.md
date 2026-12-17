@@ -16,7 +16,12 @@ palette bank and a DcTx file from either pvrtex frontend. Indexed images need
 a bank and the matching `.dt.pal` file. PAL4 banks 0–63 and PAL8 banks 0–3
 share 1024 entries. Choose disjoint ranges for different simultaneous palettes.
 The packer preserves encoded bytes including compact VQ indices. Partial
-textures, compressed stride and indexed VQ with mipmaps are unsupported.
+textures and compressed stride are unsupported.
+
+PAL4 and PAL8 VQ mip chains stay compressed in PTX1 and AFS. Use
+`PVR_TXR_TRANSFER_CPU` to expand them once into twiddled indexed mipmaps.
+Size VRAM from the surface prototype's `byte_size`. Store queues, DMA and
+asynchronous uploads return `ENOTSUP` for these chains.
 
 ## Load by ID
 
@@ -48,10 +53,11 @@ static ptrdiff_t read_member(void *ctx, uint64_t pos, void *dst, size_t n) {
    layouts and distinct cache keys across archives. Reserve a matching slot.
    For indexed images, select ARGB8888, retire previous users of the bank,
    apply the palette with `pvr_txr_archive_apply_palette` and bind `entry.bank`.
-4. Submit `pvr_txr_archive_upload_async` for 32-byte aligned staging and image
-   lengths. Otherwise use `pvr_chunk_texture_image_upload` with
-   `PVR_TXR_TRANSFER_CPU`. Keep staging and the destination alive until terminal
-   completion, including after a timeout. Destroy the completed request.
+4. For images requiring no expansion, use `pvr_txr_archive_upload_async` with
+   32-byte aligned staging and image lengths. Otherwise use
+   `pvr_chunk_texture_image_upload` with `PVR_TXR_TRANSFER_CPU`. For async
+   uploads, keep staging and the destination alive until terminal completion,
+   including after a timeout. Destroy the completed request.
    Publish the slot on success. Abort a reservation on submission failure or
    terminal failure. Unpin after the last render using it retires.
 

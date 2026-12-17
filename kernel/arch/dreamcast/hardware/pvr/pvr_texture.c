@@ -384,6 +384,75 @@ int pvr_txr_surface_upload(const pvr_txr_surface_t *surface, const void *src,
     return pvr_txr_surface_upload_part(surface, 0, src, byte_size, transfer);
 }
 
+int pvr_txr_surface_upload_indexed_vq_mips(const pvr_txr_surface_t *surface,
+                                            const void *src, size_t bytes,
+                                            uint16_t codebook_entries) {
+    const uint8_t *book = src;
+    size_t book_bytes = codebook_entries * 8u;
+    unsigned base = 256u - codebook_entries;
+
+    if(!src || !surface || !codebook_entries || codebook_entries > 256 ||
+       !surface->mipmapped || surface->layout != PVR_TXR_SURFACE_TWIDDLED ||
+       (surface->format != PVR_TXR_SURFACE_PAL4BPP &&
+        surface->format != PVR_TXR_SURFACE_PAL8BPP) ||
+       ((uintptr_t)surface->vram & 3u)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(!surface_storage_valid(surface))
+        return -1;
+
+    size_t count = (surface->byte_size + 7u) / 8u;
+    if(bytes != book_bytes + count) {
+        errno = EILSEQ;
+        return -1;
+    }
+    uintptr_t start = (uintptr_t)src;
+    uintptr_t target = (uintptr_t)surface->vram;
+    if(start > UINTPTR_MAX - bytes ||
+       (start < target + surface->byte_size && target < start + bytes)) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    /* Reject a bad compact index before the first VRAM write. */
+    const uint8_t *indices = book + book_bytes;
+    if(base) {
+        for(size_t i = 0; i < count; ++i) {
+            if(indices[i] < base) {
+                errno = EILSEQ;
+                return -1;
+            }
+        }
+    }
+    if(pvr_state.readback_busy) {
+        errno = EBUSY;
+        return -1;
+    }
+
+    /* libVQ groups the entire twiddled chain, including the three leading
+       texels. Levels may share a vector. PAL4 uses half the last vector.
+       The source may be unaligned, but VRAM stores must be word aligned. */
+    volatile uint32_t *dst = surface->vram;
+    size_t full = surface->byte_size / 8u;
+    for(size_t i = 0; i < full; ++i) {
+        const uint8_t *vector = book + (indices[i] - base) * 8u;
+        uint32_t pair[2];
+        if(!(start & 3u))
+            __builtin_memcpy(pair, __builtin_assume_aligned(vector, 4), sizeof(pair));
+        else
+            memcpy(pair, vector, sizeof(pair));
+        *dst++ = pair[0];
+        *dst++ = pair[1];
+    }
+    if(full < count) {
+        uint32_t tail;
+        memcpy(&tail, book + (indices[full] - base) * 8u, sizeof(tail));
+        *dst = tail;
+    }
+    return 0;
+}
+
 int pvr_txr_surface_upload_level(const pvr_txr_surface_t *surface,
                                  uint32_t level, const void *src,
                                  size_t byte_size,

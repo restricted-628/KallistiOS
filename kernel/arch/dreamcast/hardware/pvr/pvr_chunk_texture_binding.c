@@ -10,6 +10,12 @@
 #include <errno.h>
 #include <string.h>
 
+static bool indexed_vq_mips(const pvr_chunk_texture_image_t *image) {
+    return image->layout == PVR_TXR_SURFACE_VQ && image->mipmapped &&
+           (image->format == PVR_TXR_SURFACE_PAL4BPP ||
+            image->format == PVR_TXR_SURFACE_PAL8BPP);
+}
+
 int pvr_chunk_texture_image_surface_init(
         const pvr_chunk_texture_image_t *image,
         pvr_txr_surface_t *surface) {
@@ -22,7 +28,16 @@ int pvr_chunk_texture_image_surface_init(
         errno = EINVAL;
         return -1;
     }
-    if(image->layout == PVR_TXR_SURFACE_VQ)
+    bool expand = indexed_vq_mips(image);
+    if(expand) {
+        if(!image->codebook_entries || image->codebook_entries > 256) {
+            errno = EINVAL;
+            return -1;
+        }
+        rv = pvr_txr_surface_init(&candidate, image->width, image->height,
+                                  image->format, PVR_TXR_SURFACE_TWIDDLED, true);
+    }
+    else if(image->layout == PVR_TXR_SURFACE_VQ)
         rv = pvr_txr_surface_init_vq(
             &candidate, image->width, image->height, image->format,
             image->codebook_entries, image->mipmapped);
@@ -37,7 +52,10 @@ int pvr_chunk_texture_image_surface_init(
     }
     if(rv < 0)
         return -1;
-    if(candidate.byte_size != image->data_size) {
+    size_t encoded = candidate.byte_size;
+    if(expand)
+        encoded = image->codebook_entries * 8u + (encoded + 7u) / 8u;
+    if(encoded != image->data_size) {
         errno = EILSEQ;
         return -1;
     }
@@ -76,6 +94,14 @@ int pvr_chunk_texture_image_upload(
         const pvr_txr_surface_t *surface, pvr_txr_transfer_t transfer) {
     if(check_destination(image, surface) < 0)
         return -1;
+    if(indexed_vq_mips(image)) {
+        if(transfer != PVR_TXR_TRANSFER_CPU) {
+            errno = ENOTSUP;
+            return -1;
+        }
+        return pvr_txr_surface_upload_indexed_vq_mips(
+            surface, image->data, image->data_size, image->codebook_entries);
+    }
     return pvr_txr_surface_upload(surface, image->data,
                                   image->data_size, transfer);
 }
@@ -91,6 +117,10 @@ int pvr_txr_archive_upload_async(const pvr_txr_archive_entry_t *entry,
     }
     if(check_destination(&entry->image, surface) < 0)
         return -1;
+    if(indexed_vq_mips(&entry->image)) {
+        errno = ENOTSUP;
+        return -1;
+    }
     return pvr_txr_surface_upload_async(surface, entry->image.data,
                                         entry->image.data_size, request);
 }

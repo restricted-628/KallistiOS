@@ -354,7 +354,8 @@ typedef struct pvr_txr_residency {
     uses the full 2048-byte VQ codebook. Use pvr_txr_surface_init_vq() for
     compact storage. Non-mipmapped PAL4 and PAL8 VQ entries contain 16 and
     8 global palette indices respectively. Set the palette bank when binding.
-    Indexed VQ mip chains are currently unsupported.
+    For indexed VQ mip chains, initialize a mipmapped twiddled surface and
+    call pvr_txr_surface_upload_indexed_vq_mips().
 
     \return 0 on success, or -1 with errno set.
 */
@@ -651,6 +652,21 @@ uint32_t pvr_txr_surface_pvr_format(const pvr_txr_surface_t *surface);
 */
 int pvr_txr_surface_upload(const pvr_txr_surface_t *surface, const void *src,
                            size_t byte_size, pvr_txr_transfer_t transfer);
+
+/** \brief Expand a libVQ PAL4 or PAL8 mip chain into a twiddled surface.
+
+    The bound destination must be a mipmapped PVR_TXR_SURFACE_TWIDDLED
+    surface in the matching indexed format. Supply the physical codebook
+    (1 to 256 entries) followed by the packed indices in disjoint system RAM.
+    Exclude file headers and alignment padding. Compact indices start at
+    256 minus the stored entry count. The caller sets the global palette.
+
+    This blocking CPU upload allocates no scratch buffer. Invalid input is
+    rejected before writing. Returns 0 on success or -1 with errno set.
+*/
+int pvr_txr_surface_upload_indexed_vq_mips(const pvr_txr_surface_t *surface,
+                                            const void *src, size_t bytes,
+                                            uint16_t codebook_entries);
 
 /** \brief Upload a checked byte range from an already encoded image.
 

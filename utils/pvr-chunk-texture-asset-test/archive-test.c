@@ -16,7 +16,7 @@
 #include "archive-data.h"
 
 static alignas(32) uint8_t staging[4096];
-static uint8_t directory[2049];
+static uint8_t directory[4097];
 static size_t lower, upper = sizeof(disc), transferred;
 
 static ptrdiff_t read_at(void *ctx, uint64_t pos, void *dst, size_t n) {
@@ -50,7 +50,28 @@ static void upload(const pvr_txr_archive_entry_t *entry) {
     assert(!pvr_txr_residency_reserve(&cache, id, &handle, &surface));
     if(entry->color_count)
         assert(!pvr_txr_archive_apply_palette(entry));
-    if(entry->image.data_size & 31u) {
+    bool expand = id == 20 || id == 46;
+    if(expand) {
+        pvr_txr_request_t *request;
+        assert(surface->layout == PVR_TXR_SURFACE_TWIDDLED && surface->mipmapped);
+        assert(surface->byte_size == (id == 20 ? 684u : 1368u));
+        assert(pvr_txr_archive_upload_async(entry, surface, &request) < 0 &&
+               errno == ENOTSUP && !request);
+    }
+    if(id == 20) {
+        /* A bad final compact index must fail before any VRAM writes. */
+        volatile uint32_t *first = surface->vram;
+        uint8_t *last = staging + entry->image.data_size - 1;
+        uint8_t saved = *last;
+        *first = 0x12345678u;
+        *last = 0;
+        assert(pvr_chunk_texture_image_upload(&entry->image, surface,
+                                              PVR_TXR_TRANSFER_CPU) < 0 &&
+               errno == EILSEQ);
+        assert(*first == 0x12345678u);
+        *last = saved;
+    }
+    if(expand || (entry->image.data_size & 31u)) {
         assert(!pvr_chunk_texture_image_upload(&entry->image, surface,
                                                PVR_TXR_TRANSFER_CPU));
     }
@@ -65,8 +86,17 @@ static void upload(const pvr_txr_archive_entry_t *entry) {
     assert(!pvr_txr_residency_publish(&cache, handle));
     assert(!pvr_txr_residency_unpin(&cache, handle));
     assert(!pvr_txr_residency_acquire(&cache, id, &handle, &surface));
-    assert(!pvr_txr_surface_readback(surface, copy, entry->image.data_size));
-    assert(!memcmp(copy, staging, entry->image.data_size));
+    assert(!pvr_txr_surface_readback(surface, copy, surface->byte_size));
+    if(expand) {
+        unsigned slots = entry->image.codebook_entries;
+        for(size_t i = 0; i < surface->byte_size; ++i) {
+            unsigned code = staging[slots * 8 + i / 8];
+            assert(code >= 256 - slots);
+            assert(copy[i] == staging[(code + slots - 256) * 8 + i % 8]);
+        }
+    }
+    else
+        assert(!memcmp(copy, staging, entry->image.data_size));
     assert(!pvr_txr_residency_unpin(&cache, handle));
     assert(!pvr_txr_residency_destroy(&cache));
 }
@@ -79,7 +109,12 @@ int main(void) {
     pvr_txr_archive_entry_t entry;
     pvr_chunk_texture_section_view_t view;
     size_t needed;
-    const uint16_t ids[] = {2, 7, 19, 45, 72};
+    const struct {
+        uint16_t id, bank, colors;
+    } expected[] = {
+        {2, 0, 0}, {7, 0, 0}, {19, 4, 16}, {20, 5, 16},
+        {45, 3, 256}, {46, 2, 256}, {72, 0, 0}
+    };
 
     assert(!kosdec_afs_open(&afs, read_at, disc, sizeof(disc)));
     assert(!kosdec_afs_find(&afs, "all.ptx", &member) && member.id == 1);
@@ -98,7 +133,8 @@ int main(void) {
     transferred = 0;
     assert(!pvr_txr_archive_open(&archive, read_member, &member, member.bytes,
                                  directory + 1, needed, NULL));
-    assert(transferred == 64 + needed && archive.count == 5);
+    assert(transferred == 64 + needed);
+    assert(archive.count == sizeof(expected) / sizeof(expected[0]));
     assert(pvr_txr_archive_find(&archive, 3, &entry) < 0 && errno == ENOENT);
     assert(pvr_txr_archive_read(&archive, 2, staging, 1, &entry) < 0 &&
            errno == ENOSPC);
@@ -109,18 +145,18 @@ int main(void) {
 #endif
     for(size_t i = 0; i < archive.count; ++i) {
         pvr_chunk_texture_image_t image;
+        uint16_t id = expected[i].id;
         assert(!pvr_chunk_texture_section_entry_get(&view, i, &image));
         assert(!pvr_txr_archive_get(&archive, i, &entry));
-        assert(entry.image.identifier == ids[i] && !entry.image.data);
+        assert(entry.image.identifier == id && !entry.image.data);
         transferred = 0;
-        assert(!pvr_txr_archive_find(&archive, ids[i], &entry));
-        assert(!pvr_txr_archive_read(&archive, ids[i], staging, sizeof(staging), &entry));
+        assert(!pvr_txr_archive_find(&archive, id, &entry));
+        assert(!pvr_txr_archive_read(&archive, id, staging, sizeof(staging), &entry));
         assert(transferred == image.data_size && entry.image.data == staging);
         assert(!memcmp(staging, image.data, image.data_size));
-        if(ids[i] == 19 || ids[i] == 45) {
-            assert(entry.bank == (ids[i] == 19 ? 4 : 3));
-            assert(entry.color_count == (ids[i] == 19 ? 16 : 256));
-        }
+        assert(entry.color_count == expected[i].colors);
+        if(entry.color_count)
+            assert(entry.bank == expected[i].bank);
         else
             assert(!entry.colors);
 #ifdef __sh__
@@ -133,7 +169,7 @@ int main(void) {
            errno == EILSEQ);
     assert(!pvr_txr_archive_read(&archive, 7, staging, sizeof(staging), &entry));
     ptx[member.bytes - 32] ^= 1;
-    ptx[64 + 32 * 5 + 8] ^= 1;
+    ptx[64 + 32 * archive.count + 8] ^= 1;
     assert(pvr_txr_archive_open(&archive, read_member, &member, member.bytes,
                                 directory, sizeof(directory), NULL) < 0 &&
            errno == EILSEQ);

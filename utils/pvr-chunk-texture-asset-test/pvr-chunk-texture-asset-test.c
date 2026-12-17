@@ -69,7 +69,7 @@ static void build_section(uint8_t bytes[224]) {
     store_le32(bytes + 60, crc32_bytes(bytes, 60));
 }
 
-static void test_indexed_vq(uint8_t format, uint32_t indices) {
+static void test_indexed_vq(uint8_t format, uint32_t indices, bool mips) {
     uint8_t bytes[224];
     pvr_chunk_texture_section_view_t view;
     pvr_chunk_texture_image_t image;
@@ -78,7 +78,7 @@ static void test_indexed_vq(uint8_t format, uint32_t indices) {
     build_section(bytes);
     bytes[66] = format;
     bytes[67] = PVR_TXR_SURFACE_VQ;
-    store_le16(bytes + 72, 0);
+    store_le16(bytes + 72, mips ? PVR_CHUNK_TEXTURE_IMAGE_MIPMAPPED : 0);
     store_le16(bytes + 74, 8);
     memset(bytes + 96, 0, 128);
     memset(bytes + 96 + 64, 248, indices);
@@ -94,6 +94,7 @@ static void test_indexed_vq(uint8_t format, uint32_t indices) {
             assert(pvr_chunk_texture_section_open(bytes, sizeof(bytes), &view) == 0);
             assert(pvr_chunk_texture_section_entry_get(&view, 0, &image) == 0);
             assert(image.codebook_entries == 8 && image.data_size == size);
+            assert(image.mipmapped == mips);
         }
         else {
             assert(pvr_chunk_texture_section_open(bytes, sizeof(bytes), &view) == -1);
@@ -143,8 +144,10 @@ int main(void) {
     assert(errno == EILSEQ);
     assert(!memcmp(&view, &unchanged, sizeof(view)));
 
-    test_indexed_vq(PVR_TXR_SURFACE_PAL4BPP, 4);
-    test_indexed_vq(PVR_TXR_SURFACE_PAL8BPP, 8);
+    test_indexed_vq(PVR_TXR_SURFACE_PAL4BPP, 4, false);
+    test_indexed_vq(PVR_TXR_SURFACE_PAL8BPP, 8, false);
+    test_indexed_vq(PVR_TXR_SURFACE_PAL4BPP, 6, true);
+    test_indexed_vq(PVR_TXR_SURFACE_PAL8BPP, 11, true);
     puts("PVR compact texture-section tests passed");
     return 0;
 }

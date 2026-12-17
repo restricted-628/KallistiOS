@@ -1098,6 +1098,7 @@ pvr_txr_surface_get_vq_index_base
 pvr_txr_vq_palette_build
 pvr_txr_surface_pvr_format
 pvr_txr_surface_upload
+pvr_txr_surface_upload_indexed_vq_mips
 pvr_txr_surface_upload_part
 pvr_txr_surface_upload_level
 pvr_txr_surface_upload_codebook
