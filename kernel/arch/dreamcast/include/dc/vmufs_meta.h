@@ -21,13 +21,12 @@
 #ifndef __DC_VMUFS_META_H
 #define __DC_VMUFS_META_H
 
+#include <kos/cdefs.h>
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 /** \addtogroup vfs_vmu
     @{
@@ -244,8 +243,6 @@ size_t vmufs_fat_free_executable(const vmu_root_t *root,
 
 /** @} */
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 
 #endif /* __DC_VMUFS_META_H */

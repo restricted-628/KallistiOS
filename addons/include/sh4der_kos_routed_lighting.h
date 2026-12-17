@@ -3,12 +3,11 @@
 #ifndef SH4DER_KOS_ROUTED_LIGHTING_H
 #define SH4DER_KOS_ROUTED_LIGHTING_H
 
+#include <kos/cdefs.h>
 #include <dc/pvr_chunk_cache.h>
 #include <sh4zam/shz_vector.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 enum {
     SH4DER_KOS_ROUTED_LIGHT_MAX = 3,
@@ -75,7 +74,5 @@ int sh4der_kos_routed_lighting_vertex(
     const pvr_deform_vertex_t *deformation,
     pvr_geometry_vertex_format_t format,
     pvr_chunk_two_volume_vertex_t *vertex, void *data);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

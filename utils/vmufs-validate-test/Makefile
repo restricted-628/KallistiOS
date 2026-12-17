@@ -7,7 +7,7 @@ include ../Makefile.host-test
 
 KOS_ROOT = ../..
 VMUFS_DIR = $(KOS_ROOT)/kernel/arch/dreamcast/fs
-INCLUDES = -I$(KOS_ROOT)/kernel/arch/dreamcast/include -I$(VMUFS_DIR)
+INCLUDES = -I../host/include -I$(KOS_ROOT)/kernel/arch/dreamcast/include -I$(VMUFS_DIR)
 TARGET = vmufs-validate-test
 SOURCES = vmufs-validate-test.c $(VMUFS_DIR)/vmufs_validate.c
 

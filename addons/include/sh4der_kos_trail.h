@@ -2,13 +2,12 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_TRAIL_H
 #define KOS_SH4DER_TRAIL_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_image.h>
 #include <sh4der_kos_overlay.h>
 #include <sh4der_kos_frame.h>
 #include <sh4der/sh4der_trail.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 /* One borrowed history slot. Bind each ping-pong image once, publish its exact
    producer after successful scene finish. No allocation, submission or waits.
    Caller owns all producer AND reader retirement before overwrite/release.
@@ -58,7 +57,5 @@ int sh4der_kos_taa_packets(const sh4der_kos_trail_history_t *history,
     sh4der_kos_frame_id_t expected,pvr_ptr_t target,const sh4der_kos_overlay_t *overlay,
     const sh4der_taa_frame_t *f,const float rect[4],float z,float dz,
     sh4der_kos_screen_packet_t *out,size_t capacity);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

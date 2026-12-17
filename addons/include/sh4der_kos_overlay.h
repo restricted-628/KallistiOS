@@ -2,10 +2,9 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_OVERLAY_H
 #define KOS_SH4DER_OVERLAY_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_screen.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 /* First four match SH4DER_LOOK_* kinds; ALPHA extends them for lens/visor. */
 typedef enum sh4der_kos_overlay_mode {
     SH4DER_KOS_OVERLAY_MULTIPLY, SH4DER_KOS_OVERLAY_BOOST,
@@ -24,7 +23,5 @@ int sh4der_kos_overlay_quad(const sh4der_kos_overlay_t *overlay,
 int sh4der_kos_grade_packets_cached(const sh4der_kos_overlay_t *overlay,
     const sh4der_look_grade_t *grade,const float rect[4],float z,float dz,
     sh4der_kos_screen_packet_t *out,size_t capacity);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

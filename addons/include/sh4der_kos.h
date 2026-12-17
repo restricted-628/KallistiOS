@@ -2,12 +2,11 @@
    Copyright (C) 2026 Joseph Black. See libsh4der/README.md for dependencies. */
 #ifndef KOS_SH4DER_H
 #define KOS_SH4DER_H
+#include <kos/cdefs.h>
 #include <dc/pvr_chunk_render.h>
 #include <sh4der/sh4der_blade.h>
 #include <sh4der/sh4der_holo.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 /* Indexed by actual model index, including holes. Arrays are optional at bind;
    selecting holo later requires non-NULL holo_weights in this binding.
@@ -74,7 +73,5 @@ int sh4der_kos_vertex(const pvr_chunk_render_state_t *state,
                       const pvr_chunk_vertex_attributes_t *attributes,
                       const pvr_chunk_strip_attributes_t *strip,
                       pvr_vertex_t *vertex, void *data);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

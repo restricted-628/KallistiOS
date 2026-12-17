@@ -2,12 +2,11 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_LENS_H
 #define KOS_SH4DER_LENS_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_image.h>
 #include <sh4der_kos_overlay.h>
 #include <sh4der/sh4der_lens.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 #define SH4DER_KOS_LENS_VIG_MAX ((SH4DER_LENS_RINGS_MAX+1)*2*(SH4DER_LENS_SPOKES_MAX+1))
 /* Host/load vignette bake: output coordinates use shape.w/h at origin, z>0.
    Caller scratch holds at least required_count public lens vertices; output
@@ -49,7 +48,5 @@ int sh4der_kos_lens_hits(const sh4der_kos_overlay_t *overlay,
 int sh4der_kos_lens_flash(const sh4der_kos_overlay_t *overlay, float level,
     const float rgb[3], bool additive, const float rect[4], float z,
     sh4der_kos_screen_packet_t *out);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

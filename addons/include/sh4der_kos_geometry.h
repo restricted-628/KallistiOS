@@ -2,11 +2,10 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_GEOMETRY_H
 #define KOS_SH4DER_GEOMETRY_H
+#include <kos/cdefs.h>
 #include <dc/pvr_geometry.h>
 #include <sh4der/sh4der_bloom.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 #define SH4DER_KOS_BLOOM_VERTICES (SH4DER_BLOOM_TRIS * 3u)
 /* All geometry builders require input objects/vectors and output storage to
    be disjoint. No overlap scan is performed on admitted caller buffers.
@@ -47,7 +46,5 @@ int sh4der_kos_water_strip(const pvr_vertex_t *row0, const pvr_vertex_t *row1,
                            unsigned columns, float min_area2_px,
                            uint8_t *keep, size_t keep_capacity,
                            pvr_vertex_t *out, size_t capacity);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

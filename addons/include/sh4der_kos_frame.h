@@ -2,11 +2,10 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_FRAME_H
 #define KOS_SH4DER_FRAME_H
+#include <kos/cdefs.h>
 #include <dc/pvr.h>
 #include <sh4der/sh4der_frame.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 #define SH4DER_KOS_FRAME_SAMPLES (SH4DER_FRAME_GRID_X * SH4DER_FRAME_GRID_Y)
 
@@ -79,7 +78,5 @@ int sh4der_kos_frame_history_put(sh4der_kos_frame_history_t *history,
 /* Failure leaves out unchanged. Inputs/output disjoint. */
 int sh4der_kos_frame_history_get(const sh4der_kos_frame_history_t *history,
     sh4der_kos_frame_id_t id, sh4der_kos_frame_metadata_t *out);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

@@ -2,12 +2,11 @@
 #ifndef SH4DER_KOS_SPOTLIGHT_H
 #define SH4DER_KOS_SPOTLIGHT_H
 
+#include <kos/cdefs.h>
 #include <dc/pvr_chunk_cache.h>
 #include <sh4zam/shz_vector.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 typedef struct sh4der_kos_spotlight {
     shz_vec3_t position;
@@ -40,7 +39,5 @@ int sh4der_kos_spotlight_vertex(const pvr_chunk_render_state_t *state,
     uint16_t source_index, const pvr_deform_vertex_t *deformation,
     pvr_vertex_t *vertex, void *data);
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

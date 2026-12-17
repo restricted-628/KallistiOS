@@ -13,11 +13,10 @@
 #ifndef __DC_SOUND_ADX_PIPE_H
 #define __DC_SOUND_ADX_PIPE_H
 
+#include <kos/cdefs.h>
 #include <dc/sound/adx.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 /** Caller-owned state; all fields are private to the implementation.
     Do not inspect counters directly, copy a live pipe, or reinitialize while
@@ -81,7 +80,5 @@ bool snd_adx_pipe_get_info(const snd_adx_pipe_t *pipe, snd_adx_info_t *info);
     stops AICA, joins a thread, or makes storage safe to free by itself. */
 void snd_adx_pipe_request_cancel(snd_adx_pipe_t *pipe);
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

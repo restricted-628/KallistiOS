@@ -2,11 +2,10 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_LOOK_H
 #define KOS_SH4DER_LOOK_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_frame.h>
 #include <sh4der_kos_overlay.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 typedef struct sh4der_kos_look_plan {
     sh4der_look_bins_t bins;
     sh4der_look_params_t params;
@@ -32,7 +31,5 @@ int sh4der_kos_look_reset(sh4der_kos_look_state_t *state,uint64_t generation);
 int sh4der_kos_look_update(const sh4der_kos_look_plan_t *plan,
     sh4der_kos_look_state_t *state,const uint16_t *grid,size_t count,
     const sh4der_kos_frame_history_t *history,sh4der_kos_frame_id_t source,float dt);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

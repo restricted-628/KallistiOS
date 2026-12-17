@@ -8,6 +8,14 @@ iterations cannot be reconstructed completely from commit messages. The local
 control folder contains a generated index of pinned published-branch history;
 it is a historical index, not evidence that those changes passed tests.
 
+## 2026-12-16 — KOS header compatibility
+
+- Restore the four-button `MOUSE_BUTTONS` mask. Mouse snapshots still report
+  all eight buttons.
+- Use KOS linkage macros for VMU packages and metadata, ADX and the SH4DER
+  adapters. Standalone host builds of these headers can add
+  `-Iutils/host/include` from the repository root for the declaration macros.
+
 ## 2026-12-16 — SH4ZAM fused transforms
 
 - Advance [SH4ZAM](addons/libsh4zam/README.md) from `865d9dd4` to `f3c3c017`.

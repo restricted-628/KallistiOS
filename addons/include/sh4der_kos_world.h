@@ -1,6 +1,7 @@
 /* KallistiOS ##version## */
 #ifndef KOS_SH4DER_WORLD_H
 #define KOS_SH4DER_WORLD_H
+#include <kos/cdefs.h>
 #include <dc/pvr_chunk_render.h>
 #include <dc/sh4zam.h>
 #include <sh4der_kos_trail.h>
@@ -8,9 +9,7 @@
 #include <sh4der/sh4der_spark.h>
 #include <sh4der/sh4der_pl4nar.h>
 #include <sh4der/sh4der_water.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 /* Convert the returned disc/wedge fan into ordinary world-space KOS triangle
    strips. count is the upstream vertex count, not the number of triangles.
@@ -99,7 +98,5 @@ int sh4der_kos_surface_vertex(const pvr_chunk_render_state_t *,
 int sh4der_kos_heightfield_ao(const float *heights, unsigned w, unsigned h, float cell,
                               const float sun[3], float bias, float feather, float *tmp,
                               float *scratch, uint8_t *out);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

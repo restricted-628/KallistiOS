@@ -10,10 +10,9 @@
 */
 #ifndef __DC_SOUND_ADX_INPUT_H
 #define __DC_SOUND_ADX_INPUT_H
+#include <kos/cdefs.h>
 #include <dc/sound/adx_pipe.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 typedef enum snd_adx_input_end {
     SND_ADX_INPUT_OPEN = 0,
@@ -71,7 +70,5 @@ snd_adx_input_end_t snd_adx_input_get_end(const snd_adx_input_t *input);
 */
 snd_adx_input_result_t snd_adx_input_step(snd_adx_input_t *input,
                                          snd_adx_pipe_t *pipe);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

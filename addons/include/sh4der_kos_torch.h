@@ -2,11 +2,10 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_TORCH_H
 #define KOS_SH4DER_TORCH_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_overlay.h>
 #include <sh4der/sh4der_torch.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 #define SH4DER_KOS_TORCH_CARVE_VERTS (SH4DER_TORCH_BANDS*2*(SH4DER_TORCH_SPOKES+1))
 #define SH4DER_KOS_TORCH_BOOST_VERTS (SH4DER_TORCH_RINGS*2*(SH4DER_TORCH_SPOKES+1))
 typedef struct sh4der_kos_torch_shape {
@@ -50,7 +49,5 @@ int sh4der_kos_torch_fog_prepare(sh4der_kos_torch_fog_plan_t *out,
    helper never touches registers. Outputs disjoint, failure leaves out intact. */
 int sh4der_kos_torch_fog(const sh4der_kos_torch_fog_plan_t *plan,
     float reach, float *out, size_t capacity);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

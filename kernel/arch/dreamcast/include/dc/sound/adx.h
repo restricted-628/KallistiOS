@@ -10,13 +10,12 @@
 #ifndef __DC_SOUND_ADX_H
 #define __DC_SOUND_ADX_H
 
+#include <kos/cdefs.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 typedef enum snd_adx_status {
     SND_ADX_MORE = 0,       /**< Work budget reached; call again. */
@@ -91,7 +90,5 @@ snd_adx_result_t snd_adx_decode(snd_adx_decoder_t *decoder,
 /** Stop an initialized instance between decode calls. NULL is ignored. */
 void snd_adx_cancel(snd_adx_decoder_t *decoder);
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

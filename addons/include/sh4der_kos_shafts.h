@@ -2,12 +2,11 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_SHAFTS_H
 #define KOS_SH4DER_SHAFTS_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_image.h>
 #include <sh4der_kos_frame.h>
 #include <sh4der/sh4der_shafts.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 #define SH4DER_KOS_SHAFTS_VERTS (2*(SH4DER_GLOW_MESH_X+1)*SH4DER_GLOW_MESH_Y)
 typedef struct sh4der_kos_shafts_plan {
     float sun[2];
@@ -37,7 +36,5 @@ int sh4der_kos_shafts_map(sh4der_kos_shafts_stage_t *out,
    This is shadow-shaft attenuation, distinct from additive glow shaft copies. */
 int sh4der_kos_shafts_mesh(const sh4der_kos_shafts_plan_t *plan,
     const float rect[4], float z, float scale, pvr_vertex_t *out, size_t capacity);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

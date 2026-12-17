@@ -2,11 +2,10 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_WARP_H
 #define KOS_SH4DER_WARP_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_image.h>
 #include <sh4der/sh4der_warp.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 /* Host/load topology: integer-divided vendor virtual320x240 grid positions.
    Immutable after prepare; no integer division in the per-frame vertex loop. */
 typedef struct sh4der_kos_warp_grid {
@@ -50,7 +49,5 @@ int sh4der_kos_warp_pixel(const sh4der_kos_image_t *image,
    No implicit allocation, stride change, draw or lifetime tracking. */
 int sh4der_kos_warp_dither(const sh4der_kos_image_t *tile,
     const float rect[4], float z, sh4der_kos_screen_packet_t *out);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

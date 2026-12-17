@@ -2,12 +2,11 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_VISOR_H
 #define KOS_SH4DER_VISOR_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_focus.h>
 #include <sh4der_kos_overlay.h>
 #include <sh4der/sh4der_visor.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 #define SH4DER_KOS_VISOR_PACKETS (SH4DER_LOOK_LAYERS+2)
 typedef struct sh4der_kos_visor_plan {
     sh4der_visor_desc_t description;
@@ -46,7 +45,5 @@ int sh4der_kos_visor_packets(const sh4der_kos_visor_plan_t *plan,
    caller's glow pass at description.bloom*amount over retained pre-effect data. */
 int sh4der_kos_visor_vignette(const sh4der_kos_visor_plan_t *plan,
     float amount, const float rect[4], float z, pvr_vertex_t *out, size_t capacity);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

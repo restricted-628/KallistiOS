@@ -8,7 +8,7 @@ include ../Makefile.host-test
 KOS_ROOT = ../..
 VMUFS_DIR = $(KOS_ROOT)/kernel/arch/dreamcast/fs
 VMU_UTIL_DIR = $(KOS_ROOT)/kernel/arch/dreamcast/util
-INCLUDES = -I$(KOS_ROOT)/kernel/arch/dreamcast/include -I$(VMUFS_DIR)
+INCLUDES = -I../host/include -I$(KOS_ROOT)/kernel/arch/dreamcast/include -I$(VMUFS_DIR)
 TARGET = vmu-storage-test
 SOURCES = vmu-storage-test.c $(VMUFS_DIR)/vmufs_chain.c \
 	$(VMUFS_DIR)/vmufs_validate.c $(VMU_UTIL_DIR)/vmu_pkg_codec.c

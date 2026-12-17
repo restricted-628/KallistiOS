@@ -3,13 +3,12 @@
 #ifndef KOS_SH4DER_CHUNK_H
 #define KOS_SH4DER_CHUNK_H
 
+#include <kos/cdefs.h>
 #include <dc/pvr_chunk_cache.h>
 #include <sh4zam/shz_matrix.h>
 #include <dc/pvr_chunk_texture_asset.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 /** Prepare a runtime, linear PAL4 image for a Compact texture binding.
     Source rows are tightly packed, even X in the low nibble. Width and height
@@ -67,7 +66,5 @@ int sh4der_kos_chunk_capture(const pvr_chunk_cache_draw_t *draw, size_t strip,
                              sh4der_kos_chunk_scratch_t *scratch,
                              pvr_vertex_t *out, size_t capacity);
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

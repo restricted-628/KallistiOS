@@ -2,13 +2,12 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_GLOW_H
 #define KOS_SH4DER_GLOW_H
+#include <kos/cdefs.h>
 #include <stdalign.h>
 #include <sh4der_kos_frame.h>
 #include <sh4der_kos_screen.h>
 #include <sh4der/sh4der_glow.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 /* Caller RAM. Padding is cleared by prepare; arrays suit CPU/SQ/blocking DMA.
    source names the sampled frame, not a later GPU scene using these textures. */
@@ -126,7 +125,5 @@ int sh4der_kos_glow_shaft_packets(const sh4der_kos_glow_binding_t *binding,
     const float rect[4], float z, const float anchor[2], float scale, float weight,
     sh4der_kos_glow_strip_t *out, size_t capacity);
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

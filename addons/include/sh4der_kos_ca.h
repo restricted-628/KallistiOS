@@ -2,11 +2,10 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_CA_H
 #define KOS_SH4DER_CA_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_image.h>
 #include <sh4der/sh4der_ca.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 #define SH4DER_KOS_CA_VERTS (2*(SH4DER_CA_MESH_X+1)*SH4DER_CA_MESH_Y)
 typedef struct sh4der_kos_ca_plan {
     float rect[4], unit_push;
@@ -28,7 +27,5 @@ int sh4der_kos_ca_prepare(sh4der_kos_ca_plan_t *out, const float rect[4]);
 int sh4der_kos_ca_packets(const sh4der_kos_ca_plan_t *plan,
     const sh4der_kos_image_t *image, float strength, float z, float z_step,
     sh4der_kos_ca_packet_t *out, size_t capacity);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

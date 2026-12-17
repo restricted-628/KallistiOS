@@ -2,10 +2,9 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_IMAGE_H
 #define KOS_SH4DER_IMAGE_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_screen.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 typedef enum sh4der_kos_image_mode {
     SH4DER_KOS_IMAGE_COPY, SH4DER_KOS_IMAGE_ALPHA,
@@ -52,7 +51,5 @@ int sh4der_kos_image_upload(const sh4der_kos_image_t *image,
 int sh4der_kos_image_quad(const sh4der_kos_image_t *image,
     sh4der_kos_image_mode_t mode, const float rect[4], float z, uint32_t color,
     sh4der_kos_screen_packet_t *out);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

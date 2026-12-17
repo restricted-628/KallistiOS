@@ -1,6 +1,7 @@
 CC ?= cc
 CFLAGS ?= -O2
 include ../Makefile.host-test
+CFLAGS += -I../host/include
 SOUND = ../../kernel/arch/dreamcast/sound
 INCLUDE = ../../kernel/arch/dreamcast/include
 SOURCES = $(SOUND)/snd_adx.c $(SOUND)/snd_adx_pipe.c $(SOUND)/snd_adx_input.c

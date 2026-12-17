@@ -2,11 +2,10 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_FOCUS_H
 #define KOS_SH4DER_FOCUS_H
+#include <kos/cdefs.h>
 #include <sh4der_kos_image.h>
 #include <sh4der/sh4der_focus.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 /* Prepared pure CPU state: immutable until reprepare, no borrowed mask pointer.
    Mask coordinates stay in the vendor's virtual 640x480 domain. */
 typedef struct sh4der_kos_focus_plan {
@@ -36,7 +35,5 @@ int sh4der_kos_focus_blur(const uint16_t *grid, size_t count,
    rect={x,y,w,h}; mask remains virtual640x480. Static mesh can be host-prepared. */
 int sh4der_kos_focus_mesh(const sh4der_kos_focus_plan_t *plan,
     const float rect[4], float z, pvr_vertex_t *out, size_t capacity);
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

@@ -8,7 +8,7 @@ CFLAGS += -Wno-error=cpp
 
 KOS_ROOT = ../..
 VMUFS_DIR = $(KOS_ROOT)/kernel/arch/dreamcast/fs
-INCLUDES = -I$(KOS_ROOT)/kernel/arch/dreamcast/include -I$(VMUFS_DIR)
+INCLUDES = -I../host/include -I$(KOS_ROOT)/kernel/arch/dreamcast/include -I$(VMUFS_DIR)
 TARGET = vmufs-image-test
 SOURCES = vmufs-image-test.c $(VMUFS_DIR)/vmufs_validate.c \
 	$(VMUFS_DIR)/vmufs_chain.c \

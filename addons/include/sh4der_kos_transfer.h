@@ -2,11 +2,10 @@
    Copyright (C) 2026 Joseph Black. */
 #ifndef KOS_SH4DER_TRANSFER_H
 #define KOS_SH4DER_TRANSFER_H
+#include <kos/cdefs.h>
 #include <dc/pvr/pvr_readback.h>
 #include <sh4der_kos_glow.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+__BEGIN_DECLS
 
 /** Whole, encoded surfaces only. No implicit staging or conversion. */
 typedef enum sh4der_kos_transfer_kind {
@@ -93,7 +92,5 @@ int sh4der_kos_batch_cancel(sh4der_kos_batch_t *batch);
 int sh4der_kos_batch_compact(sh4der_kos_batch_t *batch,
     pvr_texture_heap_t *heap, pvr_texture_move_t *move);
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 #endif

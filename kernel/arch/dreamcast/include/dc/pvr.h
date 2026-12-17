@@ -1581,8 +1581,8 @@ int pvr_wait_render_done(void);
     \ingroup                       pvr_primitives_compilation
     @{
 */
-#define PVR_COMPILE_SUPERSAMPLE   (1u << 0) /**< Supersample the outside texture. */
-#define PVR_COMPILE_SUPERSAMPLE_2 (1u << 1) /**< Supersample the inside texture. */
+#define PVR_COMPILE_SUPERSAMPLE   BIT(0) /**< Supersample the outside texture. */
+#define PVR_COMPILE_SUPERSAMPLE_2 BIT(1) /**< Supersample the inside texture. */
 #define PVR_COMPILE_ALL_FLAGS     (PVR_COMPILE_SUPERSAMPLE | \
                                    PVR_COMPILE_SUPERSAMPLE_2)
 /** @} */
