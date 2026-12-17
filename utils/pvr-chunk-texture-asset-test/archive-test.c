@@ -38,23 +38,38 @@ static ptrdiff_t read_member(void *ctx, uint64_t pos, void *dst, size_t n) {
 }
 
 #ifdef __sh__
-static void upload(const pvr_txr_archive_entry_t *entry) {
+static void upload(const pvr_txr_archive_entry_t *entry, bool native) {
     static alignas(32) uint8_t copy[sizeof(staging)];
     pvr_txr_surface_t prototype, storage, *surface;
     pvr_txr_residency_slot_t slot;
     pvr_txr_residency_handle_t handle;
     pvr_txr_residency_t cache;
     uint32_t id = entry->image.identifier;
-    assert(!pvr_chunk_texture_image_surface_init(&entry->image, &prototype));
+    if(native)
+        assert(!pvr_chunk_texture_image_surface_init_native(&entry->image, &prototype));
+    else
+        assert(!pvr_chunk_texture_image_surface_init(&entry->image, &prototype));
     assert(!pvr_txr_residency_init(&cache, &slot, &storage, 1, &prototype));
     assert(!pvr_txr_residency_reserve(&cache, id, &handle, &surface));
     if(entry->color_count)
         assert(!pvr_txr_archive_apply_palette(entry));
-    bool expand = id == 20 || id == 46;
-    if(expand) {
+    bool indexed_mips = id == 20 || id == 46;
+    if(indexed_mips) {
         pvr_txr_request_t *request;
-        assert(surface->layout == PVR_TXR_SURFACE_TWIDDLED && surface->mipmapped);
-        assert(surface->byte_size == (id == 20 ? 684u : 1368u));
+        assert(surface->mipmapped);
+        if(native) {
+            pvr_ptr_t address;
+            assert(surface->layout == PVR_TXR_SURFACE_VQ);
+            assert(surface->byte_size == (id == 20 ? 216u : 2224u));
+            assert(pvr_txr_surface_pvr_format(surface) & PVR_TXRFMT_VQ_ENABLE);
+            assert(!pvr_txr_surface_get_texture_address(surface, &address));
+            assert((uintptr_t)address + 2048 ==
+                   (uintptr_t)surface->vram + surface->codebook_size);
+        }
+        else {
+            assert(surface->layout == PVR_TXR_SURFACE_TWIDDLED);
+            assert(surface->byte_size == (id == 20 ? 684u : 1368u));
+        }
         assert(pvr_txr_archive_upload_async(entry, surface, &request) < 0 &&
                errno == ENOTSUP && !request);
     }
@@ -71,7 +86,7 @@ static void upload(const pvr_txr_archive_entry_t *entry) {
         assert(*first == 0x12345678u);
         *last = saved;
     }
-    if(expand || (entry->image.data_size & 31u)) {
+    if(indexed_mips || (entry->image.data_size & 31u)) {
         assert(!pvr_chunk_texture_image_upload(&entry->image, surface,
                                                PVR_TXR_TRANSFER_CPU));
     }
@@ -87,7 +102,22 @@ static void upload(const pvr_txr_archive_entry_t *entry) {
     assert(!pvr_txr_residency_unpin(&cache, handle));
     assert(!pvr_txr_residency_acquire(&cache, id, &handle, &surface));
     assert(!pvr_txr_surface_readback(surface, copy, surface->byte_size));
-    if(expand) {
+    if(native && indexed_mips) {
+        pvr_txr_request_t *request = (void *)1;
+        unsigned shared = id == 20 ? 0 : 5;
+        pvr_txr_level_info_t level;
+        assert(!memcmp(copy, staging, entry->image.data_size));
+        for(size_t i = entry->image.data_size; i < surface->byte_size; ++i)
+            assert(copy[i] == staging[entry->image.data_size - 1]);
+        assert(!pvr_txr_surface_get_level(surface, shared, &level));
+        assert(pvr_txr_surface_upload_level(surface, shared, staging,
+            level.byte_size, PVR_TXR_TRANSFER_CPU) < 0 && errno == ENOTSUP);
+        assert(pvr_txr_surface_upload_level_async(surface, shared, staging,
+            level.byte_size, &request) < 0 && errno == ENOTSUP && !request);
+        assert(!pvr_txr_surface_readback_level(surface, shared, copy, level.byte_size));
+        assert(!memcmp(copy, staging + level.offset, level.byte_size));
+    }
+    else if(indexed_mips) {
         unsigned slots = entry->image.codebook_entries;
         for(size_t i = 0; i < surface->byte_size; ++i) {
             unsigned code = staging[slots * 8 + i / 8];
@@ -160,7 +190,9 @@ int main(void) {
         else
             assert(!entry.colors);
 #ifdef __sh__
-        upload(&entry);
+        upload(&entry, false);
+        if(id == 20 || id == 46)
+            upload(&entry, true);
 #endif
     }
 

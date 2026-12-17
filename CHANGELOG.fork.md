@@ -12,6 +12,8 @@ it is a historical index, not evidence that those changes passed tests.
 
 - Preserve compact and full PAL4/PAL8 VQ mip chains in PTX1 and AFS. Expand
   them on CPU upload into ordinary twiddled palette textures in VRAM.
+- Add opt-in compressed residency for indexed VQ mipmaps. Keep CPU expansion
+  as the archive default for Flycast pending native sampling tests on hardware.
 
 ## 2026-12-16 — KOS header compatibility
 

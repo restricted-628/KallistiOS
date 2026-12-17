@@ -16,9 +16,8 @@ static bool indexed_vq_mips(const pvr_chunk_texture_image_t *image) {
             image->format == PVR_TXR_SURFACE_PAL8BPP);
 }
 
-int pvr_chunk_texture_image_surface_init(
-        const pvr_chunk_texture_image_t *image,
-        pvr_txr_surface_t *surface) {
+static int image_surface_init(const pvr_chunk_texture_image_t *image,
+                              pvr_txr_surface_t *surface, bool native) {
     pvr_txr_surface_t candidate;
     int rv;
 
@@ -28,7 +27,7 @@ int pvr_chunk_texture_image_surface_init(
         errno = EINVAL;
         return -1;
     }
-    bool expand = indexed_vq_mips(image);
+    bool expand = !native && indexed_vq_mips(image);
     if(expand) {
         if(!image->codebook_entries || image->codebook_entries > 256) {
             errno = EINVAL;
@@ -52,7 +51,7 @@ int pvr_chunk_texture_image_surface_init(
     }
     if(rv < 0)
         return -1;
-    size_t encoded = candidate.byte_size;
+    size_t encoded = candidate.codebook_size + candidate.data_size;
     if(expand)
         encoded = image->codebook_entries * 8u + (encoded + 7u) / 8u;
     if(encoded != image->data_size) {
@@ -63,6 +62,16 @@ int pvr_chunk_texture_image_surface_init(
     return 0;
 }
 
+int pvr_chunk_texture_image_surface_init(
+        const pvr_chunk_texture_image_t *image, pvr_txr_surface_t *surface) {
+    return image_surface_init(image, surface, false);
+}
+
+int pvr_chunk_texture_image_surface_init_native(
+        const pvr_chunk_texture_image_t *image, pvr_txr_surface_t *surface) {
+    return image_surface_init(image, surface, true);
+}
+
 static int check_destination(const pvr_chunk_texture_image_t *image,
                              const pvr_txr_surface_t *surface) {
     pvr_txr_surface_t expected;
@@ -71,7 +80,8 @@ static int check_destination(const pvr_chunk_texture_image_t *image,
         errno = EINVAL;
         return -1;
     }
-    if(pvr_chunk_texture_image_surface_init(image, &expected) < 0)
+    if(image_surface_init(image, &expected,
+                          surface->layout == PVR_TXR_SURFACE_VQ) < 0)
         return -1;
     if(!surface->vram || surface->capacity < surface->byte_size ||
        surface->byte_size != expected.byte_size ||
@@ -99,8 +109,9 @@ int pvr_chunk_texture_image_upload(
             errno = ENOTSUP;
             return -1;
         }
-        return pvr_txr_surface_upload_indexed_vq_mips(
-            surface, image->data, image->data_size, image->codebook_entries);
+        if(surface->layout == PVR_TXR_SURFACE_TWIDDLED)
+            return pvr_txr_surface_upload_indexed_vq_mips(
+                surface, image->data, image->data_size, image->codebook_entries);
     }
     return pvr_txr_surface_upload(surface, image->data,
                                   image->data_size, transfer);

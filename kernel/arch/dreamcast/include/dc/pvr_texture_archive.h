@@ -72,7 +72,7 @@ struct pvr_txr_request;
     terminal completion, even on wait timeout. The caller publishes or
     aborts any residency reservation and owns the returned request.
     Indexed VQ mip chains return ENOTSUP. Use pvr_chunk_texture_image_upload()
-    with PVR_TXR_TRANSFER_CPU to expand them. */
+    with PVR_TXR_TRANSFER_CPU to pad or expand them. */
 int pvr_txr_archive_upload_async(const pvr_txr_archive_entry_t *entry,
                                  const pvr_txr_surface_t *surface,
                                  struct pvr_txr_request **request);

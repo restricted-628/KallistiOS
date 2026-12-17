@@ -16,6 +16,7 @@
 #include <kos/regfield.h>
 #include <string.h>
 #include "pvr_internal.h"
+#include "pvr_texture_vq.h"
 
 /*
 
@@ -311,6 +312,56 @@ uint32_t pvr_txr_surface_pvr_format(const pvr_txr_surface_t *surface) {
     return format;
 }
 
+/* Index spans can start or end on an odd byte. Only use aligned word
+   accesses in VRAM, preserving the other lanes of a partial update. */
+static void indexed_vq_copy(const pvr_txr_surface_t *surface, size_t offset,
+                            const uint8_t *src, uint8_t *dst, size_t bytes) {
+    volatile uint32_t *vram = surface->vram;
+    size_t end = offset + bytes;
+
+    /* Most staging buffers are word aligned. Keep the bulk loop free of
+       byte copies and handle shared words only at the edges. */
+    if(!((offset | (uintptr_t)src | (uintptr_t)dst) & 3u)) {
+        if(src) {
+            while(end - offset >= 4u) {
+                uint32_t word;
+                __builtin_memcpy(&word, __builtin_assume_aligned(src, 4), 4);
+                vram[offset / 4u] = word;
+                offset += 4;
+                src += 4;
+            }
+        }
+        else {
+            while(end - offset >= 4u) {
+                uint32_t word = vram[offset / 4u];
+                __builtin_memcpy(__builtin_assume_aligned(dst, 4), &word, 4);
+                offset += 4;
+                dst += 4;
+            }
+        }
+    }
+    while(offset < end) {
+        unsigned lane = offset & 3u;
+        size_t n = 4u - lane;
+        uint32_t word;
+
+        if(n > end - offset)
+            n = end - offset;
+        if(src) {
+            word = n == 4u ? 0 : vram[offset / 4u];
+            memcpy((uint8_t *)&word + lane, src, n);
+            vram[offset / 4u] = word;
+            src += n;
+        }
+        else {
+            word = vram[offset / 4u];
+            memcpy(dst, (const uint8_t *)&word + lane, n);
+            dst += n;
+        }
+        offset += n;
+    }
+}
+
 int pvr_txr_surface_upload_part(const pvr_txr_surface_t *surface,
                                 size_t offset, const void *src,
                                 size_t byte_size,
@@ -339,6 +390,14 @@ int pvr_txr_surface_upload_part(const pvr_txr_surface_t *surface,
         return -1;
     }
 
+    if(pvr_indexed_vq_mips(surface)) {
+        if(pvr_vq_check_indices(surface, offset, src, byte_size) < 0)
+            return -1;
+        if(transfer == PVR_TXR_TRANSFER_CPU) {
+            indexed_vq_copy(surface, offset, src, NULL, byte_size);
+            return 0;
+        }
+    }
     if(transfer == PVR_TXR_TRANSFER_CPU) {
         memcpy(destination, src, byte_size);
         return 0;
@@ -376,12 +435,24 @@ int pvr_txr_surface_upload_part(const pvr_txr_surface_t *surface,
 
 int pvr_txr_surface_upload(const pvr_txr_surface_t *surface, const void *src,
                            size_t byte_size, pvr_txr_transfer_t transfer) {
-    if(!surface || byte_size != surface->byte_size) {
+    if(surface && byte_size == surface->byte_size)
+        return pvr_txr_surface_upload_part(surface, 0, src, byte_size, transfer);
+
+    if(!surface || transfer != PVR_TXR_TRANSFER_CPU ||
+       !pvr_indexed_vq_mips(surface) ||
+       byte_size != surface->codebook_size + surface->data_size) {
         errno = EINVAL;
         return -1;
     }
 
-    return pvr_txr_surface_upload_part(surface, 0, src, byte_size, transfer);
+    /* Only a complete packed upload owns the tail. Repeat a valid index
+       without reading past the end of the caller's buffer. */
+    if(pvr_txr_surface_upload_part(surface, 0, src, byte_size, transfer) < 0)
+        return -1;
+    uint8_t pad[8];
+    memset(pad, ((const uint8_t *)src)[byte_size - 1], sizeof(pad));
+    indexed_vq_copy(surface, byte_size, pad, NULL, surface->byte_size - byte_size);
+    return 0;
 }
 
 int pvr_txr_surface_upload_indexed_vq_mips(const pvr_txr_surface_t *surface,
@@ -461,6 +532,10 @@ int pvr_txr_surface_upload_level(const pvr_txr_surface_t *surface,
 
     if(pvr_txr_surface_get_level(surface, level, &info) < 0)
         return -1;
+    if(pvr_vq_level_shared(surface, info.width)) {
+        errno = ENOTSUP;
+        return -1;
+    }
 
     if(byte_size != info.byte_size) {
         errno = EINVAL;
@@ -502,8 +577,12 @@ int pvr_txr_surface_readback_part(const pvr_txr_surface_t *surface,
         return -1;
     }
 
-    source = (const uint8_t *)surface->vram + offset;
-    memmove(dst, source, byte_size);
+    if(pvr_indexed_vq_mips(surface))
+        indexed_vq_copy(surface, offset, NULL, dst, byte_size);
+    else {
+        source = (const uint8_t *)surface->vram + offset;
+        memmove(dst, source, byte_size);
+    }
     return 0;
 }
 

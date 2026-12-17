@@ -18,10 +18,20 @@ share 1024 entries. Choose disjoint ranges for different simultaneous palettes.
 The packer preserves encoded bytes including compact VQ indices. Partial
 textures and compressed stride are unsupported.
 
-PAL4 and PAL8 VQ mip chains stay compressed in PTX1 and AFS. Use
-`PVR_TXR_TRANSFER_CPU` to expand them once into twiddled indexed mipmaps.
-Size VRAM from the surface prototype's `byte_size`. Store queues, DMA and
-asynchronous uploads return `ENOTSUP` for these chains.
+PAL4 and PAL8 VQ mip chains stay compressed in PTX1 and AFS. Choose the
+residency layout when initializing the surface prototype.
+
+- `pvr_chunk_texture_image_surface_init` keeps the Flycast fallback. It expands
+  each chain once on upload into twiddled palette indices. In Flycast the
+  PAL4 2×2 and 1×1 levels differed from the reference despite correct VRAM
+  readback.
+- `pvr_chunk_texture_image_surface_init_native` keeps the packed codebook and
+  indices in VRAM. This path is experimental. Hardware sampling offsets still
+  need verification and Flycast expects different offsets.
+
+For both paths size VRAM from the prototype's `byte_size`, use separate caches
+for different layouts and upload with `PVR_TXR_TRANSFER_CPU`. Packed archive
+chains require padding or expansion, so SQ, DMA and async return `ENOTSUP`.
 
 ## Load by ID
 
@@ -53,8 +63,8 @@ static ptrdiff_t read_member(void *ctx, uint64_t pos, void *dst, size_t n) {
    layouts and distinct cache keys across archives. Reserve a matching slot.
    For indexed images, select ARGB8888, retire previous users of the bank,
    apply the palette with `pvr_txr_archive_apply_palette` and bind `entry.bank`.
-4. For images requiring no expansion, use `pvr_txr_archive_upload_async` with
-   32-byte aligned staging and image lengths. Otherwise use
+4. When staging and image lengths are 32-byte aligned and no padding or
+   expansion is needed, use `pvr_txr_archive_upload_async`. Otherwise use
    `pvr_chunk_texture_image_upload` with `PVR_TXR_TRANSFER_CPU`. For async
    uploads, keep staging and the destination alive until terminal completion,
    including after a timeout. Destroy the completed request.

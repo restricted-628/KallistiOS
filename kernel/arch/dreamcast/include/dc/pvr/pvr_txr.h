@@ -224,7 +224,7 @@ typedef enum pvr_txr_surface_layout {
     PVR_TXR_SURFACE_TWIDDLED = 0, /**< Morton-ordered texture data. */
     PVR_TXR_SURFACE_LINEAR,       /**< Linear power-of-two rows. */
     PVR_TXR_SURFACE_STRIDE,       /**< Linear rows with an X32 stride. */
-    PVR_TXR_SURFACE_VQ            /**< Full 2048-byte codebook plus indices. */
+    PVR_TXR_SURFACE_VQ            /**< Full or compact codebook plus indices. */
 } pvr_txr_surface_layout_t;
 
 /** \brief Blocking transfer method for preformatted texture bytes. */
@@ -277,7 +277,7 @@ typedef struct pvr_txr_surface {
     size_t capacity;                  /**< Bytes available at \a vram. */
     size_t byte_size;                 /**< Total bytes required. */
     size_t codebook_size;             /**< VQ codebook bytes, otherwise zero. */
-    size_t data_size;                 /**< Texture bytes after the codebook. */
+    size_t data_size;                 /**< Payload after the codebook, excluding tail padding. */
     uint32_t width;                   /**< Top-level storage width. */
     uint32_t height;                  /**< Top-level storage height. */
     uint16_t mip_levels;              /**< Number of addressable levels. */
@@ -352,10 +352,13 @@ typedef struct pvr_txr_residency {
     Mipmapped surfaces must be square. Palette formats are twiddled and cannot
     be combined with linear or X32-stride storage. This generic constructor
     uses the full 2048-byte VQ codebook. Use pvr_txr_surface_init_vq() for
-    compact storage. Non-mipmapped PAL4 and PAL8 VQ entries contain 16 and
-    8 global palette indices respectively. Set the palette bank when binding.
-    For indexed VQ mip chains, initialize a mipmapped twiddled surface and
-    call pvr_txr_surface_upload_indexed_vq_mips().
+    compact storage. PAL4 and PAL8 VQ entries contain 16 and 8 global
+    palette indices respectively. Set the palette bank when binding.
+
+    Native indexed VQ mipmaps are experimental. The surface holds the packed
+    libVQ stream with the allocation rounded up to eight bytes. Its sampling
+    offsets are unverified on hardware. For Flycast use a mipmapped twiddled
+    surface and pvr_txr_surface_upload_indexed_vq_mips() instead.
 
     \return 0 on success, or -1 with errno set.
 */
@@ -580,7 +583,9 @@ int pvr_txr_surface_begin_render_format(const pvr_txr_surface_t *surface,
 /** \brief Query the byte range occupied by one logical mip level.
 
     Level zero is the largest level even though mipmapped texture storage places
-    smaller levels first.
+    smaller levels first. For indexed VQ the range includes every index
+    touching this level. All PAL4 levels share boundary indices. PAL8 shares
+    the first index between the 1x1 and 2x2 levels.
 
     \return 0 on success, or -1 with errno set.
 */
@@ -646,7 +651,10 @@ uint32_t pvr_txr_surface_pvr_format(const pvr_txr_surface_t *surface);
 /** \brief Upload one complete, already encoded surface image.
 
     The source byte order must match the surface layout, including its VQ
-    codebook and mip padding where present.
+    codebook and mip padding where present. Native indexed VQ mipmaps also
+    accept exactly codebook_size + data_size bytes from system RAM on CPU
+    upload. The driver fills the tail through byte_size with the last index.
+    Readback always includes the full allocation.
 
     \return 0 on success, or -1 with errno set.
 */
@@ -680,7 +688,9 @@ int pvr_txr_surface_upload_part(const pvr_txr_surface_t *surface,
                                 size_t byte_size,
                                 pvr_txr_transfer_t transfer);
 
-/** \brief Upload one already encoded mip level. */
+/** \brief Upload one already encoded mip level.
+    Levels sharing VQ indices return ENOTSUP. Upload the complete chain.
+*/
 int pvr_txr_surface_upload_level(const pvr_txr_surface_t *surface,
                                  uint32_t level, const void *src,
                                  size_t byte_size,
@@ -749,7 +759,9 @@ int pvr_txr_surface_upload_part_async(const pvr_txr_surface_t *surface,
                                       size_t byte_size,
                                       pvr_txr_request_t **request);
 
-/** \brief Start an asynchronous DMA upload of one encoded mip level. */
+/** \brief Start an asynchronous DMA upload of one encoded mip level.
+    Levels sharing VQ indices return ENOTSUP.
+*/
 int pvr_txr_surface_upload_level_async(const pvr_txr_surface_t *surface,
                                        uint32_t level, const void *src,
                                        size_t byte_size,

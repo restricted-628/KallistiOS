@@ -100,10 +100,19 @@ int pvr_chunk_texture_section_find(
 int pvr_chunk_texture_image_surface_init(
     const pvr_chunk_texture_image_t *image, pvr_txr_surface_t *surface);
 
+/** \brief Preserve the native encoded layout in a residency prototype.
+
+    Experimental for PAL4/PAL8 VQ mip chains. The packed libVQ stream stays
+    compressed in VRAM. Use pvr_chunk_texture_image_surface_init() instead
+    for Flycast. Other formats produce identical prototypes.
+*/
+int pvr_chunk_texture_image_surface_init_native(
+    const pvr_chunk_texture_image_t *image, pvr_txr_surface_t *surface);
+
 /** \brief Upload one admitted image to a compatible bound surface.
 
-    The destination must match pvr_chunk_texture_image_surface_init().
-    PAL4/PAL8 VQ mip chains require PVR_TXR_TRANSFER_CPU for expansion.
+    The destination must match either image prototype. Packed PAL4/PAL8 VQ
+    mip chains require PVR_TXR_TRANSFER_CPU to pad or expand the stream.
     Other uploads use pvr_txr_surface_upload(). Neither path allocates.
 */
 int pvr_chunk_texture_image_upload(

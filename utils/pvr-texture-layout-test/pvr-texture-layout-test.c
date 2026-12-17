@@ -26,12 +26,28 @@ static void expect_level(const pvr_txr_surface_t *surface, uint32_t level,
 static void test_indexed_vq(void) {
     pvr_txr_surface_t s;
 
-    assert(pvr_txr_surface_init_vq(&s, 16, 16, PVR_TXR_SURFACE_PAL4BPP,
-                                   16, true) == -1);
-    assert(errno == ENOTSUP);
-    assert(pvr_txr_surface_init(&s, 16, 16, PVR_TXR_SURFACE_PAL8BPP,
-                                PVR_TXR_SURFACE_VQ, true) == -1);
-    assert(errno == ENOTSUP);
+    /* Packed PAL4 shares an index at every boundary. The VRAM tail
+       belongs to the allocation, not to any logical mip level. */
+    assert(!pvr_txr_surface_init_vq(&s, 32, 32, PVR_TXR_SURFACE_PAL4BPP,
+                                    16, true));
+    assert(s.codebook_size == 128 && s.data_size == 86 && s.byte_size == 216);
+    expect_level(&s, 0, 32, 32, 128 + 21, 65);
+    expect_level(&s, 1, 16, 16, 128 + 5, 17);
+    expect_level(&s, 2, 8, 8, 128 + 1, 5);
+    expect_level(&s, 3, 4, 4, 128, 2);
+    expect_level(&s, 4, 2, 2, 128, 1);
+    expect_level(&s, 5, 1, 1, 128, 1);
+    assert(!pvr_txr_surface_init(&s, 32, 32, PVR_TXR_SURFACE_PAL8BPP,
+                                 PVR_TXR_SURFACE_VQ, true));
+    assert(s.data_size == 171 && s.byte_size == 2048 + 176);
+    expect_level(&s, 0, 32, 32, 2048 + 43, 128);
+    expect_level(&s, 1, 16, 16, 2048 + 11, 32);
+    expect_level(&s, 2, 8, 8, 2048 + 3, 8);
+    expect_level(&s, 3, 4, 4, 2048 + 1, 2);
+    expect_level(&s, 4, 2, 2, 2048, 1);
+    expect_level(&s, 5, 1, 1, 2048, 1);
+    assert(pvr_txr_surface_init_vq(&s, 32, 16, PVR_TXR_SURFACE_PAL4BPP,
+                                   16, true) == -1 && errno == EINVAL);
 
     assert(pvr_txr_surface_init_vq(&s, 32, 16, PVR_TXR_SURFACE_PAL4BPP,
                                    1, false) == 0);

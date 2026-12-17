@@ -16,6 +16,7 @@
 #include <kos/timer.h>
 
 #include "pvr_internal.h"
+#include "pvr_texture_vq.h"
 
 #define PVR_TXR_REQUEST_MAGIC 0x50565251u
 
@@ -303,6 +304,9 @@ int pvr_txr_surface_upload_part_async(const pvr_txr_surface_t *surface,
         errno = EINVAL;
         return -1;
     }
+    if(pvr_indexed_vq_mips(surface) &&
+       pvr_vq_check_indices(surface, offset, src, byte_size) < 0)
+        return -1;
     return start_request((uint8_t *)surface->vram + offset, src,
                          byte_size, 0, 0, request);
 }
@@ -338,6 +342,10 @@ int pvr_txr_surface_upload_level_async(const pvr_txr_surface_t *surface,
 
     if(pvr_txr_surface_get_level(surface, level, &info) < 0)
         return -1;
+    if(pvr_vq_level_shared(surface, info.width)) {
+        errno = ENOTSUP;
+        return -1;
+    }
 
     if(byte_size != info.byte_size) {
         errno = EINVAL;

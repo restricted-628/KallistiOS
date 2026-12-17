@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <dc/pvr.h>
+#include "pvr_texture_vq.h"
 
 #define PVR_TXR_VQ_CODEBOOK_BYTES 2048u
 
@@ -74,6 +75,18 @@ static size_t mip_level_offset(uint32_t exponent,
     return offset;
 }
 
+/* libVQ encodes the entire padded texel stream in eight-byte vectors.
+   A level can begin partway through the previous level's final vector. */
+static size_t indexed_vq_span(uint32_t exponent, pvr_txr_surface_format_t format,
+                              size_t *offset) {
+    size_t first = mip_offset_16bpp[exponent] / 2u;
+    size_t end = first + (1u << (2u * exponent));
+    unsigned shift = format == PVR_TXR_SURFACE_PAL4BPP ? 4u : 3u;
+
+    *offset = first >> shift;
+    return ((end + (1u << shift) - 1u) >> shift) - *offset;
+}
+
 static int surface_init(pvr_txr_surface_t *surface, uint32_t width,
                         uint32_t height, pvr_txr_surface_format_t format,
                         pvr_txr_surface_layout_t layout, bool mipmapped,
@@ -109,7 +122,7 @@ static int surface_init(pvr_txr_surface_t *surface, uint32_t width,
     if((format == PVR_TXR_SURFACE_PAL4BPP
         || format == PVR_TXR_SURFACE_PAL8BPP)
        && layout != PVR_TXR_SURFACE_TWIDDLED
-       && (layout != PVR_TXR_SURFACE_VQ || mipmapped)) {
+       && layout != PVR_TXR_SURFACE_VQ) {
         errno = ENOTSUP;
         return -1;
     }
@@ -137,7 +150,6 @@ static int surface_init(pvr_txr_surface_t *surface, uint32_t width,
         return -1;
     }
 
-    top_size = packed_level_size(width, height, format, layout);
     surface->width = width;
     surface->height = height;
     surface->format = format;
@@ -146,6 +158,16 @@ static int surface_init(pvr_txr_surface_t *surface, uint32_t width,
     surface->mip_levels = mipmapped ? integer_log2(width) + 1u : 1u;
     surface->codebook_size = codebook_size;
 
+    if(pvr_indexed_vq_mips(surface)) {
+        size_t offset;
+        top_size = indexed_vq_span(integer_log2(width), format, &offset);
+        surface->data_size = offset + top_size;
+        /* Reserve complete 64-bit fetches, keeping padding out of PTX1. */
+        surface->byte_size = codebook_size + ((surface->data_size + 7u) & ~7u);
+        return 0;
+    }
+
+    top_size = packed_level_size(width, height, format, layout);
     if(mipmapped) {
         exponent = integer_log2(width);
         surface->data_size = mip_level_offset(exponent, format, layout)
@@ -197,7 +219,8 @@ static bool surface_metadata_valid(const pvr_txr_surface_t *surface) {
                     surface->codebook_size) < 0)
         return false;
 
-    if(surface->byte_size != expected.byte_size
+    if((pvr_indexed_vq_mips(surface) && ((uintptr_t)surface->vram & 7u))
+       || surface->byte_size != expected.byte_size
        || surface->codebook_size != expected.codebook_size
        || surface->data_size != expected.data_size
        || surface->mip_levels != expected.mip_levels) {
@@ -225,6 +248,12 @@ int pvr_txr_surface_get_level(const pvr_txr_surface_t *surface,
 
     info->width = surface->width >> level;
     info->height = surface->height >> level;
+    if(pvr_indexed_vq_mips(surface)) {
+        info->byte_size = indexed_vq_span(integer_log2(info->width),
+                                          surface->format, &info->offset);
+        info->offset += surface->codebook_size;
+        return 0;
+    }
     info->byte_size = packed_level_size(info->width, info->height,
                                          surface->format, surface->layout);
 
